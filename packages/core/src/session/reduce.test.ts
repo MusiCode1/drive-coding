@@ -695,10 +695,74 @@ function sdkAssistant(msgId: string, timestamp: string): object {
     method: "_claude/sdkMessage",
     params: {
       sessionId: "s1",
-      message: { type: "assistant", timestamp, message: { id: msgId, role: "assistant", content: [] } },
+      message: {
+        type: "assistant",
+        timestamp,
+        message: { id: msgId, role: "assistant", content: [] },
+      },
     },
   }
 }
+
+const CODEX_CLOCK = "2026-11-07T19:00:00.000Z"
+
+function codexChunk(
+  text: string,
+  messageId: string | null,
+  startedAt?: unknown,
+  extraMeta?: object,
+): object {
+  const codex = startedAt === undefined ? undefined : { startedAt }
+  return {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text },
+    messageId,
+    ...(codex !== undefined || extraMeta !== undefined
+      ? { _meta: { ...extraMeta, ...(codex !== undefined ? { codex } : {}) } }
+      : {}),
+  }
+}
+
+describe("reduce — codex agent message startedAt", () => {
+  it("צ'אנק עם שעון ISO יוצר הודעה עם timestamp ובלי מפתח החוט", () => {
+    const created = reduce(
+      mkState(),
+      codexChunk("Hi", "msg-1", CODEX_CLOCK, {
+        jetbrains: { air: { phase: "commentary" } },
+      }),
+    )
+    const msg = created.state.messages[0]!
+    if (msg.role === "tool") throw new Error("expected assistant")
+    expect(msg.timestamp).toBe(CODEX_CLOCK)
+    expect(msg.meta?.["codex"]).toBeUndefined()
+    expect(msg.meta?.["jetbrains"]).toEqual({ air: { phase: "commentary" } })
+  })
+
+  it("צ'אנק רווחים שומר את השעון, והטקסט שאחריו מקבל אותו", () => {
+    const blank = reduce(mkState(), codexChunk(" ", "msg-1", CODEX_CLOCK))
+    expect(blank.state.messages).toHaveLength(0)
+    expect(blank.state.messageTimestamps?.["msg-1"]).toBe(CODEX_CLOCK)
+    const created = reduce(blank.state, makeChunk("agent_message_chunk", "Hi", "msg-1"))
+    const msg = created.state.messages[0]!
+    if (msg.role === "tool") throw new Error("expected assistant")
+    expect(msg.timestamp).toBe(CODEX_CLOCK)
+  })
+
+  it("צ'אנק בלי המפתח נשאר בלי timestamp", () => {
+    const created = reduce(mkState(), makeChunk("agent_message_chunk", "Hi", "msg-1"))
+    const msg = created.state.messages[0]!
+    if (msg.role === "tool") throw new Error("expected assistant")
+    expect(msg.timestamp).toBeUndefined()
+  })
+
+  it("מחרוזת שאינה תאריך נשארת ב-meta ואינה הופכת לחותמת", () => {
+    const created = reduce(mkState(), codexChunk("Hi", "msg-1", "yesterday"))
+    const msg = created.state.messages[0]!
+    if (msg.role === "tool") throw new Error("expected assistant")
+    expect(msg.timestamp).toBeUndefined()
+    expect(msg.meta?.["codex"]).toEqual({ startedAt: "yesterday" })
+  })
+})
 
 describe("reduce — _claude/sdkMessage assistant timestamp", () => {
   it("מקורלט timestamp להודעה לפי messageId + משמר passthrough opaque", () => {

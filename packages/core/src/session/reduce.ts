@@ -398,6 +398,33 @@ function storedMessageId(u: Record<string, unknown>, matched: string | null): st
  *
  * ─── slice carried-snapshot C0 ───
  */
+/**
+ * שולף `_meta.codex.startedAt` מצ'אנק הודעת סוכן. המפתח הוא חוט, לא meta שמור:
+ * מחרוזת ש-`Date.parse` מבין נמחקת מה-meta וחוזרת כחותמת. כל צורה אחרת נשארת.
+ */
+function takeCodexStartedAt(meta: Record<string, unknown> | undefined): {
+  timestamp: string | undefined
+  meta: Record<string, unknown> | undefined
+} {
+  if (meta === undefined) return { timestamp: undefined, meta }
+  const codex = meta.codex
+  if (typeof codex !== "object" || codex === null || Array.isArray(codex)) {
+    return { timestamp: undefined, meta }
+  }
+  const clock = (codex as Record<string, unknown>).startedAt
+  if (typeof clock !== "string" || Number.isNaN(Date.parse(clock))) {
+    return { timestamp: undefined, meta }
+  }
+  const { startedAt: _dropped, ...restCodex } = codex as Record<string, unknown>
+  const rest: Record<string, unknown> = { ...meta }
+  if (Object.keys(restCodex).length > 0) rest.codex = restCodex
+  else delete rest.codex
+  return {
+    timestamp: clock,
+    meta: Object.keys(rest).length > 0 ? rest : undefined,
+  }
+}
+
 function splitTimestampMeta(u: Record<string, unknown>): {
   timestamp: string | undefined
   meta: Record<string, unknown> | undefined
@@ -712,7 +739,20 @@ function reduceRecognized(
         : sessionUpdate === "agent_thought_chunk"
           ? "thought"
           : "assistant"
-    return handleTextChunk(state, role, text, messageId, metaOf(u))
+    const rawMeta = metaOf(u)
+    const taken = sessionUpdate === "agent_message_chunk" ? takeCodexStartedAt(rawMeta) : undefined
+    const meta = taken === undefined ? rawMeta : taken.meta
+    const stamped =
+      taken?.timestamp !== undefined && messageId !== null
+        ? {
+            ...state,
+            messageTimestamps: {
+              ...(state.messageTimestamps ?? {}),
+              [messageId]: taken.timestamp,
+            },
+          }
+        : state
+    return handleTextChunk(stamped, role, text, messageId, meta)
   }
 
   // ─── ACP v2: upsert של הודעה שלמה ───
@@ -932,6 +972,8 @@ function reduceRecognized(
 /**
  * reduce — טהור. מקבל update גולמי (הצורה של notification.update), מחזיר state חדש + patches.
  * carry-when-nothing-mapped: recognized update with `_meta` but zero patches → opaque.
+ * A clock buffered onto `messageTimestamps` still rides that state. Dropping
+ * back to the input state there would forget a whitespace chunk's startedAt.
  */
 export function reduce(
   state: SessionState,
@@ -941,7 +983,8 @@ export function reduce(
   const u = ev as Record<string, unknown>
   const result = reduceRecognized(state, ev)
   if (result.patches.length === 0 && metaOf(u) !== undefined) {
-    return opaquePatch(state, u)
+    const base = result.state.messageTimestamps !== state.messageTimestamps ? result.state : state
+    return opaquePatch(base, u)
   }
   return result
 }
