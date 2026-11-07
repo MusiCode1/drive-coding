@@ -90,6 +90,7 @@ export function buildBackendEnv(input: {
   layout: RunLayout
   port: number
   cliSpecsJson?: string
+  guardLog?: string
 }): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   for (const key of ENV_ALLOW) {
@@ -107,6 +108,7 @@ export function buildBackendEnv(input: {
   env.AGENT_SIDECAR = "cursor"
   env.LOG_LEVEL = "info"
   if (input.cliSpecsJson !== undefined) env.CLI_SPECS_JSON = input.cliSpecsJson
+  if (input.guardLog !== undefined) env.E2E_NET_GUARD_LOG = input.guardLog
   return env
 }
 

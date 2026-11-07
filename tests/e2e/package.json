@@ -8,6 +8,10 @@
     "test": "playwright test",
     "test:isolation": "node --test fixtures/isolation.test.mjs",
     "test:fixture": "node --test fixtures/agents/conversation-agent.test.mjs",
+    "test:guard": "node --test fixtures/network-guard.test.mjs",
+    "test:consumption": "node --test fixtures/consumption.test.mjs",
+    "test:cleanup": "node --test fixtures/conversation-cleanup.test.mjs",
+    "test:conversation": "playwright test specs/conversation.spec.ts --retries=0",
     "report": "playwright show-report",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },

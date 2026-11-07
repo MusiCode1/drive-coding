@@ -40,6 +40,10 @@ npx playwright test
 
 בדיקת הניתוק בוחרת `cursor` במפורש. השרת שבבעלות החליפה מפנה את ה-CLI הזה אל סוכן ACP מקומי, עם `DC_DEPLOYMENT_DIR`, `HISTORY_DB_FILE`, `FE_STATIC_DIR` ו-`CLI_SPECS_FILE` ייחודיים, ובלי ירושת סודות. `npm run test:isolation` בודק את היצירה ואת סדר הניקוי בלי דפדפן.
 
+בסיס הניתוק הוא **PARTIAL**: התעבורה מקובעת ל-WS, והאסרשן על שגיאות קונסול נשאר מלא. הוא נכשל על `PATCH /api/agents/:id` אחרי הניתוק. זה אינו GO.
+
+`npm run test:fixture`, `npm run test:guard`, `npm run test:consumption` ו-`npm run test:cleanup` רצים בלי דפדפן. `npm run test:conversation` מגדיר את מטריצת 12 המקרים עם retries=0. המטריצה עצמה טרם אומתה בדפדפן.
+
 **אין צורך ב-`npx playwright install`** — ואסור: הוא חסום, ואין לנו שימוש בו.
 
 ## משתני סביבה
@@ -58,10 +62,10 @@ npx playwright test
 |---|:---:|---|
 | `specs/i18n-anchors.spec.ts` | ❌ | שומר על מפתחות ה-i18n שכל שאר הבדיקות עוגנות עליהם. נכשל בזמן **קומפילציה** אם מפתח נמחק |
 | `specs/skeleton.spec.ts` | ✅ | שער: ה-BE מגיש FE, כרום עלה, CDP התחבר, אין שגיאות קונסול |
-| `specs/disconnect.spec.ts` | ✅ | רגרסיית D1 על WebSocket. הבסיס **PARTIAL**: התעבורה מקובעת ל-`ws` ונדרש חיבור אחד אל `/ws/agent/:id`, הניתוק חוזר ל-`/` בלי באנר, ואסרשן הקונסול נשאר מלא. הוא נכשל על 404 אל `/api/agents/:id` של אותו סוכן. זה אינו GO, וכיבוי HTTP אינו מכוסה |
+| `specs/disconnect.spec.ts` | ✅ | רגרסיית D1 על WebSocket. הבסיס **PARTIAL**: התעבורה מקובעת ל-`ws` ונדרש חיבור אחד אל `/ws/agent/:id`, הניתוק חוזר ל-`/` בלי באנר, ואסרשן הקונסול נשאר מלא. הוא נכשל על `PATCH /api/agents/:id` עם `userNotes` אחרי הניתוק; המקור שזוהה הוא `SessionMemoVM.setSessionId`, והוא מעדכן את התסמין המתועד של באג #78. כיבוי HTTP אינו מכוסה |
 | `specs/model-picker.spec.ts` | ✅ | בורר המודלים מאוכלס בשמות קריאים ולא במזהים גולמיים |
 
-**אף בדיקה אינה שולחת prompt** ⇒ אפס טוקנים ואפס תלות בספק חיצוני.
+בדיקות ה-smoke אינן שולחות prompt. תרחישי השיחה שולחים prompt לסוכן ACP מקומי ונשלט, לא לספק. מטריצת הדפדפן של השיחה היא PARTIAL כל עוד באג #91 מושך WASM מ-CDN בטעינת כל עמוד: האסרשן על שגיאות קונסול ועל בקשה חיצונית נשאר מלא.
 
 ## עוגנים — למה לא `data-testid` ולא מחלקות CSS
 

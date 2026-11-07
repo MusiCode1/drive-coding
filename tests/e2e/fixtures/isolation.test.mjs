@@ -77,6 +77,30 @@ test("הסביבה מנטרלת ירושה של deployment, סודות וקוב�
       assert.equal(env[key], undefined)
     }
     assert.equal(JSON.stringify(env).includes("do-not-keep"), false)
+    assert.equal(env.E2E_NET_GUARD_LOG, undefined)
+  } finally {
+    removeRunLayout(layout.root)
+  }
+})
+
+test("נתיב ה-guard נקבע על ידי ההרצה ואינו נורש מהסביבה", () => {
+  const layout = createRunLayout(repoRoot)
+  try {
+    const inherited = "/tmp/not-this-run.jsonl"
+    const without = buildBackendEnv({
+      inherit: { PATH: "/usr/bin", E2E_NET_GUARD_LOG: inherited },
+      layout,
+      port: 4372,
+    })
+    assert.equal(without.E2E_NET_GUARD_LOG, undefined)
+    const withLog = buildBackendEnv({
+      inherit: { PATH: "/usr/bin", E2E_NET_GUARD_LOG: inherited },
+      layout,
+      port: 4372,
+      guardLog: layout.guardLog,
+    })
+    assert.equal(withLog.E2E_NET_GUARD_LOG, layout.guardLog)
+    assert.equal(withLog.E2E_NET_GUARD_LOG === inherited, false)
   } finally {
     removeRunLayout(layout.root)
   }
