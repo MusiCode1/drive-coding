@@ -43,7 +43,14 @@ export async function releaseConversation(held: ConversationReleaseHold): Promis
   const storeFile = held.app?.owned?.agentsStoreFile
   const root = held.app?.owned?.root
   const pid = held.app?.owned?.pid
-  const guard = guardPath ? readGuard(guardPath) : []
+  let guard: { host: string; unexpected?: boolean }[] = []
+  if (guardPath) {
+    try {
+      guard = readGuard(guardPath)
+    } catch (err) {
+      errors.push(`guard: ${messageOf(err)}`)
+    }
+  }
   const ids = storeFile ? readDeploymentAgentIds(storeFile) : []
 
   if (held.screenshot) await attempt(errors, "screenshot", () => held.screenshot?.())

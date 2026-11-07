@@ -14,6 +14,18 @@ test("WS מתאים id ו-stopReason במדויק ולא טקסט שמכיל א�
   assert.equal(wsTurnConsumed([JSON.stringify({ jsonrpc: "2.0", id: 7, result: { stopReason: "end_turn" } })], scope), false)
 })
 
+test("WS מתעלם מ-notification עם אותו sessionId ו-stopReason", () => {
+  const notice = JSON.stringify({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: "conv-1", update: { sessionUpdate: "state_update", stopReason: "cancelled" } },
+  })
+  assert.equal(wsTurnConsumed([notice], scope), false)
+  const sse = `event: update\nid: 11\ndata: ${notice}\n\n`
+  assert.equal(httpTurnConsumed(sse, scope), true)
+  assert.equal(httpTurnConsumed(sse, { ...scope, after: sse.length }), false)
+})
+
 test("HTTP מתעלם מסיום שכבר היה בזרם ומתאים רק את התור הנוכחי", () => {
   const oldTurn = `event: update\nid: 4\ndata: ${JSON.stringify([
     {

@@ -1,7 +1,7 @@
 /**
  * זיהוי צריכת סיום-תור על החוט.
- * WS: id ו-result.stopReason במדויק, לא חיפוש טקסט.
- * HTTP: רק data שאחרי סימון הזרם, ובתוך אותו JSON — sessionId או id של התור.
+ * WS: רק response עם id מדויק ו-result.stopReason. notification אינו תשובת prompt.
+ * HTTP: רק data שאחרי סימון הזרם; response או notification של אותו תור.
  */
 
 export type TurnScope = {
@@ -30,20 +30,26 @@ function sameId(left: unknown, right: number | string): boolean {
   return left === right
 }
 
-function messageMatches(message: unknown, scope: TurnScope): boolean {
+function responseMatches(message: unknown, scope: TurnScope): boolean {
   if (typeof message !== "object" || message === null) return false
-  const record = message as {
-    id?: unknown
-    result?: { stopReason?: unknown }
-    params?: { sessionId?: unknown; update?: { stopReason?: unknown } }
-  }
-  if (sameId(record.id, scope.requestId) && record.result?.stopReason === scope.stopReason) return true
+  const record = message as { id?: unknown; result?: { stopReason?: unknown } }
+  return sameId(record.id, scope.requestId) && record.result?.stopReason === scope.stopReason
+}
+
+function notificationMatches(message: unknown, scope: TurnScope): boolean {
+  if (typeof message !== "object" || message === null) return false
+  const record = message as { params?: { sessionId?: unknown; update?: { stopReason?: unknown } } }
   return record.params?.sessionId === scope.sessionId && record.params.update?.stopReason === scope.stopReason
 }
 
 export function payloadMatchesTurn(payload: unknown, scope: TurnScope): boolean {
   const messages = Array.isArray(payload) ? payload : [payload]
-  return messages.some((message) => messageMatches(message, scope))
+  return messages.some((message) => responseMatches(message, scope) || notificationMatches(message, scope))
+}
+
+function payloadIsPromptResult(payload: unknown, scope: TurnScope): boolean {
+  const messages = Array.isArray(payload) ? payload : [payload]
+  return messages.some((message) => responseMatches(message, scope))
 }
 
 export function httpTurnConsumed(stream: string, scope: TurnScope): boolean {
@@ -60,7 +66,7 @@ export function wsTurnConsumed(frames: readonly string[], scope: TurnScope): boo
       } catch {
         continue
       }
-      if (payloadMatchesTurn(payload, scope)) return true
+      if (payloadIsPromptResult(payload, scope)) return true
     }
   }
   return false
