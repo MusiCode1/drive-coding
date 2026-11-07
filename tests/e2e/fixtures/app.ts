@@ -17,11 +17,13 @@ import { fileURLToPath } from "node:url"
 import {
   buildBackendEnv,
   closeOwnedAgents,
+  closeOwnedDeployment,
   createRunLayout,
   disposeOwned,
   externalBaseDecision,
   removeRunLayout,
   stopChildProcess,
+  watchChild,
   type RunLayout,
 } from "./isolation.ts"
 
@@ -38,7 +40,10 @@ export type AppTarget = {
   baseURL: string
   /** true כשהשתמשנו במופע חי שלא אנחנו הרמנו — ולכן גם לא נוריד. */
   external: boolean
-  /** רושם סוכן שהבדיקה יצרה. dispose סוגר רק מזהים כאלה, לפני כיבוי ה-BE. */
+  /**
+   * רושם סוכן שהבדיקה זיהתה. במופע חי זהו המקור היחיד לניקוי.
+   * בשרת בבעלותנו הניקוי מוסיף גם את רשימת ה-deployment, גם אם גוף היצירה לא נקרא.
+   */
   noteAgent: (id: string) => void
   dispose: () => Promise<void>
 }
@@ -153,15 +158,12 @@ export async function startApp(opts: StartAppOpts = {}): Promise<AppTarget> {
   child.stdout?.on("data", (b) => log.push(String(b)))
   child.stderr?.on("data", (b) => log.push(String(b)))
 
-  let exited = false
-  child.once("exit", () => {
-    exited = true
-  })
+  const watch = watchChild(child)
 
   const dispose = () =>
     disposeOwned({
-      closeAgents: () => closeOwnedAgents(baseURL, [...noted]),
-      stopProcess: () => stopChildProcess(child, () => exited),
+      closeAgents: () => closeOwnedDeployment(baseURL, layout.agentsStoreFile, [...noted]),
+      stopProcess: () => stopChildProcess(child, watch.exited),
       removeDirs: () => removeRunLayout(layout.root),
     })
 
@@ -177,7 +179,11 @@ export async function startApp(opts: StartAppOpts = {}): Promise<AppTarget> {
 
   const deadline = Date.now() + BOOT_MS
   while (Date.now() < deadline) {
-    if (exited) {
+    const spawnError = watch.spawnError()
+    if (spawnError) {
+      return failBoot(`BE failed to spawn: ${spawnError.message}. log:\n${log.join("").slice(-4000)}`)
+    }
+    if (watch.exited()) {
       return failBoot(`BE exited during boot. log:\n${log.join("").slice(-4000)}`)
     }
     if (await healthy(baseURL, 2000)) {

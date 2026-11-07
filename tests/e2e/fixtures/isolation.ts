@@ -6,7 +6,7 @@
  */
 import { execFile, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
@@ -110,6 +110,74 @@ export function buildBackendEnv(input: {
   return env
 }
 
+const AGENT_ID = /^[\w-]+$/
+
+function idsFromRows(rows: unknown): string[] {
+  if (!Array.isArray(rows)) return []
+  const ids: string[] = []
+  for (const row of rows) {
+    if (!row || typeof row !== "object" || !("id" in row)) continue
+    const id = row.id
+    if (typeof id === "string" && AGENT_ID.test(id)) ids.push(id)
+  }
+  return ids
+}
+
+/** מזהים בקובץ ה-deployment שבבעלות ההרצה. קובץ חסר או שבור הוא רשימה ריקה. */
+export function readDeploymentAgentIds(storeFile: string): string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(storeFile, "utf8")) as { agents?: unknown }
+    return idsFromRows(parsed.agents)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * מופע חי: רק מזהים שהבדיקה רשמה.
+ * שרת בבעלותנו: איחוד של קובץ ה-deployment, הרשימה החיה, והמזהים שנרשמו.
+ */
+export function agentIdsForCleanup(input: {
+  external: boolean
+  noted: readonly string[]
+  deploymentIds: readonly string[]
+}): string[] {
+  const source = input.external ? input.noted : [...input.deploymentIds, ...input.noted]
+  return [...new Set(source)]
+}
+
+export async function listLiveAgentIds(
+  baseURL: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string[]> {
+  const res = await fetchImpl(`${baseURL}/api/agents`)
+  if (!res.ok) throw new Error(`GET /api/agents HTTP ${res.status}`)
+  const body = (await res.json()) as { agents?: unknown }
+  return idsFromRows(body.agents)
+}
+
+export type ChildWatch = {
+  exited: () => boolean
+  spawnError: () => Error | undefined
+}
+
+/** מאזין ל-exit ול-error. בלי מאזין error, כישלון spawn מפיל את התהליך בלי סיבה שנשמרת. */
+export function watchChild(child: ChildProcess): ChildWatch {
+  let didExit = false
+  let spawnError: Error | undefined
+  child.once("exit", () => {
+    didExit = true
+  })
+  child.once("error", (err: Error) => {
+    spawnError = err
+    didExit = true
+  })
+  return {
+    exited: () => didExit,
+    spawnError: () => spawnError,
+  }
+}
+
 export async function closeOwnedAgents(
   baseURL: string,
   ids: readonly string[],
@@ -117,7 +185,7 @@ export async function closeOwnedAgents(
 ): Promise<void> {
   const errors: string[] = []
   for (const id of ids) {
-    if (!/^[\w-]+$/.test(id)) {
+    if (!AGENT_ID.test(id)) {
       errors.push(`bad agent id ${id}`)
       continue
     }
@@ -134,6 +202,36 @@ export async function closeOwnedAgents(
     }
   }
   if (errors.length > 0) throw new Error(`cleanup failed: ${errors.join("; ")}`)
+}
+
+/**
+ * סוגר כל סוכן של ה-deployment שבבעלותנו: הקובץ, הרשימה החיה, וגם מזהה שנרשם.
+ * כשל בקריאת הרשימה החיה אינו מוחק את מה שכבר ידוע, והוא נשאר בשגיאה.
+ */
+export async function closeOwnedDeployment(
+  baseURL: string,
+  storeFile: string,
+  noted: readonly string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  const errors: string[] = []
+  let live: string[] = []
+  try {
+    live = await listLiveAgentIds(baseURL, fetchImpl)
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err))
+  }
+  const ids = agentIdsForCleanup({
+    external: false,
+    noted,
+    deploymentIds: [...readDeploymentAgentIds(storeFile), ...live],
+  })
+  try {
+    await closeOwnedAgents(baseURL, ids, fetchImpl)
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err))
+  }
+  if (errors.length > 0) throw new Error(errors.join("\n"))
 }
 
 export async function stopOwnedUnit(agentId: string): Promise<void> {

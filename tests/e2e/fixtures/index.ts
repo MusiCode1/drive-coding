@@ -36,7 +36,7 @@ async function noteCreatedAgent(res: Response, app: AppTarget): Promise<void> {
     const body = (await res.json()) as { agentId?: unknown }
     if (typeof body.agentId === "string") app.noteAgent(body.agentId)
   } catch {
-    /* גוף לא-JSON אינו מזהה שאנחנו בעליו */
+    /* גוף שלא נקרא אינו משמיט סוכן משרת בבעלותנו: הניקוי קורא את ה-deployment. */
   }
 }
 

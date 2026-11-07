@@ -1,20 +1,24 @@
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import {
+  agentIdsForCleanup,
   buildBackendEnv,
   closeOwnedAgents,
+  closeOwnedDeployment,
   createRunLayout,
   disposeOwned,
   externalBaseDecision,
   isReservedCdpPort,
+  readDeploymentAgentIds,
   removeRunLayout,
   stopChildProcess,
+  watchChild,
 } from "./isolation.ts"
 
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../..")
@@ -152,6 +156,57 @@ test("DELETE נשלח רק למזהים שנמסרו, לפני שהקריאה ח
   } finally {
     await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve(undefined))))
   }
+})
+
+test("ניקוי של שרת בבעלותנו כולל סוכן מה-deployment גם בלי רישום מגוף התשובה", async () => {
+  const layout = createRunLayout(repoRoot)
+  writeFileSync(
+    layout.agentsStoreFile,
+    JSON.stringify({ version: 1, agents: [{ id: "from-store" }, { id: "bad id" }] }),
+  )
+  /** @type {string[]} */
+  const hits = []
+  const server = createServer((req, res) => {
+    hits.push(`${req.method} ${req.url}`)
+    if (req.method === "GET" && req.url === "/api/agents") {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ agents: [{ id: "from-http" }] }))
+      return
+    }
+    res.writeHead(204)
+    res.end()
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)))
+  const address = server.address()
+  assert.ok(address && typeof address === "object")
+  try {
+    assert.deepEqual(readDeploymentAgentIds(layout.agentsStoreFile), ["from-store"])
+    assert.deepEqual(
+      agentIdsForCleanup({ external: true, noted: ["noted"], deploymentIds: ["from-store"] }),
+      ["noted"],
+    )
+    await closeOwnedDeployment(`http://127.0.0.1:${address.port}`, layout.agentsStoreFile, ["noted"])
+    assert.deepEqual(hits.filter((line) => line.startsWith("DELETE")).sort(), [
+      "DELETE /api/agents/from-http",
+      "DELETE /api/agents/from-store",
+      "DELETE /api/agents/noted",
+    ])
+  } finally {
+    await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve(undefined))))
+    removeRunLayout(layout.root)
+  }
+})
+
+test("שגיאת spawn נשמרת ואינה נזרקת בלי מאזין", async () => {
+  const child = spawn("/no/such/e2e-bin-0afbf8f2", [], { stdio: "ignore" })
+  const watch = watchChild(child)
+  const deadline = Date.now() + 2000
+  while (!watch.spawnError() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  assert.match(watch.spawnError()?.message ?? "", /ENOENT|no such file/i)
+  assert.equal(watch.exited(), true)
+  await stopChildProcess(child, watch.exited)
 })
 
 test("תהליך שההרצה יצרה נעצר לפי pid", async () => {

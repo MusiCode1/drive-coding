@@ -47,6 +47,7 @@ function formatInitiator(initiator: CdpInitiator | undefined): string {
 }
 
 type FailedLoad = {
+  method: string
   url: string
   status: number
   resourceType: string
@@ -68,7 +69,7 @@ test("ניתוק חוזר ל-/ בלי באנר שגיאה ובלי שגיאות 
   })
 
   const failedLoads: FailedLoad[] = []
-  const requestMeta = new Map<string, { type: string; initiator: string }>()
+  const requestMeta = new Map<string, { type: string; initiator: string; method: string }>()
   let disconnectAt: number | null = null
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("Network.enable")
@@ -77,11 +78,13 @@ test("ניתוק חוזר ל-/ בלי באנר שגיאה ובלי שגיאות 
       requestId?: string
       type?: string
       initiator?: CdpInitiator
+      request?: { method?: string }
     }
     if (!ev.requestId) return
     requestMeta.set(ev.requestId, {
       type: ev.type ?? "",
       initiator: formatInitiator(ev.initiator),
+      method: ev.request?.method ?? "",
     })
   })
   cdp.on("Network.responseReceived", (raw) => {
@@ -93,6 +96,7 @@ test("ניתוק חוזר ל-/ בלי באנר שגיאה ובלי שגיאות 
     if (ev.response?.status !== 404 || !ev.requestId) return
     const meta = requestMeta.get(ev.requestId)
     failedLoads.push({
+      method: meta?.method ?? "",
       url: ev.response.url ?? "",
       status: ev.response.status,
       resourceType: ev.type ?? meta?.type ?? "",
