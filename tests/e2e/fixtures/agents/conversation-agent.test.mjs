@@ -98,7 +98,14 @@ test("אין סיום לפני release, וה-chunks יוצאים לפי הסדר
     assert.equal(ended.type, "turn_ended")
     assert.equal(ended.stopReason, "end_turn")
     assert.equal(ended.requestId, 3)
-    const result = harness.stdout.find((line) => line.id === 3 && line.result)
+    let result
+    const resultDeadline = Date.now() + 2000
+    while (Date.now() < resultDeadline) {
+      result = harness.stdout.find((line) => line.id === 3 && line.result)
+      if (result) break
+      await new Promise((resolve) => setTimeout(resolve, 15))
+    }
+    assert.ok(result)
     assert.equal(result.result.stopReason, "end_turn")
   } finally {
     await harness.stop()
@@ -121,6 +128,8 @@ test("ביטול לפני chunk סוגר את ה-prompt, שחרור נוסף מ�
     harness.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } })
     const cancelled = await harness.control.waitFor("cancel_received", first.turnId)
     assert.equal(cancelled.type, "cancel_received")
+    assert.equal(cancelled.sessionId, sessionId)
+    assert.equal(cancelled.text, "nonce-b")
     const ended = await harness.control.waitFor("turn_ended", first.turnId)
     assert.equal(ended.type, "turn_ended")
     assert.equal(ended.stopReason, "cancelled")
@@ -174,6 +183,54 @@ test("session/load ומתודה לא מוכרת נענות ואינן נתלות
       await new Promise((resolve) => setTimeout(resolve, 15))
     }
     assert.fail("לא התקבלה תשובה ל-load או למתודה לא מוכרת")
+  } finally {
+    await harness.stop()
+  }
+})
+
+test("prompt ו-cancel בלי sessionId תקין נדחים ואינם נפתחים", async () => {
+  const harness = startAgent()
+  try {
+    const ready = await openSession(harness)
+    const sessionId = `conv-${ready.runId}`
+    harness.send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "session/prompt",
+      params: { prompt: [{ type: "text", text: "missing" }] },
+    })
+    harness.send({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "session/prompt",
+      params: { sessionId: "other-session", prompt: [{ type: "text", text: "wrong" }] },
+    })
+    harness.send({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "session/prompt",
+      params: { sessionId, prompt: [{ type: "text", text: "kept" }] },
+    })
+    const prompt = await harness.control.waitFor("prompt_received")
+    assert.equal(prompt.type, "prompt_received")
+    assert.equal(prompt.text, "kept")
+    harness.send({ jsonrpc: "2.0", id: 6, method: "session/cancel", params: {} })
+    const deadline = Date.now() + 2000
+    while (Date.now() < deadline) {
+      const missing = harness.stdout.find((line) => line.id === 3)
+      const wrong = harness.stdout.find((line) => line.id === 4)
+      const ignored = harness.stdout.find((line) => line.id === 6)
+      if (missing && wrong && ignored) {
+        assert.equal(missing.error.code, -32602)
+        assert.equal(wrong.error.code, -32602)
+        assert.equal(ignored.error.code, -32602)
+        assert.equal(harness.control.seen("cancel_received", prompt.turnId), false)
+        assert.equal(harness.control.seen("turn_ended", prompt.turnId), false)
+        return
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15))
+    }
+    assert.fail("לא התקבלה דחיית sessionId")
   } finally {
     await harness.stop()
   }

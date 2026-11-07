@@ -40,6 +40,8 @@ export type AppTarget = {
   baseURL: string
   /** true כשהשתמשנו במופע חי שלא אנחנו הרמנו — ולכן גם לא נוריד. */
   external: boolean
+  /** קיים רק לשרת שהבדיקה הרימה. משמש להוכחת ניקוי אחרי dispose. */
+  owned?: { root: string; agentsStoreFile: string; guardLog: string; pid: number | undefined }
   /**
    * רושם סוכן שהבדיקה זיהתה. במופע חי זהו המקור היחיד לניקוי.
    * בשרת בבעלותנו הניקוי מוסיף גם את רשימת ה-deployment, גם אם גוף היצירה לא נקרא.
@@ -53,6 +55,8 @@ export type StartAppOpts = {
   allowExternal?: boolean
   /** דריסת CLI. בלי זה השרת בבעלותנו מפנה את cursor אל סוכן ACP מקומי. */
   cliSpecs?: Record<string, { bin: string; args: string[] }>
+  /** נתיבי `--preload` של bun, למשל שומר הרשת. */
+  preload?: string[]
 }
 
 function portFree(port: number): Promise<boolean> {
@@ -131,9 +135,11 @@ export async function startApp(opts: StartAppOpts = {}): Promise<AppTarget> {
   const baseURL = `http://127.0.0.1:${port}`
   const layout: RunLayout = createRunLayout(REPO_ROOT)
   const cliSpecs = fixtureCliSpecs(opts.cliSpecs)
+  const preloads = (opts.preload ?? []).flatMap((file) => ["--preload", file])
   const child: ChildProcess = spawn(
     "bun",
     [
+      ...preloads,
       "packages/backend/src/bin/drive-coding.ts",
       "--host",
       "127.0.0.1",
@@ -149,6 +155,7 @@ export async function startApp(opts: StartAppOpts = {}): Promise<AppTarget> {
         layout,
         port,
         cliSpecsJson: JSON.stringify(cliSpecs),
+        guardLog: opts.preload?.length ? layout.guardLog : undefined,
       }),
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -187,7 +194,13 @@ export async function startApp(opts: StartAppOpts = {}): Promise<AppTarget> {
       return failBoot(`BE exited during boot. log:\n${log.join("").slice(-4000)}`)
     }
     if (await healthy(baseURL, 2000)) {
-      return { baseURL, external: false, noteAgent, dispose }
+      return {
+        baseURL,
+        external: false,
+        owned: { root: layout.root, agentsStoreFile: layout.agentsStoreFile, guardLog: layout.guardLog, pid: child.pid },
+        noteAgent,
+        dispose,
+      }
     }
     await new Promise((r) => setTimeout(r, 500))
   }

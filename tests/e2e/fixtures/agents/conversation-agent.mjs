@@ -61,6 +61,19 @@ function promptText(params) {
     .join("")
 }
 
+function rejectSession(message) {
+  const given = message.params?.sessionId
+  if (typeof given === "string" && given !== "" && given === sessionId) return false
+  if (message.id !== undefined) {
+    send({
+      jsonrpc: "2.0",
+      id: message.id,
+      error: { code: -32602, message: "Invalid sessionId" },
+    })
+  }
+  return true
+}
+
 function openTurn(session) {
   for (const turn of turns.values()) {
     if (turn.sessionId === session && !turn.ended) return turn
@@ -188,11 +201,12 @@ function handle(message) {
     return
   }
   if (message.method === "session/prompt" && message.id !== undefined) {
+    if (rejectSession(message)) return
     turnCount += 1
     const turn = {
       turnId: `${runId}-${turnCount}`,
       requestId: message.id,
-      sessionId: message.params?.sessionId ?? sessionId,
+      sessionId: message.params.sessionId,
       text: promptText(message.params),
       cancelled: false,
       ended: false,
@@ -211,10 +225,16 @@ function handle(message) {
     return
   }
   if (message.method === "session/cancel") {
-    const turn = openTurn(message.params?.sessionId)
+    if (rejectSession(message)) return
+    const turn = openTurn(message.params.sessionId)
     if (turn) {
       turn.cancelled = true
-      writeEvent({ type: "cancel_received", turnId: turn.turnId, sessionId: turn.sessionId })
+      writeEvent({
+        type: "cancel_received",
+        turnId: turn.turnId,
+        sessionId: turn.sessionId,
+        text: turn.text,
+      })
       turn.notify()
     }
     if (message.id !== undefined) send({ jsonrpc: "2.0", id: message.id, result: {} })

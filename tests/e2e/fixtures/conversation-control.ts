@@ -25,7 +25,7 @@ export type RecordedEvent =
       stage: "first-chunk" | "second-chunk"
       text: string
     }
-  | { type: "cancel_received"; runId: string; turnId: string; sessionId: string }
+  | { type: "cancel_received"; runId: string; turnId: string; sessionId: string; text: string }
   | {
       type: "turn_ended"
       runId: string
@@ -37,6 +37,7 @@ export type RecordedEvent =
 
 export interface ConversationControl {
   waitFor(event: RecordedEvent["type"], turnId?: string): Promise<RecordedEvent>
+  seen(event: RecordedEvent["type"], turnId?: string): boolean
   release(turnId: string, stage: ConversationStage): Promise<void>
   assertPromptCount(expected: number): Promise<void>
   dispose(): Promise<void>
@@ -97,6 +98,12 @@ export function createConversationControl(controlDir: string): ConversationContr
         await new Promise((resolve) => setTimeout(resolve, 15))
       }
       throw new Error(`timeout waiting for ${event}${turnId ? ` ${turnId}` : ""}`)
+    },
+
+    seen(event, turnId) {
+      return readEvents(controlDir).some(
+        (item) => item.type === event && (turnId === undefined || ("turnId" in item && item.turnId === turnId)),
+      )
     },
 
     async release(turnId, stage) {

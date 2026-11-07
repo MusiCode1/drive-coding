@@ -102,17 +102,18 @@ export type ConnectOpts = {
    * `ws` נכתב ל-sessionStorage לפני הסקריפטים וגם כ-query, כי שניהם
    * קודמים להעדפה השמורה.
    */
-  transport?: "ws"
+  transport?: "ws" | "http"
 }
 
 /** מחבר סשן ומחזיר כשה-chat נטען. אינו שולח prompt ⇒ אפס טוקנים. */
 export async function connect(page: Page, baseURL: string, opts: ConnectOpts): Promise<T> {
-  if (opts.transport === "ws") {
-    await page.addInitScript(() => {
-      sessionStorage.setItem("sessionTransport", "ws")
-    })
+  if (opts.transport) {
+    const transport = opts.transport
+    await page.addInitScript((value) => {
+      sessionStorage.setItem("sessionTransport", value)
+    }, transport)
   }
-  const start = opts.transport === "ws" ? `${baseURL}/?sessionTransport=ws` : `${baseURL}/`
+  const start = opts.transport ? `${baseURL}/?sessionTransport=${opts.transport}` : `${baseURL}/`
   await page.goto(start, { waitUntil: "domcontentloaded" })
   const { t } = await i18nForPage(page)
   await expect(page.locator("#connect-form")).toBeVisible()
