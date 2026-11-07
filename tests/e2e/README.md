@@ -35,8 +35,10 @@ npx playwright test
 | מה | למה | בדיקה |
 |---|---|---|
 | `linux-gui` רץ | שם הדפדפן | `docker inspect linux-gui --format '{{.State.Running}}'` |
-| ‏CLI של סוכן מותקן | הבדיקות מחברות סשן | `command -v claude` |
+| ‏Node | סוכן ה-fixture המקומי ובדיקות בידוד | `node --version` |
 | ‏`bun install` בעץ | ה-BE | — |
+
+בדיקת הניתוק בוחרת `cursor` במפורש. השרת שבבעלות החליפה מפנה את ה-CLI הזה אל סוכן ACP מקומי, עם `DC_DEPLOYMENT_DIR`, `HISTORY_DB_FILE`, `FE_STATIC_DIR` ו-`CLI_SPECS_FILE` ייחודיים, ובלי ירושת סודות. `npm run test:isolation` בודק את היצירה ואת סדר הניקוי בלי דפדפן.
 
 **אין צורך ב-`npx playwright install`** — ואסור: הוא חסום, ואין לנו שימוש בו.
 
@@ -56,7 +58,7 @@ npx playwright test
 |---|:---:|---|
 | `specs/i18n-anchors.spec.ts` | ❌ | שומר על מפתחות ה-i18n שכל שאר הבדיקות עוגנות עליהם. נכשל בזמן **קומפילציה** אם מפתח נמחק |
 | `specs/skeleton.spec.ts` | ✅ | שער: ה-BE מגיש FE, כרום עלה, CDP התחבר, אין שגיאות קונסול |
-| `specs/disconnect.spec.ts` | ✅ | רגרסיה ל-Bug D1 — ניתוק חוזר ל-`/` בלי באנר שגיאה |
+| `specs/disconnect.spec.ts` | ✅ | רגרסיית D1 על WebSocket. הבסיס **PARTIAL**: התעבורה מקובעת ל-`ws` ונדרש חיבור אחד אל `/ws/agent/:id`, הניתוק חוזר ל-`/` בלי באנר, ואסרשן הקונסול נשאר מלא. הוא נכשל על 404 אל `/api/agents/:id` של אותו סוכן. זה אינו GO, וכיבוי HTTP אינו מכוסה |
 | `specs/model-picker.spec.ts` | ✅ | בורר המודלים מאוכלס בשמות קריאים ולא במזהים גולמיים |
 
 **אף בדיקה אינה שולחת prompt** ⇒ אפס טוקנים ואפס תלות בספק חיצוני.

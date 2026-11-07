@@ -42,27 +42,47 @@ export async function i18nForPage(page: Page): Promise<{ t: T; locale: Locale }>
  * (מסלול ה-Dialog במובייל, `ui/Select.svelte:209`) → ויתור מפורש.
  */
 async function openSelect(page: Page, ariaLabel: string) {
-  const trigger = page.getByLabel(ariaLabel, { exact: true }).first()
+  const trigger = page.getByLabel(ariaLabel, { exact: true })
+  await expect(trigger).toBeVisible()
   await trigger.click()
 
   const controls = await trigger.getAttribute("aria-controls")
   // בורר-מאפיין ולא `#id` — id עם תווים מיוחדים שובר סלקטור CSS, ו-CSS.escape
   // אינו קיים ב-Node שבו נבנית המחרוזת.
-  if (controls) return page.locator(`[id="${controls.replace(/"/g, '\\"')}"]`)
+  if (controls) {
+    const content = page.locator(`[id="${controls.replace(/"/g, '\\"')}"]`)
+    await expect(content).toBeVisible()
+    return content
+  }
 
+  // מובייל: Dialog בלי aria-controls. מחכים שהדיאלוג עצמו יציב לפני חיפוש אפשרויות.
   const dialog = page.getByRole("dialog")
-  if ((await dialog.count()) > 0) return dialog.first()
+  await expect(dialog).toBeVisible()
+  await expect.poll(async () => dialog.getByRole("button").count()).toBeGreaterThan(0)
+  return dialog
+}
 
-  throw new Error(
-    `לא נמצא מיכל לבורר "${ariaLabel}" — אין aria-controls ואין role=dialog. ` +
-      `בלי תיחום אסור לחפש אפשרויות, כי הדף מכיל מאות כפתורים דומים.`,
-  )
+/**
+ * תווית האפשרות היא עלה `<span>`. השם הנגיש של הכפתור כולל גם את המונוגרמה
+ * (למשל `CU` לפני `cursor`), ולכן התאמה על השם כולו מחטיאה.
+ */
+function optionLabelPattern(optionText: string | RegExp): RegExp {
+  if (optionText instanceof RegExp) {
+    const source = optionText.source.replace(/^\^/, "").replace(/\$$/, "")
+    return new RegExp(`^${source}$`, optionText.flags)
+  }
+  return new RegExp(`^${optionText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)
 }
 
 /** בוחר ערך בבורר לפי ה-aria-label של ה-trigger וטקסט האפשרות. */
 export async function pickFromSelect(page: Page, ariaLabel: string, optionText: string | RegExp) {
   const content = await openSelect(page, ariaLabel)
-  await content.getByRole("button", { name: optionText }).first().click()
+  const label = optionLabelPattern(optionText)
+  const leaves = content.locator("span").filter({ hasNot: content.locator("span") }).filter({ hasText: label })
+  await expect(leaves, `תווית אחת עבור ${optionText}`).toHaveCount(1)
+  const option = leaves.locator("xpath=ancestor::button[1]")
+  await expect(option, `האפשרות ${optionText} מושבתת`).toBeEnabled()
+  await option.click()
 }
 
 /** קורא את תוויות האפשרויות של בורר. */
@@ -76,11 +96,24 @@ export type ConnectOpts = {
   cwd: string
   /** תווית התצוגה של ה-CLI (למשל /claude/i). בלי זה — נשארים בברירת המחדל. */
   cli?: string | RegExp
+  /**
+   * קיבוע תעבורה. בלי ערך שמור ה-FE עולה ב-HTTP
+   * (`DEFAULTS.sessionTransport` ב-`settings-persistence.ts`).
+   * `ws` נכתב ל-sessionStorage לפני הסקריפטים וגם כ-query, כי שניהם
+   * קודמים להעדפה השמורה.
+   */
+  transport?: "ws"
 }
 
 /** מחבר סשן ומחזיר כשה-chat נטען. אינו שולח prompt ⇒ אפס טוקנים. */
 export async function connect(page: Page, baseURL: string, opts: ConnectOpts): Promise<T> {
-  await page.goto(`${baseURL}/`, { waitUntil: "domcontentloaded" })
+  if (opts.transport === "ws") {
+    await page.addInitScript(() => {
+      sessionStorage.setItem("sessionTransport", "ws")
+    })
+  }
+  const start = opts.transport === "ws" ? `${baseURL}/?sessionTransport=ws` : `${baseURL}/`
+  await page.goto(start, { waitUntil: "domcontentloaded" })
   const { t } = await i18nForPage(page)
   await expect(page.locator("#connect-form")).toBeVisible()
 
@@ -90,12 +123,56 @@ export async function connect(page: Page, baseURL: string, opts: ConnectOpts): P
 
   const submit = page.getByRole("button", { name: t("connect.submit") })
   await expect(submit, "כפתור השליחה מושבת עד שיש cwd").toBeEnabled()
-  await submit.click()
 
-  // ⚠️ לא `"**/chat"` — הגלוב הזה מתאים רק לנתיב שמסתיים ב-/chat, והכתובת
-  // בפועל היא `/chat/<cli>/<sessionId>` (נמדד: /chat/opencode/ses_...).
-  // זה מה שהפיל את `tests/smoke/disconnect.mjs:70` בלי שאיש הבחין.
-  await page.waitForURL(/\/chat\//, { timeout: 120_000 })
+  const httpResult = page
+    .waitForResponse(
+      (res) => {
+        if (res.request().method() !== "POST") return false
+        try {
+          return new URL(res.url()).pathname === "/api/agents"
+        } catch {
+          return false
+        }
+      },
+      { timeout: 120_000 },
+    )
+    .then(async (res) => {
+      if (res.status() < 400) return { kind: "http-ok" as const }
+      let body = ""
+      try {
+        body = (await res.text()).slice(0, 500)
+      } catch {
+        body = ""
+      }
+      const banner = await page
+        .getByRole("alert")
+        .allInnerTexts()
+        .catch(() => [])
+      return { kind: "http-fail" as const, status: res.status(), body, banner }
+    })
+  const bannerResult = page
+    .getByRole("alert")
+    .waitFor({ state: "visible", timeout: 120_000 })
+    .then(async () => ({ kind: "banner" as const, banner: await page.getByRole("alert").innerText() }))
+  const urlResult = page.waitForURL(/\/chat\//, { timeout: 120_000 }).then(() => ({ kind: "url" as const }))
+
+  await submit.click()
+  const early = await Promise.race([urlResult, httpResult, bannerResult])
+  void urlResult.catch(() => undefined)
+  void httpResult.catch(() => undefined)
+  void bannerResult.catch(() => undefined)
+
+  if (early.kind === "http-fail") {
+    throw new Error(
+      `חיבור נכשל: HTTP ${early.status} banner=${early.banner.join(" | ")} body=${early.body}`,
+    )
+  }
+  if (early.kind === "banner") {
+    throw new Error(`חיבור נכשל: ${early.banner}`)
+  }
+  if (early.kind === "http-ok") {
+    await page.waitForURL(/\/chat\//, { timeout: 120_000 })
+  }
   // ⚠️ "חיבור" נמדד לפי כפתור הניתוק שמופיע רק בסשן חי, ולא לפי class של status.
   await expect(page.getByLabel(t("session.closeSession"), { exact: true })).toBeVisible({
     timeout: 120_000,

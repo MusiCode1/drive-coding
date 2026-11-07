@@ -20,6 +20,7 @@
  */
 import { execFileSync } from "node:child_process"
 import { chromium, type Browser } from "@playwright/test"
+import { isReservedCdpPort } from "./isolation.ts"
 
 const CONTAINER = process.env.LINUX_GUI_CONTAINER ?? "linux-gui"
 const PORT_BASE = Number(process.env.E2E_CDP_PORT ?? "9333")
@@ -33,8 +34,7 @@ export const LOCALE = (process.env.E2E_LOCALE ?? "he") as "he" | "en"
 const PORT_TRIES = 12
 const CDP_READY_MS = 20_000
 
-/** 🛑 הפרופיל המחובר. בדיקה שתיגע בו תפגע בסשנים אחרים. */
-const FORBIDDEN_PORTS = new Set([9222])
+/** 🛑 9222–9299 שמור לפרופיל המחובר. בדיקה שתיגע בו תפגע בסשנים אחרים. */
 
 export type ContainerChrome = {
   browser: Browser
@@ -73,7 +73,7 @@ async function cdpAnswers(port: number, timeoutMs: number): Promise<boolean> {
 async function findFreePort(): Promise<number> {
   for (let i = 0; i < PORT_TRIES; i++) {
     const port = PORT_BASE + i
-    if (FORBIDDEN_PORTS.has(port)) continue
+    if (isReservedCdpPort(port)) continue
     if (!(await cdpAnswers(port, 1500))) return port
   }
   throw new Error(`no free CDP port in ${PORT_BASE}..${PORT_BASE + PORT_TRIES - 1}`)
@@ -110,66 +110,79 @@ export async function launchContainerChrome(): Promise<ContainerChrome> {
   }
 
   const cdpPort = await findFreePort()
-  const profileDir = docker([
-    "exec", "--user", "abc", CONTAINER,
-    "mktemp", "-d", "/tmp/e2e-chrome-XXXXXXXX",
-  ]).trim()
-
-  // ⚠️ בלי --remote-debugging-address: הוא מונע מ-Chrome לפתוח את פורט ה-CDP
-  // בשקט (עולה, אבל אין מאזין ואין DevToolsActivePort). נמדד 18/10/2026.
-  docker([
-    "exec", "-d", "--user", "abc", CONTAINER,
-    "google-chrome",
-    `--user-data-dir=${profileDir}`,
-    `--remote-debugging-port=${cdpPort}`,
-    "--headless=new",
-    // ⚠️ `--lang` לבדו אינו משנה את `navigator.language` (נמדד: הדף עלה באנגלית
-    // למרות --lang=he). `--accept-lang` כן. ובכל זאת מי שקובע בבדיקה הוא
-    // `i18nForPage()`, שקורא את השפה מהדף במקום להניח אותה.
-    `--lang=${LOCALE}`,
-    `--accept-lang=${LOCALE}`,
-    "--no-sandbox",
-    "--disable-gpu",
-    "--disable-dev-shm-usage",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--autoplay-policy=no-user-gesture-required",
-    "about:blank",
-  ])
-
-  const deadline = Date.now() + CDP_READY_MS
-  let ready = false
-  while (Date.now() < deadline) {
-    if (await cdpAnswers(cdpPort, 2000)) {
-      ready = true
-      break
-    }
-    await new Promise((r) => setTimeout(r, 400))
-  }
-  if (!ready) {
-    killByProfile(profileDir)
-    throw new Error(`CDP did not come up on 127.0.0.1:${cdpPort} within ${CDP_READY_MS}ms`)
-  }
-
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-
-  return {
-    browser,
-    cdpPort,
-    profileDir,
-    dispose: async () => {
+  let profileDir = ""
+  let browser: Browser | undefined
+  const cleanup = async () => {
+    const errors: string[] = []
+    if (browser) {
       try {
         await browser.close()
-      } catch {
-        /* ייתכן שהתהליך כבר מת */
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err))
       }
-      // connectOverCDP + close() אינו מבטיח שהתהליך ייפול — מוודאים לפי הפרופיל.
+    }
+    if (profileDir) {
       killByProfile(profileDir)
       try {
         docker(["exec", "--user", "abc", CONTAINER, "rm", "-rf", profileDir])
-      } catch {
-        /* /tmp בקונטיינר מתנקה בלאו הכי */
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err))
       }
-    },
+    }
+    if (errors.length > 0) throw new Error(`chrome cleanup failed: ${errors.join("; ")}`)
+  }
+
+  try {
+    profileDir = docker([
+      "exec", "--user", "abc", CONTAINER,
+      "mktemp", "-d", "/tmp/e2e-chrome-XXXXXXXX",
+    ]).trim()
+
+    // ⚠️ בלי --remote-debugging-address: הוא מונע מ-Chrome לפתוח את פורט ה-CDP
+    // בשקט (עולה, אבל אין מאזין ואין DevToolsActivePort). נמדד 18/10/2026.
+    docker([
+      "exec", "-d", "--user", "abc", CONTAINER,
+      "google-chrome",
+      `--user-data-dir=${profileDir}`,
+      `--remote-debugging-port=${cdpPort}`,
+      "--headless=new",
+      // ⚠️ `--lang` לבדו אינו משנה את `navigator.language` (נמדד: הדף עלה באנגלית
+      // למרות --lang=he). `--accept-lang` כן. ובכל זאת מי שקובע בבדיקה הוא
+      // `i18nForPage()`, שקורא את השפה מהדף במקום להניח אותה.
+      `--lang=${LOCALE}`,
+      `--accept-lang=${LOCALE}`,
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--autoplay-policy=no-user-gesture-required",
+      "about:blank",
+    ])
+
+    const deadline = Date.now() + CDP_READY_MS
+    let ready = false
+    while (Date.now() < deadline) {
+      if (await cdpAnswers(cdpPort, 2000)) {
+        ready = true
+        break
+      }
+      await new Promise((r) => setTimeout(r, 400))
+    }
+    if (!ready) {
+      throw new Error(`CDP did not come up on 127.0.0.1:${cdpPort} within ${CDP_READY_MS}ms`)
+    }
+
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
+    return { browser, cdpPort, profileDir, dispose: cleanup }
+  } catch (err) {
+    try {
+      await cleanup()
+    } catch (cleanupErr) {
+      const reason = err instanceof Error ? err.message : String(err)
+      const extra = cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
+      throw new Error(`${reason}\n${extra}`)
+    }
+    throw err
   }
 }

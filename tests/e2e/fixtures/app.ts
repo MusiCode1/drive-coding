@@ -14,6 +14,16 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createServer } from "node:net"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import {
+  buildBackendEnv,
+  closeOwnedAgents,
+  createRunLayout,
+  disposeOwned,
+  externalBaseDecision,
+  removeRunLayout,
+  stopChildProcess,
+  type RunLayout,
+} from "./isolation.ts"
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..")
 
@@ -28,7 +38,16 @@ export type AppTarget = {
   baseURL: string
   /** true כשהשתמשנו במופע חי שלא אנחנו הרמנו — ולכן גם לא נוריד. */
   external: boolean
+  /** רושם סוכן שהבדיקה יצרה. dispose סוגר רק מזהים כאלה, לפני כיבוי ה-BE. */
+  noteAgent: (id: string) => void
   dispose: () => Promise<void>
+}
+
+export type StartAppOpts = {
+  /** false = חליפת השיחה אינה רשאית להיצמד ל-E2E_BASE_URL. */
+  allowExternal?: boolean
+  /** דריסת CLI. בלי זה השרת בבעלותנו מפנה את cursor אל סוכן ACP מקומי. */
+  cliSpecs?: Record<string, { bin: string; args: string[] }>
 }
 
 function portFree(port: number): Promise<boolean> {
@@ -67,26 +86,65 @@ function buildFrontendIfStale(): void {
   })
 }
 
-export async function startApp(): Promise<AppTarget> {
-  const existing = process.env.E2E_BASE_URL
-  if (existing) {
+function fixtureCliSpecs(override: StartAppOpts["cliSpecs"]): Record<string, { bin: string; args: string[] }> {
+  if (override) return override
+  return {
+    cursor: {
+      bin: process.execPath,
+      args: [resolve(REPO_ROOT, "packages/backend/tests/fixtures/fake-acp-agent.mjs")],
+    },
+  }
+}
+
+export async function startApp(opts: StartAppOpts = {}): Promise<AppTarget> {
+  const decision = externalBaseDecision(process.env.E2E_BASE_URL, opts.allowExternal)
+  if (decision.mode === "refuse") {
+    throw new Error("חליפת השיחה אינה משתמשת ב-E2E_BASE_URL; היא מקימה BE בבעלותה")
+  }
+  const noted = new Set<string>()
+  const noteAgent = (id: string) => {
+    noted.add(id)
+  }
+  if (decision.mode === "external") {
+    const existing = process.env.E2E_BASE_URL ?? ""
     if (!(await healthy(existing, 5000))) {
       throw new Error(`E2E_BASE_URL=${existing} did not answer GET /api/health`)
     }
-    return { baseURL: existing, external: true, dispose: async () => {} }
+    return {
+      baseURL: existing,
+      external: true,
+      noteAgent,
+      dispose: async () => {
+        await closeOwnedAgents(existing, [...noted])
+      },
+    }
   }
 
   buildFrontendIfStale()
 
   const port = await findFreePort()
   const baseURL = `http://127.0.0.1:${port}`
-
+  const layout: RunLayout = createRunLayout(REPO_ROOT)
+  const cliSpecs = fixtureCliSpecs(opts.cliSpecs)
   const child: ChildProcess = spawn(
     "bun",
-    ["packages/backend/src/bin/drive-coding.ts", "--host", "127.0.0.1"],
+    [
+      "packages/backend/src/bin/drive-coding.ts",
+      "--host",
+      "127.0.0.1",
+      "--config-json",
+      "{}",
+      "--secrets",
+      layout.secretsFile,
+    ],
     {
       cwd: REPO_ROOT,
-      env: { ...process.env, PORT: String(port) },
+      env: buildBackendEnv({
+        inherit: process.env,
+        layout,
+        port,
+        cliSpecsJson: JSON.stringify(cliSpecs),
+      }),
       stdio: ["ignore", "pipe", "pipe"],
     },
   )
@@ -100,27 +158,35 @@ export async function startApp(): Promise<AppTarget> {
     exited = true
   })
 
+  const dispose = () =>
+    disposeOwned({
+      closeAgents: () => closeOwnedAgents(baseURL, [...noted]),
+      stopProcess: () => stopChildProcess(child, () => exited),
+      removeDirs: () => removeRunLayout(layout.root),
+    })
+
+  const failBoot = async (reason: string): Promise<never> => {
+    try {
+      await dispose()
+    } catch (err) {
+      const cleanup = err instanceof Error ? err.message : String(err)
+      throw new Error(`${reason}\ncleanup: ${cleanup}`)
+    }
+    throw new Error(reason)
+  }
+
   const deadline = Date.now() + BOOT_MS
   while (Date.now() < deadline) {
     if (exited) {
-      throw new Error(`BE exited during boot. log:\n${log.join("").slice(-4000)}`)
+      return failBoot(`BE exited during boot. log:\n${log.join("").slice(-4000)}`)
     }
     if (await healthy(baseURL, 2000)) {
-      return {
-        baseURL,
-        external: false,
-        dispose: async () => {
-          if (child.pid && !exited) {
-            child.kill("SIGTERM")
-            await new Promise((r) => setTimeout(r, 2000))
-            if (!exited) child.kill("SIGKILL")
-          }
-        },
-      }
+      return { baseURL, external: false, noteAgent, dispose }
     }
     await new Promise((r) => setTimeout(r, 500))
   }
 
-  child.kill("SIGKILL")
-  throw new Error(`BE did not become healthy on ${baseURL} within ${BOOT_MS}ms. log:\n${log.join("").slice(-4000)}`)
+  return failBoot(
+    `BE did not become healthy on ${baseURL} within ${BOOT_MS}ms. log:\n${log.join("").slice(-4000)}`,
+  )
 }

@@ -6,6 +6,7 @@
   "description": "End-to-end browser tests. Deliberately outside the Bun workspace so `bun install` stays fast — same rationale as tests/smoke/. Browsers are NOT downloaded here: the suite connects over CDP to Chrome inside the linux-gui container, because downloading/running a browser on the host is blocked by host-browser-guard.",
   "scripts": {
     "test": "playwright test",
+    "test:isolation": "node --test fixtures/isolation.test.mjs",
     "report": "playwright show-report",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
