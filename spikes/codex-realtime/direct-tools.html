@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ספייק 5: GPT-Live עם כלים</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 52rem; }
+  button { font-size: 1.1rem; padding: .6rem 1.2rem; margin: .2rem; }
+  ol li { margin: .3rem 0; }
+  #state { margin: .6rem 0; font-weight: bold; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+  pre { background: #f4f4f4; padding: .5rem; font-size: .72rem; height: 18rem; overflow: auto; direction: ltr; text-align: left; white-space: pre-wrap; }
+  #transcript { height: 18rem; overflow: auto; background: #fafafa; padding: .5rem; font-size: .85rem; }
+  #transcript p { margin: .2rem 0; } .user { color: #0b5394; } .assistant { color: #38761d; } .agent { color: #7f6000; }
+  #meter { height: .5rem; background: #ddd; } #meter div { height: 100%; width: 0; background: #6aa84f; }
+</style>
+</head>
+<body>
+<h2>ספייק 5: GPT-Live עם כלים (מצב responses)</h2>
+<ol>
+  <li>לחץ <b>התחל</b> ואשר מיקרופון.</li>
+  <li>"תבדוק כמה קבצים יש בתיקייה". הכלי הצפוי הוא <code>forward_to_agent</code>, והתשובה 3.</li>
+  <li>"מה המספר הסודי?". הכלי הצפוי הוא <code>get_secret_number</code>, והתשובה 4217. רק הכלי יודע אותה.</li>
+  <li>"תעצור את מה שהסוכן עושה". הכלי הצפוי הוא <code>cancel_turn</code>.</li>
+  <li>"תסגור את השיחה". הכלי הצפוי הוא <code>close_voice</code>, והשיחה תיסגר לבד.</li>
+</ol>
+<button id="start">התחל</button><button id="stop" disabled>עצור</button>
+<div id="state">מוכן</div>
+<div id="meter"><div></div></div>
+<div class="cols">
+  <div><h4>שיחה</h4><div id="transcript"></div></div>
+  <div><h4>אירועים</h4><pre id="log"></pre></div>
+</div>
+<audio id="out" autoplay></audio>
+<script>
+window.onerror = (m, s, l) => { document.getElementById("state").textContent = `שגיאת JS: ${m} (${l})`; };
+window.onunhandledrejection = (e) => { document.getElementById("state").textContent = `שגיאה: ${e.reason}`; };
+const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+const $ = (id) => document.getElementById(id);
+const ts = () => new Date().toISOString().slice(11, 19);
+const put = (s) => { const line = document.createElement("div"); line.textContent = `${ts()} ${s}`; $("log").prepend(line); };
+const say = (cls, s) => { const p = document.createElement("p"); p.className = cls; p.textContent = s; $("transcript").appendChild(p); $("transcript").scrollTop = 1e9; };
+const state = (s) => { $("state").textContent = s; put(`[state] ${s}`); };
+const report = (o) => fetch(base + "dc", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(o) }).catch(() => {});
+let pc, stream, dc, deltaCounts = {}, turnText = {};
+
+function meter(s) {
+  const ctx = new AudioContext(); const an = ctx.createAnalyser(); ctx.createMediaStreamSource(s).connect(an);
+  const buf = new Uint8Array(an.fftSize);
+  (function tick() { an.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128));
+    $("meter").firstChild.style.width = `${Math.min(100, m)}%`; if (stream) requestAnimationFrame(tick); })();
+}
+function send(o) { dc.send(JSON.stringify(o)); report({ dir: "out", event: o }); put(`[dc→] ${o.type}`); }
+function chunks(text, max = 450) {
+  const out = []; let cur = "";
+  for (const ch of text) { if (new TextEncoder().encode(cur + ch).length > max) { out.push(cur); cur = ""; } cur += ch; }
+  if (cur) out.push(cur); return out;
+}
+
+async function delegate(item) {
+  const text = (item.content ?? []).map((c) => c.text ?? "").join(" ").trim();
+  say("agent", `→ לסוכן: ${text}`);
+  const t0 = performance.now();
+  try {
+    const r = await fetch(base + "delegate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: item.id, text }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    say("agent", `← מהסוכן (${((performance.now() - t0) / 1000).toFixed(1)} ש'): ${j.answer}`);
+    for (const c of chunks(j.answer)) send({ type: "delegation.context.append", delegation_item_id: item.id, channel: "speakable", content: [{ type: "input_text", text: c }] });
+  } catch (e) {
+    say("agent", `✗ ${e.message}`);
+    send({ type: "delegation.context.append", delegation_item_id: item.id, channel: "speakable", content: [{ type: "input_text", text: `The agent failed: ${e.message}` }] });
+  }
+}
+
+const handledCalls = new Set(); let innerCounts = {};
+function findCalls(o, out = []) {
+  if (o && typeof o === "object") {
+    if (o.type === "function_call" && o.call_id && o.name && typeof o.arguments === "string" && (o.status === undefined || o.status === "completed")) out.push(o);
+    for (const v of Object.values(o)) findCalls(v, out);
+  }
+  return out;
+}
+async function runTool(call, delegationId) {
+  if (handledCalls.has(call.call_id)) return; handledCalls.add(call.call_id);
+  let args = {}; try { args = JSON.parse(call.arguments || "{}"); } catch {}
+  say("agent", `🔧 ${call.name}(${call.arguments || ""})`);
+  report({ toolCall: { name: call.name, args, call_id: call.call_id, delegationId } });
+  const t0 = performance.now();
+  const r = await fetch(base + "tool", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: call.name, args, callId: call.call_id }) });
+  const j = await r.json();
+  say("agent", `← ${call.name} (${((performance.now() - t0) / 1000).toFixed(1)} ש'): ${JSON.stringify(j.output)}`);
+  const d = delegationId ? { delegation_id: delegationId } : {};
+  send({ type: "response.item.create", ...d, item: { type: "function_call_output", call_id: call.call_id, output: JSON.stringify(j.output) } });
+  send({ type: "response.create", ...d });
+  if (call.name === "close_voice") setTimeout(() => $("stop").click(), 5000);
+}
+function onDc(raw) {
+  let m; try { m = JSON.parse(raw); } catch { report({ nonJson: String(raw).slice(0, 500) }); return; }
+  const t = m.type ?? "?";
+  const inner = m.event?.type;
+  if (/\.delta$/.test(t) || (inner && /\.delta$/.test(inner))) { const k = inner ? `${t}:${inner}` : t; deltaCounts[k] = (deltaCounts[k] ?? 0) + 1; return; }
+  if (t !== "input_transcript.added" && t !== "output_transcript.added") report({ dir: "in", event: m });
+  if (t === "turn.done") say(m.turn?.role === "user" ? "user" : "assistant", `${m.turn?.role === "user" ? "אתה" : "קול"}: ${m.turn?.transcript ?? ""}`);
+  if (t === "delegation.created") {
+    put(`[dc] delegation.created target=${m.item?.target ?? m.delegation?.target}`);
+    if ((m.item?.target ?? m.delegation?.target) === "client") { delegate(m.item); return; }
+  }
+  for (const call of findCalls(m)) runTool(call, m.delegation_id ?? m.item?.id);
+  if (!/transcript\.added/.test(t)) put(`[dc] ${t}${inner ? " / " + inner : ""}${m.error ? " " + JSON.stringify(m.error).slice(0, 160) : ""}`);
+}
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  try {
+    state("מבקש מיקרופון…");
+    stream = await Promise.race([
+      navigator.mediaDevices.getUserMedia({ audio: true }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("המיקרופון לא נענה תוך 10 שניות")), 10000)),
+    ]);
+    meter(stream);
+    pc = new RTCPeerConnection();
+    pc.onconnectionstatechange = () => state(`WebRTC: ${pc.connectionState}`);
+    pc.ontrack = (e) => { $("out").srcObject = e.streams[0]; put("[track] אודיו נכנס"); };
+    for (const t of stream.getTracks()) pc.addTrack(t, stream);
+    dc = pc.createDataChannel("oai-events");
+    dc.onopen = () => { put("[dc] open"); report({ dcOpen: true }); };
+    dc.onclose = () => report({ dcClose: true, deltaCounts });
+    dc.onmessage = (e) => onDc(e.data);
+    await pc.setLocalDescription(await pc.createOffer());
+    state("יוצר שיחה מול GPT-Live…");
+    const r = await fetch(base + "offer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sdp: pc.localDescription.sdp }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(JSON.stringify(j.error));
+    await pc.setRemoteDescription({ type: "answer", sdp: j.sdp });
+    put(`[call] ${j.callId}`);
+    state("מתחבר…"); $("stop").disabled = false;
+  } catch (e) { state(`שגיאה: ${e.message}`); report({ startError: String(e) }); $("start").disabled = false; }
+};
+
+$("stop").onclick = async () => {
+  report({ stop: true, deltaCounts });
+  try { send({ type: "session.close" }); } catch {}
+  pc?.close(); stream?.getTracks().forEach((t) => t.stop()); stream = undefined;
+  state("נעצר"); $("start").disabled = false; $("stop").disabled = true;
+};
+</script>
+</body>
+</html>

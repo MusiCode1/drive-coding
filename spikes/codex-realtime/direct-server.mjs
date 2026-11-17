@@ -18,6 +18,21 @@ const HERE = new URL(".", import.meta.url).pathname;
 const LOG = `${HERE}direct-events.log`;
 const log = (src, o) => appendFileSync(LOG, `${new Date().toISOString()} ${src} ${JSON.stringify(o)}\n`);
 const VOICE_PROMPT = readFileSync(`${HERE}voice-prompt.txt`, "utf8");
+const MODE = process.env.MODE ?? "client";
+const BACKEND_MODEL = process.env.BACKEND_MODEL ?? "gpt-6-luna";
+const fnTool = (name, description, properties = {}, required = []) => ({ type: "function", name, description, parameters: { type: "object", properties, required } });
+const TOOLS = [
+  fnTool("forward_to_agent", "Send a request to the user's coding agent and get its answer. Use for anything about files, code, the computer, or the agent itself. Rephrase the request so it is addressed to the agent ('you').", { request: { type: "string", description: "The request, addressed to the agent." } }, ["request"]),
+  fnTool("cancel_turn", "Cancel the coding agent's currently running task. Use when the user says stop / cancel / enough."),
+  fnTool("close_voice", "End this voice conversation. Use when the user asks to end, hang up or close the conversation."),
+  fnTool("get_secret_number", "Returns the secret number. Use whenever the user asks for the secret number."),
+];
+const BACKEND_INSTRUCTIONS = "You are the backend of a voice secretary for a coding agent. Use the tools: forward_to_agent for anything about files, code, the computer or the agent; cancel_turn to stop the agent's task; close_voice to end the conversation; get_secret_number for the secret number. Never answer such questions from your own knowledge. After a tool result, answer in one short sentence in the user's language.";
+const buildSession = () => {
+  const s = frameless_session({ instructions: VOICE_PROMPT });
+  if (MODE === "tools") s.delegation = { type: "responses", responses: { model: BACKEND_MODEL, instructions: BACKEND_INSTRUCTIONS, tools: TOOLS, tool_choice: "auto" } };
+  return s;
+};
 
 const mcp = new Client({ name: "dc-spike-direct", version: "0" });
 await mcp.connect(new StreamableHTTPClientTransport(new URL(MCP_URL)));
@@ -39,13 +54,14 @@ http.createServer(async (r, res) => {
   try {
     if (route === "" && r.method === "GET") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-      res.end(readFileSync(`${HERE}direct.html`)); return;
+      res.end(readFileSync(`${HERE}${MODE === "tools" ? "direct-tools.html" : "direct.html"}`)); return;
     }
     if (route === "offer" && r.method === "POST") {
       const { sdp } = JSON.parse(await body(r));
       const t0 = Date.now();
-      const c = await createCall({ sdp, session: frameless_session({ instructions: VOICE_PROMPT }) });
-      log("call", { status: c.status, callId: c.callId, ms: Date.now() - t0, error: c.error });
+      const session = buildSession();
+      const c = await createCall({ sdp, session });
+      log("call", { mode: MODE, status: c.status, callId: c.callId, ms: Date.now() - t0, error: c.error, delegation: session.delegation });
       return c.ok ? json(res, 200, { sdp: c.sdp, callId: c.callId }) : json(res, 502, { error: c.error ?? c.status });
     }
     if (route === "delegate" && r.method === "POST") {
@@ -58,6 +74,22 @@ http.createServer(async (r, res) => {
       try { answer = JSON.parse(raw).text ?? raw; } catch {}
       log("delegate-out", { id, ms: Date.now() - t0, answer });
       return json(res, 200, { answer, ms: Date.now() - t0 });
+    }
+    if (route === "tool" && r.method === "POST") {
+      const { name, args, callId } = JSON.parse(await body(r));
+      const t0 = Date.now();
+      log("tool-in", { name, args, callId });
+      let output;
+      if (name === "forward_to_agent") {
+        const out = await mcp.callTool({ name: "session_send", arguments: { agent: TARGET, prompt: frame(args?.request ?? ""), timeoutSec: 120 } }, undefined, { timeout: 130000 });
+        const raw = out.content?.[0]?.text ?? "";
+        try { output = { answer: JSON.parse(raw).text ?? raw }; } catch { output = { answer: raw }; }
+      } else if (name === "cancel_turn") output = { ok: true, note: "Cancelled (simulated in this spike)." };
+      else if (name === "close_voice") output = { ok: true, note: "Closing the conversation." };
+      else if (name === "get_secret_number") output = { secret: 4217 };
+      else output = { error: `unknown tool ${name}` };
+      log("tool-out", { name, callId, ms: Date.now() - t0, output });
+      return json(res, 200, { output, ms: Date.now() - t0 });
     }
     if (route === "dc" && r.method === "POST") { log("dc", JSON.parse(await body(r))); return json(res, 200, {}); }
     res.writeHead(404); res.end();
