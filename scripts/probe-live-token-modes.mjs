@@ -86,6 +86,7 @@ const SYSTEM_INSTRUCTION =
  * call (the assistant transcript is needed by the UI from `live-ears` onward).
  */
 const SESSION_CONFIG = {
+  sessionResumption: {},
   responseModalities: [Modality.AUDIO],
   inputAudioTranscription: {},
   outputAudioTranscription: {},

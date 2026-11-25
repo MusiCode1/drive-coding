@@ -45,6 +45,7 @@ export function buildGeminiLiveConfig(opts: {
   actions: readonly LiveActionSpec[]
   systemInstruction: string
   voiceName: string
+  resumeHandle?: string
 }): Record<string, unknown> {
   return {
     responseModalities: ["AUDIO"],
@@ -56,6 +57,7 @@ export function buildGeminiLiveConfig(opts: {
     tools: [{ functionDeclarations: opts.actions.map(declarationFromAction) }],
     systemInstruction: { parts: [{ text: opts.systemInstruction }] },
     thinkingConfig: { thinkingBudget: 0 },
+    sessionResumption: opts.resumeHandle ? { handle: opts.resumeHandle } : {},
     contextWindowCompression: { slidingWindow: {} },
   }
 }

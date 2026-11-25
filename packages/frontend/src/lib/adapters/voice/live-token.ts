@@ -17,6 +17,7 @@ export type LiveTokenResult = {
 export async function fetchLiveToken(opts?: {
   language?: "he" | "en"
   voiceName?: string
+  resumeHandle?: string
 }): Promise<LiveTokenResult> {
   const language = opts?.language ?? "he"
   const actions = buildLiveActions()
@@ -24,6 +25,7 @@ export async function fetchLiveToken(opts?: {
     systemInstruction: buildLiveSecretaryPrompt({ language, tools: actions }),
     actions: actions.map((a) => a.name),
     voiceName: opts?.voiceName,
+    resumeHandle: opts?.resumeHandle,
   }
 
   const res = await fetch("/api/voice/live/token", {

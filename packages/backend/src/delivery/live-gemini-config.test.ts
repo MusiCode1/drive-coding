@@ -81,6 +81,16 @@ describe("buildGeminiLiveConfig()", () => {
     expect(tools[0]?.functionDeclarations.length).toBe(13)
   })
 
+  it.each([undefined, "resume-test"])("locks session resumption (%s)", (resumeHandle) => {
+    const built = buildGeminiLiveConfig({
+      actions: [],
+      systemInstruction: "test",
+      voiceName: "Puck",
+      resumeHandle,
+    })
+    expect(built.sessionResumption).toEqual(resumeHandle ? { handle: resumeHandle } : {})
+  })
+
   it("includes contextWindowCompression.slidingWindow for long sessions", () => {
     const built = buildGeminiLiveConfig({
       actions: buildLiveActions(["forward"]),

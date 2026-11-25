@@ -14,11 +14,14 @@ export type LiveEvent =
   | { type: "turn_done"; role: "user" | "assistant" }
   | { type: "usage"; totalTokens: number; promptTokens: number }
   | { type: "error"; message: string }
-  | { type: "closed"; reason?: string }
+  | { type: "resumption"; handle: string | null; resumable: boolean }
+  | { type: "go_away"; timeLeftMs: number | null }
+  | { type: "closed"; reason?: string; code?: number }
 
 export type LiveCommand =
   | { type: "audio"; pcm: Uint8Array }
   | { type: "audio_stream_end" }
+  | { type: "keepalive" }
   | { type: "context"; text: string; channel: "speakable" | "silent" }
   | { type: "action_result"; id: string; name: string; result: unknown }
   | { type: "close" }

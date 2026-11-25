@@ -2,7 +2,7 @@
  * http-live-token.ts — POST /api/voice/live/token ephemeral token minting.
  *
  * Slice: live-contract-gemini, Commit 1.
- * IMPORTANT: never log the API key or the minted token.
+ * IMPORTANT: never log the API key, the minted token, or a resume handle.
  */
 
 import { buildLiveActions } from "@drive-coding/core/voice/live-actions"
@@ -15,6 +15,7 @@ import { resolveProviderAuth } from "./proxy-auth.js"
 const liveTokenRequestSchema = type({
   "model?": "string",
   "voiceName?": "string",
+  "resumeHandle?": "string",
   systemInstruction: "string",
   actions: "string[]",
 })
@@ -22,6 +23,7 @@ const liveTokenRequestSchema = type({
 export interface LiveTokenRequest {
   model?: string
   voiceName?: string
+  resumeHandle?: string
   systemInstruction: string
   actions: readonly string[]
 }
@@ -62,6 +64,7 @@ export function registerLiveTokenHttp(app: Hono, env: NodeJS.ProcessEnv): void {
       actions,
       systemInstruction: parsed.systemInstruction,
       voiceName,
+      resumeHandle: parsed.resumeHandle,
     })
 
     const expireTime = new Date(Date.now() + 30 * 60_000)
@@ -73,16 +76,18 @@ export function registerLiveTokenHttp(app: Hono, env: NodeJS.ProcessEnv): void {
       httpOptions: { apiVersion: "v1alpha" },
     })
 
-    const tok = await admin.authTokens.create({
-      config: {
-        uses: 1,
-        expireTime: expireTime.toISOString(),
-        newSessionExpireTime: newSessionExpireTime.toISOString(),
-        liveConnectConstraints: { model, config: sessionConfig },
-      },
-    })
+    const tok = await admin.authTokens
+      .create({
+        config: {
+          uses: 1,
+          expireTime: expireTime.toISOString(),
+          newSessionExpireTime: newSessionExpireTime.toISOString(),
+          liveConnectConstraints: { model, config: sessionConfig },
+        },
+      })
+      .catch(() => undefined) // SDK errors can echo request constraints, including the handle.
 
-    const token = tok.name
+    const token = tok?.name
     if (!token) {
       return c.json({ error: "token-mint-failed" }, 502)
     }
@@ -124,22 +129,25 @@ export async function mintLiveTokenForTest(
     actions,
     systemInstruction: parsed.systemInstruction,
     voiceName,
+    resumeHandle: parsed.resumeHandle,
   })
 
   const expireTime = new Date(Date.now() + 30 * 60_000)
   const newSessionExpireTime = new Date(Date.now() + 60_000)
 
   const admin = createClient(auth.value)
-  const tok = await admin.authTokens.create({
-    config: {
-      uses: 1,
-      expireTime: expireTime.toISOString(),
-      newSessionExpireTime: newSessionExpireTime.toISOString(),
-      liveConnectConstraints: { model, config: sessionConfig },
-    },
-  })
+  const tok = await admin.authTokens
+    .create({
+      config: {
+        uses: 1,
+        expireTime: expireTime.toISOString(),
+        newSessionExpireTime: newSessionExpireTime.toISOString(),
+        liveConnectConstraints: { model, config: sessionConfig },
+      },
+    })
+    .catch(() => undefined)
 
-  if (!tok.name) {
+  if (!tok?.name) {
     return { status: 502, json: { error: "token-mint-failed" } }
   }
 

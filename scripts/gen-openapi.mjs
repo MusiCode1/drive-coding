@@ -488,6 +488,7 @@ const SPECIAL = {
         actions: { type: "array", items: { type: "string" } },
         model: { type: "string" },
         voiceName: { type: "string" },
+        resumeHandle: { type: "string" },
       },
       required: ["systemInstruction", "actions"],
     }),

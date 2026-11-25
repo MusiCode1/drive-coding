@@ -4,6 +4,8 @@
  * Slice: live-ears, Commit 3.
  */
 
+import { buildLiveActions } from "@drive-coding/core/voice/live-actions"
+import { buildLiveSecretaryPrompt } from "@drive-coding/core/voice/live-prompt"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fetchLiveToken } from "./live-token"
 
@@ -38,6 +40,22 @@ describe("fetchLiveToken", () => {
     expect(body.actions).toContain("cancel_turn")
     expect(result.token).toBe("tok")
     expect(result.sessionConfig).toEqual({ foo: 1 })
+  })
+
+  it("mints for resumption with the same secretary instruction as a fresh connection", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: true,
+      json: async () => ({}),
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+    await fetchLiveToken({ language: "en" })
+    await fetchLiveToken({ language: "en", resumeHandle: "test-handle" })
+    const [fresh, resumed] = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+    expect(fresh).not.toHaveProperty("resumeHandle")
+    expect(resumed).toEqual({ ...fresh, resumeHandle: "test-handle" })
+    expect(fresh.systemInstruction).toBe(
+      buildLiveSecretaryPrompt({ language: "en", tools: buildLiveActions() }),
+    )
   })
 
   it("503 → friendly error, no throw on parse", async () => {
