@@ -163,6 +163,7 @@ export const he: Catalog = {
   "live.error.connect": "חיבור Live נכשל",
   "live.error.noApiKey": "חסר מפתח Gemini בשרת",
   "live.error.vadLoad": "סינון שקט לא נטען — האודיו נשלח במלואו",
+  "live.error.dropped": "השיחה החיה התנתקה ולא הצליחה להתחבר מחדש",
   "mic.stop": "עצור",
   "mic.discard": "בטל הקלטה",
   "speakable.codeBlock": "בלוק קוד",

@@ -48,6 +48,7 @@ export function installVoiceStack(deps: VoiceStackDeps): { speaker: Speaker } {
     getSettings: () => settings,
     getTheme: deps.getTheme,
     getInputDeviceId: () => deps.audioDevices.effectiveInputId,
+    cues: deps.cues,
   })
   // ─── speaker ─── (§4.3: live ref — TTS off while Live open)
   const speaker = new Speaker({

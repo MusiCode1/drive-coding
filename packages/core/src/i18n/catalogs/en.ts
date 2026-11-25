@@ -168,6 +168,7 @@ export const en: Catalog = {
   "live.error.connect": "Live connection failed",
   "live.error.noApiKey": "Gemini API key missing on server",
   "live.error.vadLoad": "Silence filter failed to load — sending all audio",
+  "live.error.dropped": "Live disconnected and could not reconnect",
   "mic.stop": "Stop",
   "mic.discard": "Discard recording",
   "speakable.codeBlock": "code block",

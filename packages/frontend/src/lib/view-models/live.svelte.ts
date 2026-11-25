@@ -8,19 +8,14 @@
 
 import type { MessageKey } from "@drive-coding/core/i18n"
 import { formatListConfigSnapshot, validateAppSetting } from "@drive-coding/core/voice/live-config"
-import { formatMemoryForPrompt, type MemoryItem } from "@drive-coding/core/voice/live-memory"
-import {
-  formatAgentDelivery,
-  formatConfigSeedProse,
-  formatPermissionPending,
-} from "@drive-coding/core/voice/live-prompt"
+import type { MemoryItem } from "@drive-coding/core/voice/live-memory"
+import { formatAgentDelivery, formatPermissionPending } from "@drive-coding/core/voice/live-prompt"
 import {
   parseRecentBool,
   parseRecentCount,
   readRecentBubbles,
 } from "@drive-coding/core/voice/live-read-recent"
 import { searchSessionBubbles } from "@drive-coding/core/voice/live-search"
-import { buildLiveSeed } from "@drive-coding/core/voice/live-seed"
 import {
   loadAlwaysMemory,
   rememberAlways,
@@ -28,14 +23,10 @@ import {
   saveAlwaysMemory,
 } from "$lib/adapters/live-memory-store"
 import { mapPermissionOptions } from "$lib/types/permission"
-import {
-  LIVE_SEED_LABELS,
-  mapBubblesToLiveSeed,
-  mapBubblesToRecent,
-  mapSessionTurnState,
-} from "$lib/util/live-seed-from-session"
+import { mapBubblesToLiveSeed, mapBubblesToRecent } from "$lib/util/live-seed-from-session"
 import { geminiLive } from "../adapters/voice/live/gemini"
 import { fetchLiveToken } from "../adapters/voice/live-token"
+import type { CuesEngine } from "../engines/cues"
 import { LiveAudioSink } from "../engines/live-audio-sink"
 import {
   LiveSessionEngine,
@@ -46,12 +37,14 @@ import { LiveVad } from "../engines/live-vad"
 import { MicFrames } from "../engines/mic-frames"
 import { liveInfo } from "../util/live-log"
 import type { AgentSession } from "./agent-session.svelte"
+import { wireConnectionEvents } from "./live-connection-events"
 import { dispatchLiveAgentPrompt } from "./live-dispatch-agent"
 import {
   buildListConfigInput,
   type LiveListConfigDeps,
   validateSessionConfigValue,
 } from "./live-list-config"
+import { injectSeedAndMemory } from "./live-seed-inject"
 import type { Mic } from "./mic.svelte"
 import type { Settings } from "./settings.svelte"
 import { PALETTES, type ThemeVM } from "./theme.svelte"
@@ -108,6 +101,7 @@ export class Live {
     /** Read at action time — ThemeVM created after Live; getter avoids stale capture. */
     getTheme: () => ThemeVM
     getInputDeviceId?: () => string | null
+    cues?: Pick<CuesEngine, "play">
   }) {
     this.#mic = opts.mic
     this.#session = opts.session
@@ -125,10 +119,11 @@ export class Live {
     this.#vadLoad = this.#vad.load()
     this.#engine = new LiveSessionEngine({
       connector: {
-        fetchToken: async () => {
+        fetchToken: async (connection) => {
           const result = await fetchLiveToken({
             language: opts.language,
             voiceName: opts.getVoiceName?.() ?? opts.voiceName,
+            resumeHandle: connection?.resumeHandle,
           })
           return {
             token: result.token,
@@ -159,6 +154,14 @@ export class Live {
     })
     this.#engine.on("action", (action) => {
       this.#handleAction(action)
+    })
+
+    wireConnectionEvents(this.#engine, {
+      injectSeed: () => this.#injectSeedAndMemory(),
+      sendContext: (text, channel) => this.#engine.sendContext(text, channel),
+      setError: (key) => (this.error = key),
+      setPaused: (paused) => (this.paused = paused),
+      cues: opts.cues,
     })
 
     $effect(() => {
@@ -456,46 +459,14 @@ export class Live {
     }
   }
 
-  /** Silent chat seed + memory layers right after Live opens. */
   #injectSeedAndMemory(): void {
-    const bubbles = mapBubblesToLiveSeed(this.#session.bubbles ?? [])
-    const pending = this.#session.pendingPermission
-    const toolCall = pending?.params.toolCall
-    const seed = buildLiveSeed(
-      {
-        bubbles,
-        turnState: mapSessionTurnState(this.#session.turnState, pending != null),
-        pendingPermission: pending
-          ? {
-              toolName:
-                (toolCall && "title" in toolCall && typeof toolCall.title === "string"
-                  ? toolCall.title
-                  : undefined) ||
-                (toolCall && "name" in toolCall && typeof toolCall.name === "string"
-                  ? toolCall.name
-                  : undefined) ||
-                (toolCall && "kind" in toolCall && typeof toolCall.kind === "string"
-                  ? toolCall.kind
-                  : undefined) ||
-                "tool",
-            }
-          : null,
-        lastUserMessage: this.#session.lastUserMessage || null,
-      },
-      LIVE_SEED_LABELS,
-    )
-    for (const turn of seed.turns) {
-      this.#engine.sendContext(turn.text, "silent")
-    }
-
-    const combined = [...this.#alwaysMemory, ...this.#sessionMemory]
-    const mem = formatMemoryForPrompt(combined)
-    if (mem.length > 0) {
-      this.#engine.sendContext(`Secretary memory:\n${mem}`, "silent")
-    }
-
-    const configSnap = formatListConfigSnapshot(buildListConfigInput(this.#listConfigDeps()))
-    this.#engine.sendContext(formatConfigSeedProse(configSnap), "silent")
+    injectSeedAndMemory({
+      session: this.#session,
+      alwaysMemory: this.#alwaysMemory,
+      sessionMemory: this.#sessionMemory,
+      getConfigDeps: () => this.#listConfigDeps(),
+      sendContext: (text, channel) => this.#engine.sendContext(text, channel),
+    })
   }
 
   #listConfigDeps(): LiveListConfigDeps {

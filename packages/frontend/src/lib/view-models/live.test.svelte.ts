@@ -149,6 +149,7 @@ function createLive(opts: {
   getSettings?: () => Settings
   getTheme?: () => ThemeVM
   getInputDeviceId?: () => string | null
+  cues?: { play: (cue: string) => void }
 }): {
   live: Live
   dispose: () => void
@@ -164,6 +165,7 @@ function createLive(opts: {
       getSettings: opts.getSettings ?? (() => settings),
       getTheme: opts.getTheme ?? (() => theme),
       getInputDeviceId: opts.getInputDeviceId,
+      ...(opts.cues ? { cues: opts.cues } : {}),
     })
   })
   return { live, dispose, settings, theme } as {
@@ -1363,6 +1365,85 @@ describe("Live input device (mic-device-selection)", () => {
       expect(mockMicFramesStart).toHaveBeenCalledWith("dev-live")
     } finally {
       dispose()
+    }
+  })
+})
+
+describe("Live reconnect wiring", () => {
+  it.each([true, false])("passes the handle and routes seed on resumed=%s", async (resumed) => {
+    const { fetchLiveToken } = await import("../adapters/voice/live-token")
+    const mint = vi.mocked(fetchLiveToken)
+    mint.mockClear()
+    vi.useFakeTimers()
+    const { live, dispose } = createLive({ session: mockSession() })
+    try {
+      await live.toggle()
+      const initialSeed = providerSend.mock.calls.map(([command]) => command)
+      expect(initialSeed.length).toBeGreaterThan(0)
+      providerSend.mockClear()
+
+      if (!resumed) {
+        mint
+          .mockRejectedValueOnce(new Error("mint failed"))
+          .mockRejectedValueOnce(new Error("mint failed"))
+      }
+      providerOnEvent?.({ type: "resumption", handle: "synthetic-checkpoint", resumable: true })
+      providerOnEvent?.({ type: "go_away", timeLeftMs: 5_000 })
+      await vi.advanceTimersByTimeAsync(4_000)
+
+      expect(live.state).toBe("open")
+      expect(live.error).toBeNull()
+      if (resumed) {
+        expect(providerSend).not.toHaveBeenCalled()
+      } else {
+        expect(mint).toHaveBeenCalledTimes(4)
+        expect(mint.mock.calls[3]?.[0]?.resumeHandle).toBeUndefined()
+        const commands = providerSend.mock.calls.map(([command]) => command)
+        expect(commands).toEqual([
+          ...initialSeed,
+          { type: "context", channel: "speakable", text: expect.any(String) },
+        ])
+        expect(commands.at(-1)?.text).not.toContain(LIVE_AGENT_DELIVERY_MARKER)
+      }
+      expect(mint).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          resumeHandle: "synthetic-checkpoint",
+        }),
+      )
+    } finally {
+      if (live.isOpen) await live.toggle()
+      dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it("clears pause and plays an error cue after reconnect is exhausted", async () => {
+    const { fetchLiveToken } = await import("../adapters/voice/live-token")
+    const mint = vi.mocked(fetchLiveToken)
+    vi.useFakeTimers()
+    const play = vi.fn()
+    const { live, dispose } = createLive({ session: mockSession(), cues: { play } })
+    try {
+      await live.toggle()
+      live.pause()
+      expect(live.paused).toBe(true)
+      mint
+        .mockRejectedValueOnce(new Error("mint failed"))
+        .mockRejectedValueOnce(new Error("mint failed"))
+      providerOnEvent?.({ type: "closed", code: 1006 })
+      await vi.advanceTimersByTimeAsync(2_000)
+
+      expect(live.state).toBe("error")
+      expect([live.paused, live.error, play.mock.calls]).toEqual([
+        false,
+        "live.error.dropped",
+        [["error"]],
+      ])
+    } finally {
+      if (live.isOpen) await live.toggle()
+      dispose()
+      vi.useRealTimers()
     }
   })
 })

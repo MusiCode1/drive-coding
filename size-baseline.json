@@ -980,10 +980,10 @@
       "codeLines": 59
     },
     "packages/frontend/src/lib/view-models/live.svelte.ts": {
-      "metric": 559,
+      "metric": 530,
       "impurity": 7,
       "class": "mixed",
-      "codeLines": 504
+      "codeLines": 477
     },
     "packages/frontend/src/lib/view-models/mic.svelte.ts": {
       "metric": 194,

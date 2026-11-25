@@ -175,6 +175,7 @@ export type MessageKey =
   | "live.error.connect"
   | "live.error.noApiKey"
   | "live.error.vadLoad"
+  | "live.error.dropped"
   | "mic.stop"
   | "mic.discard"
   // ─── speakable (slice tts-speakable-text) — מה שנאמר במקום קוד/קישור ───
