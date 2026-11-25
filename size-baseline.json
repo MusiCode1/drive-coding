@@ -494,10 +494,10 @@
       "codeLines": 65
     },
     "packages/frontend/src/lib/adapters/voice/live/gemini.ts": {
-      "metric": 193,
-      "impurity": 2,
+      "metric": 99,
+      "impurity": 1,
       "class": "mixed",
-      "codeLines": 145
+      "codeLines": 72
     },
     "packages/frontend/src/lib/adapters/voice/live-token.ts": {
       "metric": 44,

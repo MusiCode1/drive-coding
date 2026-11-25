@@ -31,8 +31,10 @@ function setup(speechFilter?: LiveSpeechFilter) {
     }),
     stop: vi.fn(async () => {}),
   }
+  const audioSink = { enqueue: vi.fn(), stop: vi.fn() }
   const engine = new LiveSessionEngine({
     frames,
+    audioSink,
     speechFilter,
     connector: {
       fetchToken,
@@ -69,6 +71,7 @@ function setup(speechFilter?: LiveSpeechFilter) {
     lost,
     states,
     frames,
+    audioSink,
     frame: () => onFrame?.(new Float32Array([0.5])),
   }
 }
@@ -197,6 +200,83 @@ describe("LiveSessionEngine reconnect", () => {
     expect(h.fetchToken.mock.calls).toEqual([[], [{ resumeHandle: secret }], [], []])
   })
 
+  it("only delivers content from the attached session before, during and after retry", async () => {
+    const h = setup()
+    const action = vi.fn()
+    h.engine.on("action", action)
+    await h.engine.open()
+    h.emit({ type: "transcript", role: "assistant", text: "retained", final: true })
+
+    const content = (emit: (event: LiveEvent) => void, text: string) => {
+      emit({ type: "transcript", role: "assistant", text, final: true })
+      emit({ type: "audio", pcm: new Uint8Array([0, 0]) })
+      emit({ type: "action", id: text, name: "forward", args: {} })
+    }
+    let failedSink!: (event: LiveEvent) => void
+    let rejectConnect!: (error: Error) => void
+    h.connect.mockImplementationOnce(({ onEvent }) => {
+      failedSink = onEvent
+      return new Promise((_, reject) => {
+        rejectConnect = reject
+      })
+    })
+
+    h.kill()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.connect).toHaveBeenCalledTimes(2)
+    content(failedSink, "while pending")
+    failedSink({ type: "error", message: "transport failed" })
+    rejectConnect(new Error("transport failed"))
+    await vi.advanceTimersByTimeAsync(0)
+    content(failedSink, "during backoff")
+    failedSink({ type: "resumption", handle: "discarded", resumable: true })
+    expect(h.connect).toHaveBeenCalledTimes(2)
+    expect(h.engine.state).toBe("open")
+    expect(h.engine.transcript).toMatchObject([{ text: "retained" }])
+    expect(action).not.toHaveBeenCalled()
+    expect(h.audioSink.enqueue).not.toHaveBeenCalled()
+
+    h.connect.mockImplementationOnce(async ({ onEvent }) => {
+      onEvent({ type: "resumption", handle: "replacement-checkpoint", resumable: true })
+      content(onEvent, "before swap")
+      return session()
+    })
+    await vi.advanceTimersByTimeAsync(2_000)
+    const owner = h.connect.mock.calls[2]?.[0].onEvent
+    expect(owner).toBeDefined()
+    content(failedSink, "after swap")
+    expect(h.reconnected).toHaveBeenCalledOnce()
+    expect(h.engine.transcript).toMatchObject([{ text: "retained" }])
+    content((event) => owner?.(event), "owner")
+    expect(h.engine.transcript).toMatchObject([{ text: "retained" }, { text: "owner" }])
+    expect(action).toHaveBeenCalledExactlyOnceWith({ id: "owner", name: "forward", args: {} })
+    expect(h.audioSink.enqueue).toHaveBeenCalledTimes(1)
+    owner?.({ type: "closed", code: 1006 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.fetchToken).toHaveBeenLastCalledWith({ resumeHandle: "replacement-checkpoint" })
+    h.engine.close()
+  })
+
+  it("retains the close code for fallback after an error in the pending attempt", async () => {
+    const h = setup()
+    await h.engine.open()
+    h.resumable()
+    h.connect.mockImplementationOnce(async ({ onEvent }) => {
+      onEvent({ type: "error", message: "transport failed" })
+      onEvent({ type: "closed", code: 1008, reason: "session not found" })
+      onEvent({ type: "error", message: "another transport error" })
+      throw new Error("transport failed")
+    })
+    h.kill()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(h.fetchToken.mock.calls).toEqual([[], [{ resumeHandle: secret }], []])
+    expect(h.reconnected).toHaveBeenCalledExactlyOnceWith({
+      trigger: "unexpected_close",
+      resumed: false,
+    })
+    h.engine.close()
+  })
+
   it("enters error and unpauses after all retries fail", async () => {
     const h = setup()
     await h.engine.open()
@@ -209,6 +289,33 @@ describe("LiveSessionEngine reconnect", () => {
     expect(log.liveSnapshot().paused).toBe(false)
     expect(h.lost).toHaveBeenCalledOnce()
     expect(h.reconnected).not.toHaveBeenCalled()
+  })
+
+  it("suppresses connection_lost when the error state listener closes the engine", async () => {
+    const h = setup()
+    h.engine.on("state", (state) => {
+      if (state === "error") h.engine.close()
+    })
+    await h.engine.open()
+    h.fetchToken.mockRejectedValue(new Error("mint down"))
+    h.kill()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(h.states).toEqual(["connecting", "open", "error", "closed"])
+    expect(h.lost).not.toHaveBeenCalled()
+  })
+
+  it("stops delivering connection_lost if a listener closes the engine", async () => {
+    const h = setup()
+    const later = vi.fn()
+    h.engine.on("connection_lost", () => h.engine.close())
+    h.engine.on("connection_lost", later)
+    await h.engine.open()
+    h.fetchToken.mockRejectedValue(new Error("mint down"))
+    h.kill()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(h.lost).toHaveBeenCalledOnce()
+    expect(h.engine.state).toBe("closed")
+    expect(later).not.toHaveBeenCalled()
   })
 
   it("closes a late session silently and reopens without the previous handle", async () => {

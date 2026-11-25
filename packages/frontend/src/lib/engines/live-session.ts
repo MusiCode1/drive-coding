@@ -123,8 +123,13 @@ export class LiveSessionEngine {
         this.#cleanupSession()
         this.setPaused(false)
         this.#reconnector.reset()
+        const gen = this.#gen
         this.#setState("error")
-        for (const handler of this.#connectionLostHandlers) handler(close)
+        for (const handler of this.#connectionLostHandlers) {
+          // State and loss listeners can synchronously close the engine.
+          if (gen !== this.#gen) break
+          handler(close)
+        }
       },
       sendNow: (cmd) => this.#send(this.#session, cmd),
     })
@@ -282,14 +287,16 @@ export class LiveSessionEngine {
 
   #route(event: LiveEvent, gen: number): void {
     if (gen !== this.#gen) return
+    if (this.#reconnector.switching) {
+      this.#reconnector.onAttemptEvent(gen, event)
+      return
+    }
     if (event.type === "error" || event.type === "closed") {
       const close =
         event.type === "closed"
           ? { code: event.code, reason: event.reason }
           : { reason: event.message }
-      if (this.#reconnector.switching) {
-        this.#reconnector.onAttemptClosed(gen, close)
-      } else if (this.#state === "open") {
+      if (this.#state === "open") {
         this.#reconnector.start("unexpected_close", close)
       } else {
         // A terminal event invalidates an in-flight open even if connect() later resolves.
@@ -305,7 +312,7 @@ export class LiveSessionEngine {
       this.#reconnector.noteResumption(event.handle, event.resumable)
     } else if (event.type === "go_away") {
       if (this.#state === "open") this.#reconnector.onGoAway(event.timeLeftMs)
-    } else {
+    } else if (this.#session || event.type === "session_started") {
       this.#handleEvent(event)
     }
   }

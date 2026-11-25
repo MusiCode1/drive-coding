@@ -97,13 +97,6 @@ export class LiveReconnector {
   }
 
   noteResumption(handle: string | null, resumable: boolean): void {
-    if (this.#switching) {
-      if (this.#attempt) {
-        if (resumable && handle) this.#attempt.handle = handle
-        this.#attempt.resumable = resumable
-      }
-      return
-    }
     if (resumable && handle) this.#resumeHandle = handle
     this.#resumable = resumable && !!this.#resumeHandle
     if (this.#resumable && this.#deadline !== undefined) this.start("go_away")
@@ -129,8 +122,18 @@ export class LiveReconnector {
     void this.#run(trigger, close, runId)
   }
 
-  onAttemptClosed(gen: number, close: CloseInfo): void {
-    if (this.#attempt?.gen === gen) this.#attempt.close = close
+  onAttemptEvent(gen: number, event: LiveEvent): void {
+    const attempt = this.#attempt
+    if (attempt?.gen !== gen) return
+    // The pending connection can report handshake metadata before it owns ingress.
+    if (event.type === "closed") {
+      attempt.close = { code: event.code, reason: event.reason }
+    } else if (event.type === "error") {
+      attempt.close ??= { reason: event.message }
+    } else if (event.type === "resumption" && !attempt.close) {
+      if (event.resumable && event.handle) attempt.handle = event.handle
+      attempt.resumable = event.resumable
+    }
   }
 
   queueContext(cmd: ContextCommand): void {
@@ -211,6 +214,9 @@ export class LiveReconnector {
         lastClose = attempt.close ?? lastClose
         skipHandle = skipHandle || (withHandle && isHandleRejected(attempt.close))
         continue
+      } finally {
+        // Revoke the sink before backoff or an intentional close can emit more events.
+        if (this.#attempt === attempt) this.#attempt = undefined
       }
       if (isCancelled() || attempt.close) {
         closeLiveSession(session)
@@ -221,7 +227,6 @@ export class LiveReconnector {
       }
 
       this.#switching = false
-      this.#attempt = undefined
       if (!withHandle) {
         this.#resumeHandle = null
         this.#resumable = false
