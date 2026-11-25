@@ -8,106 +8,18 @@
 import type {
   LiveCommand,
   LiveConnectOpts,
-  LiveEvent,
   LiveProvider,
   LiveSession,
 } from "@drive-coding/core/voice/live-types"
 import { GoogleGenAI } from "@google/genai"
 import { liveInfo, liveNoteEmptyGemini, liveWarn } from "../../../util/live-log.js"
-import { base64ToBytes, bytesToBase64 } from "../base64.js"
+import { bytesToBase64 } from "../base64.js"
+import { describeGeminiMessage, type GeminiMessage, normalizeGeminiFrame } from "./gemini-frames.js"
 
-type GeminiPart = {
-  inlineData?: { data?: string }
-}
-
-type GeminiMessage = {
-  setupComplete?: { sessionId?: string }
-  toolCall?: { functionCalls?: { id?: string; name?: string; args?: Record<string, unknown> }[] }
-  serverContent?: {
-    inputTranscription?: { text?: string }
-    outputTranscription?: { text?: string }
-    modelTurn?: { parts?: GeminiPart[] }
-    interrupted?: boolean
-    turnComplete?: boolean
-    generationComplete?: boolean
-  }
-  usageMetadata?: { totalTokenCount?: number; promptTokenCount?: number }
-}
-
-/** Maps one Gemini Live frame to zero or more LiveEvents. Exported for unit tests. */
-export function normalizeGeminiFrame(msg: GeminiMessage): LiveEvent[] {
-  const events: LiveEvent[] = []
-
-  if (msg.setupComplete !== undefined) {
-    events.push({ type: "session_started" })
-  }
-
-  const inputText = msg.serverContent?.inputTranscription?.text
-  if (inputText) {
-    events.push({ type: "transcript", role: "user", text: inputText, final: false })
-  }
-
-  const outputText = msg.serverContent?.outputTranscription?.text
-  if (outputText) {
-    events.push({ type: "transcript", role: "assistant", text: outputText, final: false })
-  }
-
-  for (const part of msg.serverContent?.modelTurn?.parts ?? []) {
-    const b64 = part.inlineData?.data
-    if (b64) events.push({ type: "audio", pcm: base64ToBytes(b64) })
-  }
-
-  for (const call of msg.toolCall?.functionCalls ?? []) {
-    if (!call.id || !call.name) continue
-    events.push({
-      type: "action",
-      id: call.id,
-      name: call.name,
-      args: call.args ?? {},
-    })
-  }
-
-  if (msg.serverContent?.interrupted) {
-    events.push({ type: "interrupted" })
-  }
-
-  if (msg.serverContent?.turnComplete) {
-    events.push({ type: "turn_done", role: "assistant" })
-  }
-
-  const usage = msg.usageMetadata
-  if (usage?.totalTokenCount !== undefined) {
-    events.push({
-      type: "usage",
-      totalTokens: usage.totalTokenCount,
-      promptTokens: usage.promptTokenCount ?? 0,
-    })
-  }
-
-  return events
-}
+export { normalizeGeminiFrame } from "./gemini-frames.js"
 
 function pcmToBase64(pcm: Uint8Array): string {
   return bytesToBase64(pcm)
-}
-
-function describeGeminiMessage(message: unknown): Record<string, unknown> {
-  const rec = message as { text?: unknown; data?: unknown }
-  let json = ""
-  try {
-    json = JSON.stringify(message, (_k, v) =>
-      typeof v === "string" && v.length > 80 ? `${v.slice(0, 24)}…(${v.length})` : v,
-    )
-    if (json.length > 360) json = `${json.slice(0, 360)}…`
-  } catch {
-    json = "(unserializable)"
-  }
-  return {
-    json,
-    text: typeof rec.text === "string" ? rec.text.slice(0, 80) : "",
-    dataN: typeof rec.data === "string" ? rec.data.length : 0,
-    ctor: Object.getPrototypeOf(message)?.constructor?.name ?? "",
-  }
 }
 
 /**
@@ -141,6 +53,9 @@ export const geminiLive: LiveProvider = {
   supportsSilentContext: true,
 
   async connect(opts: LiveConnectOpts): Promise<LiveSession> {
+    const resumption = opts.providerConfig.sessionResumption
+    const redactsTransportDetails =
+      typeof resumption === "object" && resumption !== null && "handle" in resumption
     const client = new GoogleGenAI({ apiKey: opts.credential })
 
     // NBug17. `client.live.connect()` resolves on a healthy handshake but is not
@@ -204,13 +119,18 @@ export const geminiLive: LiveProvider = {
               }
             },
             onerror: (err: ErrorEvent) => {
-              liveWarn("socket-error", { message: String(err?.message ?? err) })
+              liveWarn("socket-error", {
+                message: redactsTransportDetails ? undefined : String(err?.message ?? err),
+              })
               opts.onEvent({ type: "error", message: String(err?.message ?? err) })
               failOnce(String(err?.message ?? err))
             },
-            onclose: (evt: { reason?: string }) => {
-              liveInfo("socket-close", { reason: evt?.reason ?? "" })
-              opts.onEvent({ type: "closed", reason: evt?.reason })
+            onclose: (evt: { reason?: string; code?: number }) => {
+              liveInfo("socket-close", {
+                code: evt?.code,
+                reason: redactsTransportDetails ? undefined : evt?.reason,
+              })
+              opts.onEvent({ type: "closed", reason: evt?.reason, code: evt?.code })
               failOnce(evt?.reason ?? "live session closed before it was ready")
             },
           },
@@ -236,6 +156,7 @@ export const geminiLive: LiveProvider = {
             })
             break
           case "audio_stream_end":
+          case "keepalive":
             session.sendRealtimeInput({ audioStreamEnd: true })
             break
           case "context":
