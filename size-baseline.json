@@ -777,9 +777,9 @@
     },
     "packages/frontend/src/lib/engines/live-session.ts": {
       "metric": 362,
-      "impurity": 3,
+      "impurity": 1,
       "class": "mixed",
-      "codeLines": 278
+      "codeLines": 323
     },
     "packages/frontend/src/lib/engines/live-vad.ts": {
       "metric": 175,

@@ -4,8 +4,12 @@
  * Slice: live-ears, Commit 4.
  */
 
-import type { LiveEvent, LiveProvider, LiveSession } from "@drive-coding/core/voice/live-types"
-import { float32ToInt16LE } from "@drive-coding/core/voice/pcm"
+import type {
+  LiveCommand,
+  LiveEvent,
+  LiveProvider,
+  LiveSession,
+} from "@drive-coding/core/voice/live-types"
 import {
   liveInfo,
   liveNoteAction,
@@ -19,9 +23,23 @@ import {
   liveSetState,
   liveWarn,
 } from "../util/live-log"
+import { LiveAudioForwarder } from "./live-audio-forward"
+import { LiveKeepalive } from "./live-keepalive"
+import {
+  type CloseInfo,
+  closeLiveSession,
+  connectOnce,
+  LiveReconnector,
+  type ReconnectTrigger,
+} from "./live-reconnect"
+import { appendTranscript, type LiveTranscriptEntry } from "./live-transcript"
+
+export type { LiveTranscriptEntry } from "./live-transcript"
 
 export type LiveConnector = {
-  fetchToken(): Promise<{ token: string; model: string; sessionConfig: Record<string, unknown> }>
+  fetchToken(opts?: {
+    resumeHandle?: string
+  }): Promise<{ token: string; model: string; sessionConfig: Record<string, unknown> }>
   provider: LiveProvider
 }
 
@@ -33,63 +51,26 @@ export type LiveSpeechFilter = {
   load?(): Promise<void>
 }
 
-export type LiveTranscriptEntry = {
-  /**
-   * Stable identity for keyed rendering.
-   *
-   * F1: the view keyed on `role + text`, which is NOT unique — two consecutive
-   * partial chunks can carry the same role and the same text, and Svelte 5.55
-   * throws on duplicate keys **in production too**, so the crash lands on the
-   * user rather than on us. Identity belongs to the entry, not to its content.
-   */
-  id: number
-  role: "user" | "assistant"
-  text: string
-  final: boolean
-}
-
 type TranscriptHandler = (entry: LiveTranscriptEntry) => void
 type ActionHandler = (action: { id: string; name: string; args: Record<string, unknown> }) => void
 type StateHandler = (state: LiveSessionState) => void
-
-let nextTranscriptId = 0
-
-/**
- * Appends or merges, and returns **the entry that actually landed** — the
- * merged `last` or the newly pushed one. Subscribers need that entry, not the
- * caller's id-less fragment: `id` exists precisely so the view can key on it
- * (see its doc above), and handing out an object without one reintroduces the
- * duplicate-key crash it was added to prevent.
- */
-function appendTranscript(
-  transcript: LiveTranscriptEntry[],
-  entry: { role: "user" | "assistant"; text: string; final: boolean },
-): LiveTranscriptEntry {
-  const last = transcript.at(-1)
-  if (last && last.role === entry.role && !last.final) {
-    last.text += entry.text
-    last.final = entry.final
-    return last
-  }
-  const appended: LiveTranscriptEntry = { ...entry, id: nextTranscriptId++ }
-  transcript.push(appended)
-  return appended
-}
+type ReconnectedHandler = (info: { resumed: boolean; trigger: ReconnectTrigger }) => void
+type ConnectionLostHandler = (close: CloseInfo | undefined) => void
 
 export class LiveSessionEngine {
-  readonly #connector: LiveConnector
+  readonly #connection: { connector: LiveConnector; connectTimeoutMs: number }
   readonly #frames: {
     on(event: "frame", h: (f: Float32Array) => void): () => void
     stop(): Promise<void>
   }
-  readonly #connectTimeoutMs: number
   readonly #audioSink?: { enqueue(pcm: Uint8Array): void; stop(): void }
-  readonly #speechFilter?: LiveSpeechFilter
+  readonly #audioForward: LiveAudioForwarder
+  readonly #keepalive?: LiveKeepalive
+  readonly #reconnector: LiveReconnector
+  #gen = 0
 
   #state: LiveSessionState = "closed"
   #paused = false
-  /** True after we sent PCM; cleared by `audio_stream_end` (auto-VAD pause). */
-  #audioStreamOpen = false
   readonly transcript: LiveTranscriptEntry[] = []
   /** F2 — bumped by close(); guards every resumption point inside open(). */
   #openEpoch = 0
@@ -99,19 +80,54 @@ export class LiveSessionEngine {
   readonly #transcriptHandlers = new Set<TranscriptHandler>()
   readonly #actionHandlers = new Set<ActionHandler>()
   readonly #stateHandlers = new Set<StateHandler>()
+  readonly #reconnectedHandlers = new Set<ReconnectedHandler>()
+  readonly #connectionLostHandlers = new Set<ConnectionLostHandler>()
 
   constructor(deps: {
     connector: LiveConnector
     frames: { on(event: "frame", h: (f: Float32Array) => void): () => void; stop(): Promise<void> }
     connectTimeoutMs?: number
+    keepaliveMs?: number | null
     audioSink?: { enqueue(pcm: Uint8Array): void; stop(): void }
     speechFilter?: LiveSpeechFilter
   }) {
-    this.#connector = deps.connector
+    this.#connection = {
+      connector: deps.connector,
+      connectTimeoutMs: deps.connectTimeoutMs ?? 20_000,
+    }
     this.#frames = deps.frames
-    this.#connectTimeoutMs = deps.connectTimeoutMs ?? 20_000
     this.#audioSink = deps.audioSink
-    this.#speechFilter = deps.speechFilter
+    this.#audioForward = new LiveAudioForwarder({
+      filter: deps.speechFilter,
+      isPaused: () => this.#paused,
+      send: (session, cmd) => this.#send(session, cmd),
+    })
+    if (deps.keepaliveMs !== null) {
+      this.#keepalive = new LiveKeepalive({
+        thresholdMs: deps.keepaliveMs ?? 25_000,
+        tickMs: 5_000,
+        isStreaming: () => this.#audioForward.streaming,
+        send: () => this.#send(this.#session, { type: "keepalive" }),
+      })
+    }
+    this.#reconnector = new LiveReconnector({
+      ...this.#connection,
+      eventSinkFor: (gen) => (event) => this.#route(event, gen),
+      nextGen: () => ++this.#gen,
+      detach: () => this.#detach(),
+      onSwap: (session, info) => {
+        this.#attach(session)
+        for (const handler of this.#reconnectedHandlers) handler(info)
+      },
+      onLost: (close) => {
+        this.#cleanupSession()
+        this.setPaused(false)
+        this.#reconnector.reset()
+        this.#setState("error")
+        for (const handler of this.#connectionLostHandlers) handler(close)
+      },
+      sendNow: (cmd) => this.#send(this.#session, cmd),
+    })
   }
 
   get state(): LiveSessionState {
@@ -121,9 +137,16 @@ export class LiveSessionEngine {
   on(event: "transcript", h: TranscriptHandler): () => void
   on(event: "action", h: ActionHandler): () => void
   on(event: "state", h: StateHandler): () => void
+  on(event: "reconnected", h: ReconnectedHandler): () => void
+  on(event: "connection_lost", h: ConnectionLostHandler): () => void
   on(
-    event: "transcript" | "action" | "state",
-    h: TranscriptHandler | ActionHandler | StateHandler,
+    event: "transcript" | "action" | "state" | "reconnected" | "connection_lost",
+    h:
+      | TranscriptHandler
+      | ActionHandler
+      | StateHandler
+      | ReconnectedHandler
+      | ConnectionLostHandler,
   ): () => void {
     if (event === "transcript") {
       this.#transcriptHandlers.add(h as TranscriptHandler)
@@ -133,59 +156,43 @@ export class LiveSessionEngine {
       this.#actionHandlers.add(h as ActionHandler)
       return () => this.#actionHandlers.delete(h as ActionHandler)
     }
+    if (event === "reconnected") {
+      this.#reconnectedHandlers.add(h as ReconnectedHandler)
+      return () => this.#reconnectedHandlers.delete(h as ReconnectedHandler)
+    }
+    if (event === "connection_lost") {
+      this.#connectionLostHandlers.add(h as ConnectionLostHandler)
+      return () => this.#connectionLostHandlers.delete(h as ConnectionLostHandler)
+    }
     this.#stateHandlers.add(h as StateHandler)
     return () => this.#stateHandlers.delete(h as StateHandler)
   }
 
   async open(): Promise<void> {
     if (this.#state === "connecting" || this.#state === "open") return
-    liveResetCounters()
-    this.#audioStreamOpen = false
-    this.#setState("connecting")
-    this.transcript.length = 0
-
-    // F2: `open()` awaits twice (token, then connect). A `close()` landing in
-    // either gap used to be silently discarded — it flipped state to "closed",
-    // but this in-flight call carried on and set "open" afterwards, so the user
-    // saw a session they had already closed, `session.close()` was never called,
-    // and a live Gemini session stayed up burning the mic and the budget.
-    //
-    // This is the symmetric hole to NBug17: that one was "connect never
-    // settles", this one is "close during connect is ignored". Both are races
-    // around the connection lifecycle.
-    //
-    // The epoch is the whole fix: `close()` bumps it, and every resumption point
-    // after an await checks whether it is still the current attempt.
     const epoch = ++this.#openEpoch
+    const gen = ++this.#gen
+    this.#reconnector.reset()
+    liveResetCounters()
+    this.transcript.length = 0
+    this.#setState("connecting")
 
+    // F2 / NBug17: cancellation covers the token and provider gaps, and a
+    // terminal event invalidates the attempt even if the provider resolves.
+    const isCancelled = () => epoch !== this.#openEpoch
     try {
-      const { token, model, sessionConfig } = await this.#connector.fetchToken()
-      if (epoch !== this.#openEpoch) return
-      liveInfo("token", { model, configKeys: Object.keys(sessionConfig).join(",") })
-
-      const session = await this.#connector.provider.connect({
-        credential: token,
-        model,
-        providerConfig: sessionConfig,
-        connectTimeoutMs: this.#connectTimeoutMs,
-        onEvent: (event) => this.#handleEvent(event),
+      const session = await connectOnce({
+        ...this.#connection,
+        onEvent: (event) => this.#route(event, gen),
+        isCancelled,
       })
-
-      if (epoch !== this.#openEpoch) {
-        // Closed while the socket was coming up: shut the session we just
-        // opened, and leave state alone — `close()` already set it.
-        try {
-          session.close()
-        } catch {
-          /* already gone */
-        }
+      if (isCancelled()) {
+        closeLiveSession(session)
         return
       }
 
-      this.#session = session
-      this.#unsubFrame = this.#frames.on("frame", (frame) => {
-        this.#onFrame(frame)
-      })
+      this.#attach(session)
+      this.#unsubFrame = this.#frames.on("frame", (frame) => this.#onFrame(frame))
       this.#setState("open")
     } catch (err) {
       if (epoch !== this.#openEpoch) return
@@ -197,8 +204,8 @@ export class LiveSessionEngine {
 
   close(): void {
     this.#openEpoch++
+    this.#reconnector.cancel()
     this.#paused = false
-    this.#audioStreamOpen = false
     this.#cleanupSession()
     this.#setState("closed")
   }
@@ -207,7 +214,7 @@ export class LiveSessionEngine {
   setPaused(paused: boolean): void {
     this.#paused = paused
     liveSetPaused(paused)
-    if (paused) this.#endAudioStream(this.#session)
+    if (paused) this.#audioForward.endAudioStream(this.#session)
   }
 
   #onFrame(frame: Float32Array): void {
@@ -215,53 +222,16 @@ export class LiveSessionEngine {
       liveNotePausedFrame()
       return
     }
-    const session = this.#session
-    if (!session) return
-
-    if (this.#speechFilter) {
-      void this.#forwardFilteredFrame(frame, session)
-      return
-    }
-
-    this.#sendAudio(session, frame)
-  }
-
-  async #forwardFilteredFrame(frame: Float32Array, session: LiveSession): Promise<void> {
-    let batches: readonly Float32Array[]
-    try {
-      batches = await this.#speechFilter!.ingest(frame)
-    } catch {
-      batches = [frame]
-    }
-    if (this.#paused || this.#session !== session) {
-      this.#endAudioStream(session)
-      return
-    }
-    if (batches.length === 0) {
-      this.#endAudioStream(session)
-      return
-    }
-    for (const chunk of batches) {
-      this.#sendAudio(session, chunk)
-    }
-  }
-
-  #sendAudio(session: LiveSession, frame: Float32Array): void {
-    session.send({ type: "audio", pcm: float32ToInt16LE(frame) })
-    this.#audioStreamOpen = true
-  }
-
-  /** Auto-VAD: pausing the stream for >1s requires audioStreamEnd (Gemini Live docs). */
-  #endAudioStream(session: LiveSession | null): void {
-    if (!session || !this.#audioStreamOpen) return
-    this.#audioStreamOpen = false
-    liveInfo("audio-stream-end")
-    session.send({ type: "audio_stream_end" })
+    if (this.#session) this.#audioForward.forward(frame, this.#session)
   }
 
   /** Immediate tool response — does not wait for agent turn (§B.2). */
   sendActionResult(id: string, name: string, result: unknown): void {
-    this.#session?.send({ type: "action_result", id, name, result })
+    if (this.#reconnector.switching) {
+      liveWarn("reconnect-action-result-dropped")
+      return
+    }
+    this.#send(this.#session, { type: "action_result", id, name, result })
   }
 
   sendContext(text: string, channel: "speakable" | "silent"): void {
@@ -270,7 +240,9 @@ export class LiveSessionEngine {
       n: text.length,
       head: text.slice(0, 60).replaceAll("\n", " "),
     })
-    this.#session?.send({ type: "context", text, channel })
+    const cmd = { type: "context", text, channel } as const
+    if (this.#reconnector.switching) this.#reconnector.queueContext(cmd)
+    else this.#send(this.#session, cmd)
   }
 
   #setState(next: LiveSessionState): void {
@@ -279,13 +251,63 @@ export class LiveSessionEngine {
     for (const h of this.#stateHandlers) h(next)
   }
 
+  #send(session: LiveSession | null, cmd: LiveCommand): void {
+    if (!session || this.#session !== session) return
+    session.send(cmd)
+    this.#keepalive?.noteActivity()
+  }
+
+  #attach(session: LiveSession): void {
+    this.#session = session
+    this.#audioForward.setSession(session)
+    this.#keepalive?.start()
+  }
+
+  #detach(): void {
+    const session = this.#session
+    this.#session = null
+    this.#audioForward.setSession(null)
+    this.#keepalive?.stop()
+    if (session) closeLiveSession(session)
+  }
+
   #cleanupSession(): void {
+    this.#gen++
     this.#unsubFrame?.()
     this.#unsubFrame = null
     this.#audioSink?.stop()
-    this.#session?.close()
-    this.#session = null
+    this.#detach()
     void this.#frames.stop()
+  }
+
+  #route(event: LiveEvent, gen: number): void {
+    if (gen !== this.#gen) return
+    if (event.type === "error" || event.type === "closed") {
+      const close =
+        event.type === "closed"
+          ? { code: event.code, reason: event.reason }
+          : { reason: event.message }
+      if (this.#reconnector.switching) {
+        this.#reconnector.onAttemptClosed(gen, close)
+      } else if (this.#state === "open") {
+        this.#reconnector.start("unexpected_close", close)
+      } else {
+        // A terminal event invalidates an in-flight open even if connect() later resolves.
+        if (event.type === "error") liveWarn("error", { message: event.message })
+        else liveInfo("closed", { reason: event.reason ?? "" })
+        this.#openEpoch++
+        this.#cleanupSession()
+        this.#setState(event.type === "error" ? "error" : "closed")
+      }
+      return
+    }
+    if (event.type === "resumption") {
+      this.#reconnector.noteResumption(event.handle, event.resumable)
+    } else if (event.type === "go_away") {
+      if (this.#state === "open") this.#reconnector.onGoAway(event.timeLeftMs)
+    } else {
+      this.#handleEvent(event)
+    }
   }
 
   #handleEvent(event: LiveEvent): void {
@@ -332,28 +354,6 @@ export class LiveSessionEngine {
           total: event.totalTokens,
           prompt: event.promptTokens,
         })
-        break
-      // Both terminal branches end the attempt, so both must invalidate any
-      // `open()` still in flight — exactly as `close()` does. Without the bump
-      // this is asymmetric with `close()`, and it is unreachable today only by
-      // ACCIDENT: `geminiLive` wires `onerror`/`onclose` to `failOnce()`, so the
-      // pending `connect()` rejects on the same microtask turn and the window
-      // shuts before anyone can slip through. Timing order is not a guarantee —
-      // a provider that emits `error` without rejecting would reopen the hole.
-      //
-      // Third instance of this family: NBug17 (connect never settles), F2
-      // (close during connect ignored), and now this one.
-      case "error":
-        liveWarn("error", { message: event.message })
-        this.#openEpoch++
-        this.#cleanupSession()
-        this.#setState("error")
-        break
-      case "closed":
-        liveInfo("closed", { reason: event.reason ?? "" })
-        this.#openEpoch++
-        this.#cleanupSession()
-        this.#setState("closed")
         break
       default:
         break

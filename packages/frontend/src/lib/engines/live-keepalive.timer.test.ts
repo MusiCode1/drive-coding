@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest"
 import { liveWarn } from "../util/live-log"
 import { LiveKeepalive } from "./live-keepalive"
 
@@ -6,12 +6,12 @@ vi.mock("../util/live-log", () => ({ liveWarn: vi.fn() }))
 
 describe("LiveKeepalive", () => {
   let keepalive: LiveKeepalive
-  let send: ReturnType<typeof vi.fn>
+  let send: Mock<() => void>
   let streaming: boolean
 
   beforeEach(() => {
     vi.useFakeTimers()
-    send = vi.fn()
+    send = vi.fn<() => void>()
     streaming = false
     keepalive = new LiveKeepalive({
       thresholdMs: 25_000,
