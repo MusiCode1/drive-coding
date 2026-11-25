@@ -84,6 +84,27 @@ describe("LiveSessionEngine reconnect", () => {
     vi.restoreAllMocks()
   })
 
+  it("never calls provider.connect after close during token mint", async () => {
+    const { engine, fetchToken, connect } = setup()
+    const token = { token: "test", model: "test", sessionConfig: {} }
+    let resolveToken!: (value: typeof token) => void
+    fetchToken.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveToken = resolve
+      }),
+    )
+
+    const opening = engine.open()
+    expect(fetchToken).toHaveBeenCalledOnce()
+    expect(engine.state).toBe("connecting")
+    engine.close()
+    resolveToken(token)
+    await opening
+
+    expect(connect).not.toHaveBeenCalled()
+    expect(engine.state).toBe("closed")
+  })
+
   it("renews on goAway while preserving state, transcript, and paused keepalive", async () => {
     const h = setup()
     const info = vi.spyOn(log, "liveInfo")

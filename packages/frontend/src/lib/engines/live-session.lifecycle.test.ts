@@ -51,16 +51,13 @@ describe("F2 — close() during connect()", () => {
   })
 
   it("close() in the token gap leaves no session and stays closed", async () => {
-    const connect = vi.fn(async () => {
-      throw new Error("must not be reached")
-    })
     const engine = new LiveSessionEngine({
       connector: {
         fetchToken: async () => token,
         provider: {
           id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
           supportsSilentContext: true,
-          connect,
+          connect: async () => { throw new Error("must not be reached") },
         } as never,
       },
       frames,
@@ -68,7 +65,6 @@ describe("F2 — close() during connect()", () => {
     const opening = engine.open()
     engine.close()
     await opening
-    expect(connect).not.toHaveBeenCalled()
     expect(engine.state).toBe("closed")
   })
 
