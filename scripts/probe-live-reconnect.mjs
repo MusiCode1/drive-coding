@@ -59,7 +59,7 @@ class Attempt {
     this.record = (event, fields) => record(event, { attempt: id, ...fields })
   }
 
-  observe(event) {
+  observe(event, actionNames) {
     switch (event.type) {
       case "session_started":
         this.started = this.record(event.type)
@@ -74,12 +74,21 @@ class Attempt {
       case "transcript":
         if (event.role !== "assistant" || !event.text.trim()) break
         this.startOutput()
+        this.hasOutput = true
         if (this.reply && !this.reply.done) this.reply.text += event.text
         break
       case "audio":
-      case "action":
+        if (!event.pcm.byteLength) break
         this.startOutput()
-        if (event.type === "action") this.record(event.type)
+        this.hasOutput = true
+        break
+      case "action":
+        // A tool can hold a turn open, but only speech counts as an answer.
+        this.startOutput()
+        this.record(event.type, {
+          name: actionNames.includes(event.name) ? event.name : "unknown",
+          inAnswerWindow: this.inAnswerWindow,
+        })
         break
       case "turn_done":
         if (event.role !== "assistant") break
@@ -103,7 +112,10 @@ class Attempt {
   startOutput() {
     if (!this.speaking) this.record("assistant_output_started")
     this.speaking = true
-    this.hasOutput = true
+  }
+
+  get inAnswerWindow() {
+    return !!this.reply && !this.reply.done
   }
 
   beginQuestion(text) {
@@ -159,6 +171,7 @@ async function runCase({ mode, run, local, keepalive, transport, modules, number
   const { buildLiveActions, buildLiveSecretaryPrompt, mintLiveTokenForTest, LiveSessionEngine } =
     modules
   const actions = buildLiveActions()
+  const actionNames = actions.map(({ name }) => name)
   const systemInstruction = buildLiveSecretaryPrompt({ language: "he", tools: actions })
   const input = `זכור את המספר ${number}. ענה רק בסדר`
   const report = { mode, run, local, keepalive, events: [] }
@@ -192,7 +205,7 @@ async function runCase({ mode, run, local, keepalive, transport, modules, number
         const result = await mintLiveTokenForTest(
           {
             systemInstruction,
-            actions: actions.map(({ name }) => name),
+            actions: actionNames,
             ...(resumeHandle && {
               resumeHandle: corrupt ? "invalid-probe-checkpoint" : resumeHandle,
             }),
@@ -216,7 +229,7 @@ async function runCase({ mode, run, local, keepalive, transport, modules, number
           const session = await transport.connect({
             ...opts,
             onEvent(event) {
-              attempt.observe(event)
+              attempt.observe(event, actionNames)
               onEvent(event)
             },
           })
@@ -224,8 +237,12 @@ async function runCase({ mode, run, local, keepalive, transport, modules, number
           return {
             close: () => session.close(),
             send(command) {
+              const inAnswerWindow = command.type === "action_result" && attempt.inAnswerWindow
               session.send(command)
               if (command.type === "keepalive") attempt.record("keepalive")
+              if (command.type === "action_result") {
+                attempt.record("action_result_sent", { inAnswerWindow })
+              }
             },
           }
         },
@@ -234,6 +251,12 @@ async function runCase({ mode, run, local, keepalive, transport, modules, number
     frames: { on: () => () => {}, stop: async () => {} },
   })
   engine.on("state", (state) => record("state", { state }))
+  engine.on("action", ({ id, name }) => {
+    // Use the VM's response path on the active connection. Report the tool as
+    // unavailable during preparation and recall, including for read tools.
+    // Only the provider's conversational memory can supply the recall answer.
+    engine.sendActionResult(id, name, { status: "error" })
+  })
   engine.on("reconnected", (info) => {
     swap = record("reconnected", { ...info, attempt: connected.id })
   })
