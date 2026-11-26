@@ -221,6 +221,15 @@ async function refreshCliAvailability() {
       </label>
     </form>
 
+    {#if session.promptCleanupFailed}
+      <div class="error flex items-start justify-between gap-2" role="alert">
+        <span>{t("chat.prompt.deleteCleanupError")}</span>
+        <button type="button" onclick={() => { session.promptCleanupFailed = false }}>
+          {t("chat.error.dismiss")}
+        </button>
+      </div>
+    {/if}
+
     {#if session.error}
       <div class="error" role="alert">
         <strong>{t("connect.error.prefix")}</strong>
