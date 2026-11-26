@@ -1,3 +1,4 @@
+import { createLogger } from "@drive-coding/core/log"
 import {
   applyTurnEnd,
   applyTurnStart,
@@ -10,16 +11,21 @@ import {
 import type { AcpClient, PromptBlocks } from "@drive-coding/provider/client"
 import type { TurnEndedInfo } from "./agent-events-turn.js"
 import { msgOf } from "./error-message.js"
+import { SWITCHING_SESSION_ID } from "./session-switch.js"
 import type { TurnLifecycleState } from "./turn-lifecycle.js"
+
+const log = createLogger("backend.session-host.turn")
+
+export type CancelActiveTurnOutcome = "no-active-turn" | "cancel-requested"
 
 export type PromptTurnCompletion = {
   stopReason: string
   lastTurnError: SessionState["lastTurnError"]
 }
 
-type PromptTurn = {
-  seq: number
-  sessionId: string
+type TurnIdentity = { seq: number; sessionId: string }
+
+type PromptTurn = TurnIdentity & {
   completion?: PromptTurnCompletion
 }
 
@@ -28,6 +34,7 @@ type TurnUpdate = { state: SessionState; patches: Patch[] }
 type PromptTurnDeps = {
   client: Pick<AcpClient, "prompt" | "cancel">
   isDisposed: () => boolean
+  isSwitching: () => boolean
   getState: () => SessionState
   emit: (update: TurnUpdate) => void
   lifecycle: TurnLifecycleState
@@ -40,6 +47,8 @@ type PromptTurnDeps = {
 
 export function createPromptTurn(deps: PromptTurnDeps) {
   let activeTurn: PromptTurn | undefined
+  let publishedTurn: { seq: number; sessionId: string | null } | undefined
+  let requestedCancel: TurnIdentity | undefined
 
   function isCurrent(turn: PromptTurn): boolean {
     return !deps.isDisposed() && turn.seq === deps.lifecycle.turnSeq
@@ -56,12 +65,47 @@ export function createPromptTurn(deps: PromptTurnDeps) {
       return
     }
     turn.completion = completion
+    if (update.patches.length > 0) publishedTurn = { seq: turn.seq, sessionId: state.sessionId }
     deps.emitTurnEnd(update, {
       ...completion,
       contextUsage: state.contextUsage,
       acpSessionId: state.sessionId,
     })
     if (completion.lastTurnError === null) deps.maybeScheduleCloseOnTurnEnd()
+  }
+
+  async function cancel(
+    sessionId: string,
+    adoptedTurn?: TurnIdentity & { lastTurnError: SessionState["lastTurnError"] },
+  ): Promise<void> {
+    if (deps.isDisposed()) throw new Error("SessionHost disposed")
+    const turn = activeTurn
+    const target =
+      turn?.sessionId === sessionId && isCurrent(turn) && !turn.completion ? turn : undefined
+    if (target) deps.lifecycle.cancelledTurn = target.seq
+    try {
+      await deps.client.cancel(sessionId)
+    } catch {
+      // Cancellation is best-effort; the local turn may still close.
+    }
+
+    const completion = { stopReason: "cancelled", lastTurnError: null }
+    if (target) {
+      if (!target.completion) finish(target, completion)
+      return
+    }
+    if (!adoptedTurn || !isCurrent(adoptedTurn) || deps.isSwitching()) return
+    const state = deps.getState()
+    // An adopted/replayed turn can be active without a local prompt Promise. An
+    // already completed turn can also look active after a late output chunk.
+    if (
+      state.sessionId === adoptedTurn.sessionId &&
+      state.turnState !== "idle" &&
+      state.lastTurnError === adoptedTurn.lastTurnError &&
+      (publishedTurn?.sessionId !== adoptedTurn.sessionId || publishedTurn.seq !== adoptedTurn.seq)
+    ) {
+      finish(adoptedTurn, completion)
+    }
   }
 
   return {
@@ -109,20 +153,24 @@ export function createPromptTurn(deps: PromptTurnDeps) {
       return completion
     },
 
-    async cancel(sessionId: string): Promise<void> {
-      if (deps.isDisposed()) throw new Error("SessionHost disposed")
-      const turn = activeTurn
-      const target =
-        turn?.sessionId === sessionId && isCurrent(turn) && !turn.completion ? turn : undefined
-      if (target) deps.lifecycle.cancelledTurn = target.seq
-      try {
-        await deps.client.cancel(sessionId)
-      } catch {
-        // Cancellation is best-effort; the local turn may still close.
+    cancel,
+
+    cancelActiveTurn(): CancelActiveTurnOutcome {
+      if (deps.isDisposed() || deps.isSwitching()) return "no-active-turn"
+      const { sessionId, turnState, lastTurnError } = deps.getState()
+      if (!sessionId || sessionId === SWITCHING_SESSION_ID || turnState === "idle") {
+        return "no-active-turn"
       }
-      if (target && !target.completion) {
-        finish(target, { stopReason: "cancelled", lastTurnError: null })
+      const seq = deps.lifecycle.turnSeq
+      if (requestedCancel?.sessionId !== sessionId || requestedCancel.seq !== seq) {
+        // RPC can cancel a caller-supplied session ID. Keep MCP deduplication independent.
+        requestedCancel = { seq, sessionId }
+        const adoptedTurn = { seq, sessionId, lastTurnError }
+        void cancel(sessionId, adoptedTurn).catch((err) => {
+          log.warn({ err, sessionId, turnSeq: seq }, "cancel active turn failed")
+        })
       }
+      return "cancel-requested"
     },
   }
 }
