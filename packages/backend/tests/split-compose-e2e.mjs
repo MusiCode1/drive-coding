@@ -539,7 +539,11 @@ await eventually("process CPU sampled on a second interval", async () => {
 const processProof = JSON.parse(
   agents("cat", `/shared/acp/${first.agent}.fixture.json`),
 ).processFixture
-agents("kill", "-TERM", String(processProof.grandchildPid))
+assert(
+  agents("cat", `/proc/${processProof.grandchildPid}/cgroup`).includes(`/${unit(first.agent)}`),
+  "fixture must still belong to the first agent unit before sending TERM",
+)
+agents("/bin/sh", "-ec", 'kill -TERM "$1"', "--", String(processProof.grandchildPid))
 await eventually("exited grandchild leaves the process snapshot", async () => {
   const snapshot = await processMetrics()
   const tree = snapshot.agents.find(({ agentId }) => agentId === first.agent)
