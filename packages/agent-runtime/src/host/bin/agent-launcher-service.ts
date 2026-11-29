@@ -136,3 +136,15 @@ export async function runLauncherService(
   log.info({ controlSocket }, "launcher service listening")
   return server
 }
+
+if (import.meta.main) {
+  const control = process.env.AGENT_LAUNCHER_SOCKET
+  if (control === undefined || control === "") {
+    console.error("AGENT_LAUNCHER_SOCKET is required")
+    process.exit(1)
+  }
+  runLauncherService(control, process.env).catch((err: unknown) => {
+    log.error({ err }, "launcher service failed")
+    process.exit(1)
+  })
+}
