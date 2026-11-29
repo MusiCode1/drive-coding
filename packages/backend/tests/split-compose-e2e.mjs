@@ -61,6 +61,29 @@ async function helper(request) {
   return JSON.parse(stdout)
 }
 
+function holdHelperLock(agentId) {
+  return promisify(execFile)(
+    "docker",
+    [
+      "compose",
+      "-p",
+      project,
+      "-f",
+      composeFile,
+      "exec",
+      "-T",
+      "dc-split-agents",
+      "flock",
+      "-x",
+      `/run/dc-agent-helper/locks/${agentId}.lock`,
+      "/bin/sh",
+      "-ec",
+      "touch /run/dc-agent-helper/acceptance-lock-held; sleep 4",
+    ],
+    { timeout: 10_000 },
+  )
+}
+
 async function eventually(label, check) {
   let error
   for (let i = 0; i < 45; i++) {
@@ -155,9 +178,14 @@ assert.equal(invocation(first.agent), firstInvocation)
 
 const deniedConnection = `
 import { createConnection } from "node:net";
+import { access } from "node:fs/promises";
+import { constants } from "node:fs";
+import assert from "node:assert/strict";
+const error = await access(process.argv[1], constants.W_OK).then(() => null, (error) => error.code);
+assert.equal(error, "EACCES");
 const socket = createConnection(process.argv[1]);
 socket.once("connect", () => { socket.destroy(); process.exit(2) });
-socket.once("error", (error) => { if (error.code !== "EACCES") throw error });
+socket.once("error", () => { socket.destroy() });
 `
 for (const user of ["dc", "dc-be"]) {
   agents(
@@ -256,10 +284,18 @@ await assert.rejects(() => open(), /remote launch failed|launcher/)
 assert.equal(invocation(second.agent), secondInvocation)
 agents("systemctl", "start", "dc-launcher")
 await eventually("launcher control socket after recovery", () => assert(control({ op: "ping" }).ok))
-const concurrent = await Promise.all([
+const heldLock = holdHelperLock(second.agent)
+await eventually("systemd helper lock held", () => {
+  agents("test", "-e", "/run/dc-agent-helper/acceptance-lock-held")
+})
+const requests = Promise.all([
   helper({ action: "start", agentId: second.agent }),
   helper({ action: "stop", agentId: second.agent, invocationId: secondInvocation }),
 ])
+const premature = await Promise.race([requests.then(() => true), setTimeout(1000, false)])
+assert.equal(premature, false, "concurrent helper calls must wait for the actual lock")
+await heldLock
+const concurrent = await requests
 assert.equal(concurrent[0].ok, false)
 assert.equal(concurrent[1].ok, true)
 assert.equal(active(second.agent), "inactive")
