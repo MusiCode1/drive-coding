@@ -10,7 +10,7 @@ import type { AcpClient, AcpClientCallbacks } from "@drive-coding/provider/clien
 import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { AcpTransport } from "@drive-coding/provider/transport"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createInMemoryAgentRegistry } from "../src/agents/registry.js"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { asTokenUsageStore } from "../src/history/session-history-as-token-usage.js"
 import {
   createSessionHistoryStore,

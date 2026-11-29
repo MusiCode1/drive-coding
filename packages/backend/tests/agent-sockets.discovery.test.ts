@@ -20,13 +20,13 @@ import {
   readAgentMeta,
   SocketPathTooLongError,
   writeAgentMeta,
-} from "../src/agents/agent-sockets.js"
+} from "@drive-coding/agent-runtime/sockets"
 import {
   deploymentDir,
   deploymentName,
   ensureDeploymentDir,
   snapshotPathIn,
-} from "../src/agents/deployment-dir.js"
+} from "@drive-coding/agent-runtime/sockets"
 
 const dirs: string[] = []
 const servers: Server[] = []

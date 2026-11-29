@@ -44,7 +44,6 @@
 
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
-import { getStateDir } from "../paths.js"
 
 /** Name of this deployment. Defaults to the port, which is what it used to be. */
 export function deploymentName(env: NodeJS.ProcessEnv, fallbackPort: number): string {
@@ -59,13 +58,27 @@ export function deploymentName(env: NodeJS.ProcessEnv, fallbackPort: number): st
  *
  * `DC_DEPLOYMENT_DIR` overrides it wholesale — the escape hatch for a handover
  * where the incoming backend has to look somewhere it would never derive.
+ *
+ * When `XDG_RUNTIME_DIR` is absent, `stateDirFallback` supplies the persistent base
+ * (injected by the backend host — not imported from BE here).
  */
-export function deploymentDir(env: NodeJS.ProcessEnv, fallbackPort: number): string {
+export function deploymentDir(
+  env: NodeJS.ProcessEnv,
+  fallbackPort: number,
+  stateDirFallback?: () => string,
+): string {
   const explicit = env.DC_DEPLOYMENT_DIR
   if (explicit !== undefined && explicit.trim() !== "") return explicit.trim()
   const xdg = env.XDG_RUNTIME_DIR
-  const base = xdg !== undefined && xdg !== "" ? join(xdg, "drive-coding") : getStateDir()
+  const base =
+    xdg !== undefined && xdg !== ""
+      ? join(xdg, "drive-coding")
+      : (stateDirFallback ?? missingStateDirFallback)()
   return join(base, "deployments", deploymentName(env, fallbackPort))
+}
+
+function missingStateDirFallback(): string {
+  throw new Error("deploymentDir: XDG_RUNTIME_DIR unset and no stateDirFallback provided")
 }
 
 /** Creates it 0700 if missing and returns it. */

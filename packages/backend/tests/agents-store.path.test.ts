@@ -8,7 +8,7 @@
 
 import * as os from "node:os"
 import { describe, expect, it } from "vitest"
-import { resolveAgentsStoreFile } from "../src/agents/agents-store.js"
+import { resolveAgentsStoreFile } from "@drive-coding/agent-runtime/client"
 
 describe("resolveAgentsStoreFile", () => {
   it("config wins over env", () => {

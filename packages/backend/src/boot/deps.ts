@@ -2,19 +2,19 @@
  * boot/deps.ts — boot dependencies + pre-serve disposables (C2).
  */
 
+import {
+  createPersistentAgentRegistry,
+  type PersistentAgentRegistry,
+  resolveAgentsStoreFile,
+  shutdownAgents,
+  stopAgentUnit,
+} from "@drive-coding/agent-runtime/client"
 import type { DriveCodingConfig } from "@drive-coding/core/config/schema"
 import { configDefault } from "@drive-coding/core/config/specs"
 import { createLogger } from "@drive-coding/core/log"
 import { stopWatching } from "@drive-coding/provider/config"
 import type { Hono } from "hono"
 import { createConnectionRegistry } from "../acp/connection-registry.js"
-import { stopAgentUnit } from "../agents/agent-launcher.js"
-import { resolveAgentsStoreFile } from "../agents/agents-store.js"
-import {
-  createPersistentAgentRegistry,
-  type PersistentAgentRegistry,
-} from "../agents/persistent-registry.js"
-import { shutdownAgents } from "../agents/shutdown-policy.js"
 import { type AgentOrchestrator, createAgentOrchestrator } from "../app/agent-orchestrator.js"
 import { createRecordingsStore } from "../app/recordings-store.js"
 import { createEvictionController } from "../delivery/eviction-controller.js"
@@ -26,7 +26,7 @@ import {
   resolveHistoryDbFile,
   type SessionHistoryStore,
 } from "../history/session-history-store.js"
-import { ensureStateSubdir } from "../paths.js"
+import { ensureStateSubdir, getStateDir } from "../paths.js"
 import { createSessionHostRegistryOpts } from "../server-session-host-opts.js"
 import { type AgentEventBus, createAgentEventBus } from "../session-host/agent-events.js"
 import { createAndRegisterSessionHostHttp } from "../session-host/http/index.js"
@@ -73,7 +73,7 @@ export async function createDeps(
   opts?: CreateDepsOpts,
 ): Promise<{ deps: BootDeps; disposables: Disposable[] }> {
   const registry = createPersistentAgentRegistry({
-    file: resolveAgentsStoreFile(config, env, configDefault("port")),
+    file: resolveAgentsStoreFile(config, env, configDefault("port"), getStateDir),
   })
   const wireRecorder = createWireRecorder({ dir: wireRecorderDir(config) })
   const connectionRegistry = createConnectionRegistry({ wireRecorder })

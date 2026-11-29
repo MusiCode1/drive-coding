@@ -35,7 +35,7 @@ import {
   listAgentSockets,
   probeAgentSocket,
   readAgentMeta,
-} from "./agent-sockets.js"
+} from "../sockets/agent-sockets.js"
 
 const log = createLogger("backend.agents.adopt")
 

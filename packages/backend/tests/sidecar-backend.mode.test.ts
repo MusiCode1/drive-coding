@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { defaultModeFor, lineSplitter } from "../src/agents/sidecar-backend.js"
+import { defaultModeFor, lineSplitter } from "@drive-coding/agent-runtime/host"
 
 describe("defaultModeFor", () => {
   it("🔴 hosts the adapters that own the _drive/* methods", () => {

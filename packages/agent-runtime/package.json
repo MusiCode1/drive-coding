@@ -1,0 +1,26 @@
+{
+  "name": "@drive-coding/agent-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client": "./src/client/index.ts",
+    "./host": "./src/host/index.ts",
+    "./sockets": "./src/sockets/index.ts",
+    "./sidecar-agent-env": "./src/sidecar-agent-env.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@drive-coding/acp-wire": "workspace:*",
+    "@drive-coding/core": "workspace:*",
+    "@drive-coding/provider": "workspace:*",
+    "arktype": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "vitest": "^4.0.0"
+  }
+}

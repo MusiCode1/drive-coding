@@ -17,8 +17,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { encodePing } from "@drive-coding/acp-wire"
+import { parseSidecarArgs } from "@drive-coding/agent-runtime/host"
 import { afterEach, describe, expect, it } from "vitest"
-import { parseSidecarArgs } from "../src/bin/agent-sidecar.js"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 const repoRoot = join(here, "..", "..", "..")

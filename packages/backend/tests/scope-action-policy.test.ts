@@ -22,8 +22,8 @@ import {
   SCOPE_HEADER,
   setScopeEnforcementForTests,
 } from "../src/agent-scope.js"
-import * as launcher from "../src/agents/agent-launcher.js"
-import { createInMemoryAgentRegistry } from "../src/agents/registry.js"
+import * as launcher from "@drive-coding/agent-runtime/client"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { type AgentOrchestrator, createAgentOrchestrator } from "../src/app/agent-orchestrator.js"
 import { bindScopeEnforcement } from "../src/bind-scope-enforcement.js"
 import { registerAgentsHttp } from "../src/delivery/http-agents.js"

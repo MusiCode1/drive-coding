@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { Hono } from "hono"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createInMemoryAgentRegistry } from "../src/agents/registry.js"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { AGENT_ID_HEADER } from "../src/agent-identity.js"
 import {
   issueToken,

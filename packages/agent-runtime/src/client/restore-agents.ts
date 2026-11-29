@@ -12,9 +12,10 @@
 
 import type { CliKind } from "@drive-coding/core"
 import { createLogger } from "@drive-coding/core/log"
-import { RestoreSidecarGone, sidecarKinds, socketDirForEnv } from "../acp/connect-via-sidecar.js"
+import { sidecarKinds, socketDirForEnv } from "../sockets/sidecar-policy.js"
 import { adoptLiveAgents } from "./adopt-live-agents.js"
 import type { PersistentAgentRegistry } from "./persistent-registry.js"
+import { RestoreSidecarGone } from "./restore-sidecar-gone.js"
 
 /** The slice of the connection registry this step needs. */
 export type ReattachTarget = {
@@ -49,6 +50,8 @@ export type RestoreOpts = {
   acpSessionIds?: Map<string, string>
   /** Test seam. Production derives this from the port. */
   socketDir?: string
+  /** Injected by backend when XDG_RUNTIME_DIR may be absent. */
+  stateDirFallback?: () => string
 }
 
 export async function restorePersistedAgents(opts: RestoreOpts): Promise<void> {
@@ -67,7 +70,7 @@ export async function restorePersistedAgents(opts: RestoreOpts): Promise<void> {
   }
   const { adopted, retained, recovered } = await adoptLiveAgents(
     rows,
-    opts.socketDir ?? socketDirForEnv(env),
+    opts.socketDir ?? socketDirForEnv(env, opts.stateDirFallback),
   )
   await registry.restore(adopted, retained)
   if (recovered.length > 0) {

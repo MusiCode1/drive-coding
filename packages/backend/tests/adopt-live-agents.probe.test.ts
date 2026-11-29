@@ -13,8 +13,8 @@ import { join } from "node:path"
 import { decodePing, encodePong } from "@drive-coding/acp-wire"
 import type { Agent } from "@drive-coding/core"
 import { afterEach, describe, expect, it } from "vitest"
-import { adoptLiveAgents } from "../src/agents/adopt-live-agents.js"
-import { agentSocketPath, writeAgentMeta } from "../src/agents/agent-sockets.js"
+import { adoptLiveAgents } from "@drive-coding/agent-runtime/client"
+import { agentSocketPath, writeAgentMeta } from "@drive-coding/agent-runtime/sockets"
 
 const dirs: string[] = []
 const servers: Server[] = []

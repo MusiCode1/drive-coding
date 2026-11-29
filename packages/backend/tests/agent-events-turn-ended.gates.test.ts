@@ -7,7 +7,7 @@ import type { AcpClient, AcpClientCallbacks } from "@drive-coding/provider/clien
 import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { AcpTransport } from "@drive-coding/provider/transport"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createInMemoryAgentRegistry } from "../src/agents/registry.js"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { registerAgentsHttp } from "../src/delivery/http-agents.js"
 import { setSelfBaseUrlForTests } from "../src/instances.js"
 import { createAgentEventBus, type AgentEvent } from "../src/session-host/agent-events.js"

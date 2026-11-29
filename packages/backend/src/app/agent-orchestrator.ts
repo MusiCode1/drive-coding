@@ -18,6 +18,7 @@
  *     bridgePort תמיד 0, אז if(0) לעולם לא ייכנס — שינוי = שינוי התנהגות
  */
 
+import { stopAgentUnit } from "@drive-coding/agent-runtime/client"
 import type {
   Agent,
   AgentRegistry,
@@ -30,7 +31,6 @@ import { describeCrash } from "@drive-coding/provider/spawn"
 import type { ConnectionRegistry } from "../acp/connection-registry.js"
 import { buildAgentIdentityEnv } from "../agent-identity.js"
 import { clearGrantsFor, markClosing } from "../agent-scope.js"
-import { stopAgentUnit } from "../agents/agent-launcher.js"
 import { loopbackBaseUrl, type UrlConfig } from "../delivery/public-url.js"
 import { buildOpencodeConfigContent } from "../plugin-config.js"
 import { AUDIO_FRIENDLY_PROMPT, buildAgentPromptText } from "../prompts/index.js"

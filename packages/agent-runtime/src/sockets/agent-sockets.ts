@@ -47,7 +47,6 @@ import { connect } from "node:net"
 import { join } from "node:path"
 import { decodePing, decodePong, encodePing, type PingInfo } from "@drive-coding/acp-wire"
 import { createLogger } from "@drive-coding/core/log"
-import { getStateDir } from "../paths.js"
 
 const log = createLogger("backend.agents.sockets")
 

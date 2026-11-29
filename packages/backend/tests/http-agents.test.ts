@@ -9,7 +9,7 @@ vi.mock("@drive-coding/core/log", () => ({
 }))
 
 import { Hono } from "hono"
-import { createInMemoryAgentRegistry } from "../src/agents/registry"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import type { AgentOrchestrator, CreateAndSpawnResult } from "../src/app/agent-orchestrator"
 import { closeAllAgents } from "../src/app/close-all-agents.js"
 import { registerAgentsHttp } from "../src/delivery/http-agents"

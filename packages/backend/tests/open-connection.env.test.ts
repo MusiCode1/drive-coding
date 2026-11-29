@@ -8,11 +8,16 @@ const mocks = vi.hoisted(() => ({
   connectCodex: vi.fn(),
 }))
 
-vi.mock("../src/agents/agent-launcher.js", () => ({ launchOrAttachAgent: mocks.launch }))
-vi.mock("../src/agents/deployment-dir.js", () => ({
-  deploymentDir: () => "/synthetic",
-  ensureDeploymentDir: (dir: string) => dir,
-}))
+vi.mock("@drive-coding/agent-runtime/client", () => ({ launchOrAttachAgent: mocks.launch }))
+vi.mock("@drive-coding/agent-runtime/sockets", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@drive-coding/agent-runtime/sockets")>()
+  return {
+    ...actual,
+    deploymentDir: () => "/synthetic",
+    ensureDeploymentDir: (dir: string) => dir,
+    socketDirForEnv: () => "/synthetic",
+  }
+})
 vi.mock("@drive-coding/provider/config", () => ({ loadCliSpecsOverride: () => ({}) }))
 vi.mock("@drive-coding/provider/connection", () => ({
   connectSidecar: mocks.connectSidecar,

@@ -43,12 +43,6 @@
       "class": "mixed",
       "codeLines": 279
     },
-    "packages/backend/src/agents/registry.ts": {
-      "metric": 64,
-      "impurity": 2,
-      "class": "mixed",
-      "codeLines": 47
-    },
     "packages/backend/src/app/agent-orchestrator.ts": {
       "metric": 275,
       "impurity": 11,

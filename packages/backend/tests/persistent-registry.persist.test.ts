@@ -12,8 +12,8 @@ import * as os from "node:os"
 import * as path from "node:path"
 import type { Agent } from "@drive-coding/core"
 import { afterEach, describe, expect, it } from "vitest"
-import { readAgentStore } from "../src/agents/agents-store.js"
-import { adoptNone, createPersistentAgentRegistry } from "../src/agents/persistent-registry.js"
+import { readAgentStore } from "@drive-coding/agent-runtime/client"
+import { createPersistentAgentRegistry } from "@drive-coding/agent-runtime/client"
 
 const dirs: string[] = []
 

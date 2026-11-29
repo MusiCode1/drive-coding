@@ -17,6 +17,7 @@
  * ─── slice session-host-pending-surface C3-ד (TDD): non-blocking prompt/cancel ───
  */
 
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { serializeDriveMessage } from "@drive-coding/core/acp/drive-message-envelope"
 import type { SessionState } from "@drive-coding/core/session"
 import {
@@ -29,7 +30,6 @@ import { Hono } from "hono"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AGENT_ID_HEADER, buildAgentMcpServers } from "../../agent-identity.js"
 import { issueToken, SCOPE_HEADER } from "../../agent-scope.js"
-import { createInMemoryAgentRegistry } from "../../agents/registry.js"
 import { setSelfBaseUrlForTests } from "../../instances.js"
 import { resetScopePolicyForTests, setScopePolicyOverride } from "../../scope-policy.js"
 import type { PatchesBroadcaster } from "../patches-broadcaster.js"

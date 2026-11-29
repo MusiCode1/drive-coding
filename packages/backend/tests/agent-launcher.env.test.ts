@@ -9,14 +9,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn, spawnSync: mocks.spawnSync }))
 vi.mock("@drive-coding/core/log", () => ({ createLogger: () => mocks.log }))
-vi.mock("../src/agents/agent-sockets.js", () => ({
+vi.mock("../../agent-runtime/src/sockets/agent-sockets.js", () => ({
   agentSocketPath: () => "/tmp/agent.sock",
   probeAgentSocket: mocks.probe,
 }))
 
+import { FORWARDED_ENV, launchOrAttachAgent } from "@drive-coding/agent-runtime/client"
+import { consumeSidecarAgentEnv } from "@drive-coding/agent-runtime/sidecar-agent-env"
 import { buildAgentIdentityEnv } from "../src/agent-identity.js"
-import { FORWARDED_ENV, launchOrAttachAgent } from "../src/agents/agent-launcher.js"
-import { consumeSidecarAgentEnv } from "../src/agents/sidecar-agent-env.js"
 import { buildChildBaseEnv } from "../src/app/agent-orchestrator.js"
 
 const baseOpts = { agentId: "synthetic", cliKind: "cursor", cwd: "/tmp", socketDir: "/tmp" }

@@ -26,6 +26,20 @@
         "vitest": "^4.0.0",
       },
     },
+    "packages/agent-runtime": {
+      "name": "@drive-coding/agent-runtime",
+      "version": "0.1.0",
+      "dependencies": {
+        "@drive-coding/acp-wire": "workspace:*",
+        "@drive-coding/core": "workspace:*",
+        "@drive-coding/provider": "workspace:*",
+        "arktype": "^2.0.0",
+      },
+      "devDependencies": {
+        "@types/node": "^22.0.0",
+        "vitest": "^4.0.0",
+      },
+    },
     "packages/backend": {
       "name": "@drive-coding/backend",
       "version": "0.25.0",
@@ -38,6 +52,7 @@
         "@ai-sdk/google": "^3.0.75",
         "@ai-sdk/provider": "^3.0.10",
         "@drive-coding/acp-wire": "workspace:*",
+        "@drive-coding/agent-runtime": "workspace:*",
         "@drive-coding/core": "workspace:*",
         "@drive-coding/provider": "workspace:*",
         "@google/genai": "^2.3.0",
@@ -227,6 +242,8 @@
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.1", "", {}, "sha512-bPlN9S9O1A0euCpEWE4qnvB5YDuyYVsUTrxSgmAM1Is0j4tICHoVyOVAXfWMP/kS9ZrjvyIXWV2PmomiAXXqOw=="],
 
     "@drive-coding/acp-wire": ["@drive-coding/acp-wire@workspace:packages/acp-wire"],
+
+    "@drive-coding/agent-runtime": ["@drive-coding/agent-runtime@workspace:packages/agent-runtime"],
 
     "@drive-coding/backend": ["@drive-coding/backend@workspace:packages/backend"],
 

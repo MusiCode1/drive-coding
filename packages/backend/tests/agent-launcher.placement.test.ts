@@ -22,8 +22,8 @@ import {
   launchOrAttachAgent,
   sidecarEntryPath,
   stopAgentUnit,
-} from "../src/agents/agent-launcher.js"
-import { agentSocketPath } from "../src/agents/agent-sockets.js"
+} from "@drive-coding/agent-runtime/client"
+import { agentSocketPath } from "@drive-coding/agent-runtime/sockets"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 const fakeCli = join(here, "fixtures", "fake-acp-cli.mjs")
@@ -84,7 +84,7 @@ describe("launcher contract", () => {
   })
 
   it("resolves the sidecar entry next to itself, and honours an override", () => {
-    expect(sidecarEntryPath({})).toMatch(/bin[/\\]agent-sidecar\.(ts|js)$/)
+    expect(sidecarEntryPath({})).toMatch(/host[/\\]bin[/\\]agent-sidecar\.(ts|js)$/)
     expect(sidecarEntryPath({ AGENT_SIDECAR_ENTRY: "/custom/x.ts" })).toBe("/custom/x.ts")
   })
 

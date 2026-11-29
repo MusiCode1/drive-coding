@@ -13,7 +13,7 @@ import {
   readAgentStore,
   stripRuntimeFields,
   writeAgentStore,
-} from "../src/agents/agents-store.js"
+} from "@drive-coding/agent-runtime/client"
 
 const dirs: string[] = []
 

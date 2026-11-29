@@ -24,7 +24,7 @@ import type { Agent } from "@drive-coding/core"
 import { createLogger } from "@drive-coding/core/log"
 import { Agent as AgentSchema } from "@drive-coding/core/schemas/agent"
 import { type } from "arktype"
-import { deploymentDir, ensureDeploymentDir, snapshotPathIn } from "./deployment-dir.js"
+import { deploymentDir, ensureDeploymentDir, snapshotPathIn } from "../sockets/deployment-dir.js"
 
 const log = createLogger("backend.agents.store")
 
@@ -40,10 +40,13 @@ export function resolveAgentsStoreFile(
   config: { agentsStoreFile?: string; port?: number },
   env: NodeJS.ProcessEnv,
   fallbackPort: number,
+  stateDirFallback?: () => string,
 ): string {
   const explicit = config.agentsStoreFile ?? env.AGENTS_STORE_FILE
   if (explicit !== undefined && explicit !== "") return explicit
-  return snapshotPathIn(ensureDeploymentDir(deploymentDir(env, config.port ?? fallbackPort)))
+  return snapshotPathIn(
+    ensureDeploymentDir(deploymentDir(env, config.port ?? fallbackPort, stateDirFallback)),
+  )
 }
 
 /** Bumped only on a breaking shape change; a mismatch drops the file, not the boot. */

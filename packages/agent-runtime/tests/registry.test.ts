@@ -1,6 +1,6 @@
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import type { AgentRegistry } from "@drive-coding/core"
 import { beforeEach, describe, expect, it } from "vitest"
-import { createInMemoryAgentRegistry } from "../src/agents/registry"
 
 describe("InMemoryAgentRegistry", () => {
   let registry: AgentRegistry

@@ -13,6 +13,7 @@
  *   - client disconnect → broadcaster.unsubscribe called
  */
 
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { addSink, type LogEntry } from "@drive-coding/core/log"
 import type { Patch, SessionState } from "@drive-coding/core/session"
 import {
@@ -25,7 +26,6 @@ import { Hono } from "hono"
 import { describe, expect, it, vi } from "vitest"
 import { type ConnectionRegistry, createConnectionRegistry } from "../../acp/connection-registry.js"
 import * as providerConnection from "../../acp/open-connection.js"
-import { createInMemoryAgentRegistry } from "../../agents/registry.js"
 import type { BootDeps } from "../../boot/deps.js"
 import { createWsStack } from "../../boot/ws.js"
 import type { PatchesBroadcaster } from "../patches-broadcaster.js"
