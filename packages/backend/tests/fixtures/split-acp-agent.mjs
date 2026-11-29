@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
-import { writeFile } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { constants } from "node:fs"
+import { access, writeFile } from "node:fs/promises"
 import { createConnection } from "node:net"
 import { createInterface } from "node:readline"
-import { randomUUID } from "node:crypto"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
@@ -58,9 +59,19 @@ async function checkMcp(servers) {
     assert.equal(process.env.XDG_CONFIG_HOME, "/home/dc/.config")
     assert.equal(process.env.XDG_RUNTIME_DIR, "/run/dc-session")
     assert(process.env.PATH.split(":").includes("/home/dc/.local/bin"))
-    checkpoint = "control socket isolation"
     for (const unix of ["/shared/control/launcher.sock", "/run/dc-agent-helper/ctl.sock"]) {
-      await assert.rejects(() => connectTo(unix), { code: "EACCES" })
+      const denied = await access(unix, constants.W_OK).then(
+        () => "accessible",
+        (error) => error.code,
+      )
+      checkpoint = `control path permissions (${unix}: ${denied}; groups ${process.getgroups()})`
+      assert.equal(denied, "EACCES")
+      const connected = await connectTo(unix).then(
+        () => true,
+        () => false,
+      )
+      checkpoint = `control socket connection (${unix})`
+      assert.equal(connected, false)
     }
     await writeFile(
       `/shared/acp/${agentId}.fixture.json`,

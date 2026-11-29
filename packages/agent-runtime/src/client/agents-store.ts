@@ -19,7 +19,7 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import type { Agent } from "@drive-coding/core"
 import { createLogger } from "@drive-coding/core/log"
 import { Agent as AgentSchema } from "@drive-coding/core/schemas/agent"
@@ -43,6 +43,25 @@ export function resolveAgentsStoreFile(
   stateDirFallback?: () => string,
 ): string {
   const explicit = config.agentsStoreFile ?? env.AGENTS_STORE_FILE
+  if (env.AGENT_LAUNCHER_SOCKET?.trim()) {
+    const acpDir = env.DC_DEPLOYMENT_DIR?.trim()
+    if (!acpDir || !isAbsolute(acpDir)) {
+      throw new Error("split deployment requires an absolute DC_DEPLOYMENT_DIR")
+    }
+    const file = explicit || join(stateDirFallback?.() ?? "", "agent-registry", "agents.json")
+    if (!isAbsolute(file)) throw new Error("split deployment requires an absolute agent store file")
+    const relativeToAcp = relative(acpDir, file)
+    if (
+      relativeToAcp === "" ||
+      (!isAbsolute(relativeToAcp) &&
+        relativeToAcp !== ".." &&
+        !relativeToAcp.startsWith(`..${sep}`))
+    ) {
+      throw new Error("split deployment keeps the agent store outside DC_DEPLOYMENT_DIR")
+    }
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    return file
+  }
   if (explicit !== undefined && explicit !== "") return explicit
   return snapshotPathIn(
     ensureDeploymentDir(deploymentDir(env, config.port ?? fallbackPort, stateDirFallback)),
