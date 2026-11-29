@@ -206,29 +206,13 @@ describe("dc-files server stream lifecycle", () => {
         held.push(response.body)
       }
       expect(await dcFilesStat(socket, path)).toEqual({ ok: false, status: 503 })
+      await Promise.all(held.map((body) => body.cancel()))
+      held.length = 0
+      await expect
+        .poll(() => dcFilesStat(socket, path), { timeout: 1000 })
+        .toMatchObject({ ok: true })
     } finally {
       await Promise.all(held.map((body) => body.cancel()))
-      await server.close()
-    }
-  })
-
-  it("cancels read when client disconnects mid-stream", async () => {
-    const { socket, server, linkRoot, root } = await serverFixture()
-    await writeFile(join(root, "vol", "big.bin"), Buffer.alloc(256 * 1024, 1))
-    const abort = new AbortController()
-    try {
-      const started = dcFilesReadStream(
-        socket,
-        { path: join(linkRoot, "big.bin"), hasRange: false },
-        abort.signal,
-      )
-      await new Promise((r) => setTimeout(r, 30))
-      abort.abort()
-      await started.catch(() => ({ ok: false as const, status: 503 }))
-      await new Promise((r) => setTimeout(r, 30))
-      const st = await dcFilesStat(socket, join(linkRoot, "big.bin"))
-      expect(st.ok).toBe(true)
-    } finally {
       await server.close()
     }
   })

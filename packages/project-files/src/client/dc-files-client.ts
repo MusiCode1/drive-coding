@@ -147,7 +147,7 @@ function socketBody(
           finish(new Error("Project file exceeded its announced length"))
           return
         }
-        if (chunk.length) controller.enqueue(new Uint8Array(chunk))
+        if (chunk.length) controller.enqueue(chunk)
         if (received === maxBytes) finish()
         else if ((controller.desiredSize ?? 0) <= 0) socket.pause()
       }

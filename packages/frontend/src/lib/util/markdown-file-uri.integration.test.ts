@@ -14,6 +14,13 @@ it("keeps labeled local file links within the proxy after sanitizing", () => {
   expect(new URL(anchor?.href ?? "").pathname).toBe("/api/fs/file")
 })
 
+it("keeps a malformed file URI as text", () => {
+  const container = document.createElement("div")
+  container.innerHTML = renderMarkdown("[Open project text](file:///projects/%zz.md)")
+  expect(container.querySelector("a")).toBeNull()
+  expect(container.textContent?.trim()).toBe("Open project text")
+})
+
 describe("markdown relative images with encoded cwd", () => {
   it("resolves relative image under folder with spaces", () => {
     const cwd = "/srv/dc-projects/p1/a b"

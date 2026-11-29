@@ -6,6 +6,7 @@
  * כאן נבדק שהיא באמת מוזרקת ל-DOM ושהלחיצה מגיעה ל-callback.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { fsFileProxyUrl } from "$lib/util/file-uri-codec"
 import { enhanceFileLinks, type FileLinkParams } from "./enhance-file-links"
 
 const CWD = "/home/u/proj"
@@ -45,6 +46,34 @@ describe("enhanceFileLinks", () => {
     const { node, onOpen } = mount("<p>/tmp/a.md</p>")
     node.querySelector<HTMLElement>("[data-file-link]")?.click()
     expect(onOpen).toHaveBeenCalledWith("file:///tmp/a.md")
+  })
+
+  it("opens a canonical proxy anchor in the viewer", () => {
+    const uri = "file:///tmp/project/100%25.md"
+    const { node, onOpen } = mount(`<a href="${fsFileProxyUrl(uri)}">Open project text</a>`)
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true })
+    node.querySelector("a")?.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(uri)
+  })
+
+  it.each([
+    { uri: "file:///tmp/project/100%25.md", enabled: false, ctrlKey: false },
+    { uri: "file:///tmp/project/100%25.md", enabled: true, ctrlKey: true },
+    { uri: "file:///tmp/project/%31.md", enabled: true, ctrlKey: false },
+  ])("leaves browser behavior available when a proxy link is not intercepted", (test) => {
+    const { node, onOpen } = mount(`<a href="${fsFileProxyUrl(test.uri)}">Open</a>`, test)
+    const click = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: test.ctrlKey,
+    })
+    node.addEventListener("click", () => {
+      expect(click.defaultPrevented).toBe(false)
+      click.preventDefault()
+    })
+    node.querySelector("a")?.dispatchEvent(click)
+    expect(onOpen).not.toHaveBeenCalled()
   })
 
   it("update cwd only — לחיצה חוזרת פותרת מול cwd עדכני", () => {

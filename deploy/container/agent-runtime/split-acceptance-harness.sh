@@ -78,7 +78,8 @@ if [[ "${mode}" == "--preview" ]]; then
   while sleep 5; do :; done
 fi
 ln -s "${root}/node_modules" "${context}/source/node_modules"
-if ! bun "${context}/source/packages/backend/tests/split-compose-e2e.mjs" "${archived_deploy}/compose-split.yaml" "${project}"; then
+# The acceptance client must apply TCP backpressure when intentionally paused.
+if ! node "${context}/source/packages/backend/tests/split-compose-e2e.mjs" "${archived_deploy}/compose-split.yaml" "${project}"; then
   "${compose[@]}" logs --tail 60
   "${compose[@]}" exec -T dc-split-agents journalctl -u dc-launcher --no-pager -n 40 || true
   "${compose[@]}" exec -T dc-split-agents journalctl -u 'dc-agent@*' --no-pager -n 40 || true

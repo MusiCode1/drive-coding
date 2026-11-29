@@ -56,14 +56,6 @@ async function dispatchRequest(
     gate.activeOps--
   }
 
-  const teardownRead = (prep: {
-    stream: import("node:stream").Readable
-    closeStream: () => void
-  }) => {
-    prep.stream.removeAllListeners()
-    prep.closeStream()
-  }
-
   try {
     let parsed: unknown
     try {
@@ -142,7 +134,7 @@ async function dispatchRequest(
       }
 
       if (socket.destroyed) {
-        teardownRead(prep)
+        prep.closeStream()
         release()
         return
       }
@@ -156,51 +148,52 @@ async function dispatchRequest(
         endInclusive: is206 ? prep.readStart + prep.readLength - 1 : undefined,
       }
       socket.write(`${JSON.stringify(header)}\n`)
-      socket.setTimeout(READ_IDLE_TIMEOUT_MS)
+      const prepared = prep
+      socket.setTimeout(0)
+      let settled = false
+      const maxStreamTimer = setTimeout(() => finishRead(false), MAX_STREAM_MS)
+      const idleTimer = setTimeout(() => finishRead(false), READ_IDLE_TIMEOUT_MS)
 
-      const maxStreamTimer = setTimeout(() => {
-        teardownRead(prep)
-        socket.destroy()
-        release()
-      }, MAX_STREAM_MS)
+      function resume() {
+        if (!settled) prepared.stream.resume()
+      }
 
-      const finishRead = () => {
+      const disconnect = () => finishRead(false)
+
+      function finishRead(completed: boolean) {
+        if (settled) return
+        settled = true
         clearTimeout(maxStreamTimer)
-        prep.closeStream()
-        socket.end()
+        clearTimeout(idleTimer)
+        socket.off("drain", resume)
+        socket.off("end", disconnect)
+        socket.off("close", disconnect)
+        socket.off("error", disconnect)
+        prepared.closeStream()
+        if (completed) socket.end()
+        else socket.destroy()
         release()
       }
 
-      const abortRead = () => {
-        clearTimeout(maxStreamTimer)
-        teardownRead(prep)
-        if (!socket.destroyed) socket.destroy()
-        release()
-      }
-
-      socket.once("close", abortRead)
-      socket.once("error", abortRead)
-
+      socket.once("end", disconnect)
+      socket.once("close", disconnect)
+      socket.once("error", disconnect)
       prep.stream.on("data", (chunk) => {
-        socket.setTimeout(READ_IDLE_TIMEOUT_MS)
-        if (!socket.write(chunk)) {
+        if (socket.destroyed) {
+          disconnect()
+          return
+        }
+        if (
+          !socket.write(chunk, () => {
+            if (!settled) idleTimer.refresh()
+          })
+        ) {
           prep.stream.pause()
-          socket.once("drain", () => prep.stream.resume())
+          socket.once("drain", resume)
         }
       })
-      prep.stream.on("error", () => {
-        socket.removeListener("close", abortRead)
-        socket.removeListener("error", abortRead)
-        clearTimeout(maxStreamTimer)
-        teardownRead(prep)
-        socket.destroy()
-        release()
-      })
-      prep.stream.on("end", () => {
-        socket.removeListener("close", abortRead)
-        socket.removeListener("error", abortRead)
-        finishRead()
-      })
+      prep.stream.once("error", disconnect)
+      prep.stream.once("end", () => finishRead(true))
       return
     }
 

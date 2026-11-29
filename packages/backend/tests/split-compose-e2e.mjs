@@ -207,12 +207,20 @@ assert.equal(
   agents("/bin/sh", "-c", 'test -d "$1" && test -f "$2" && echo created', "--", created, markdown),
   "created",
 )
+assert.equal(
+  be("/bin/sh", "-c", 'test ! -e "$1" && echo no-project-mount', "--", markdown),
+  "no-project-mount",
+)
+const beRoot = (...args) => compose("exec", "-T", "--user", "0", "dc-split-be", ...args)
+beRoot("mkdir", "-p", created)
+beRoot("/bin/sh", "-c", 'printf "local decoy" > "$1"', "--", markdown)
 const listed = await browseProject(created)
 assert.equal(listed.status, 200)
 assert((await listed.json()).entries.some((entry) => entry.name === "100%.md"))
 const textFile = await readProjectFile(markdown)
 assert.equal(textFile.status, 200)
 assert.match(await textFile.text(), /Split project fixture/)
+beRoot("rm", "-f", "--", markdown)
 const image = await readProjectFile(`${created}/sample.png`)
 assert.equal(image.status, 200)
 assert.equal(
@@ -229,6 +237,14 @@ const suffix = await readProjectFile(wav, { Range: "bytes=-64" })
 assert.equal(suffix.status, 416)
 await suffix.body?.cancel()
 assert.equal((await readProjectFile(`${created}/missing.md`)).status, 404)
+agents("mkfifo", `${created}/special.md`)
+assert.equal((await readProjectFile(`${created}/special.md`)).status, 415)
+assert.equal(
+  (await (await browseProject(created)).json()).entries.some(
+    (entry) => entry.name === "special.md",
+  ),
+  false,
+)
 agents("chmod", "0600", markdown)
 assert.equal((await readProjectFile(markdown)).status, 403)
 agents("chmod", "0640", markdown)
@@ -254,6 +270,12 @@ assert.equal((await readProjectFile(markdown)).status, 503)
 assert.equal((await readProjectFile(wav, { Range: "bytes=44-107" })).status, 503)
 assert.equal((await browseProject(created)).status, 503)
 assert.equal(control({ op: "ping" }).ok, true)
+const whileFilesDown = await open()
+assert.notEqual(whileFilesDown.agent, first.agent)
+const deletedWhileFilesDown = await fetch(`${base()}/api/agents/${whileFilesDown.agent}`, {
+  method: "DELETE",
+})
+assert.equal(deletedWhileFilesDown.status, 204)
 agents("systemctl", "start", "dc-files.service")
 await eventually("file service recovery", async () => {
   const response = await readProjectFile(markdown)
@@ -333,6 +355,18 @@ async function checkRangeBackpressure() {
 }
 
 await checkRangeBackpressure()
+agents("systemctl", "stop", "dc-launcher")
+try {
+  const fileWithoutLauncher = await readProjectFile(markdown)
+  assert.equal(fileWithoutLauncher.status, 200)
+  assert.match(await fileWithoutLauncher.text(), /Split project fixture/)
+} finally {
+  agents("systemctl", "start", "dc-launcher")
+}
+await eventually("launcher recovered independently of the files service", () =>
+  assert.equal(control({ op: "ping" }).ok, true),
+)
+assert.equal(be("cat", "/proc/1/stat").split(") ")[1].split(" ")[19], backendBoot)
 const firstInvocation = invocation(first.agent)
 const secondInvocation = invocation(second.agent)
 assert.match(firstInvocation, /^[0-9a-f]{32}$/)
