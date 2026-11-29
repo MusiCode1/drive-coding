@@ -15,14 +15,18 @@
 
 import { readFile, realpath, stat } from "node:fs/promises"
 import { extname, relative, resolve } from "node:path"
+import { classifySplitPath } from "@drive-coding/project-files/split-classify"
+import { isPathUnderRoot } from "@drive-coding/project-files/path"
 import type { Hono } from "hono"
+import type { SplitFileContext } from "../project-files/split-context.js"
+import { serveRemoteProjectFile } from "../project-files/serve-remote-file.js"
 import { serveAudioFile } from "./http-fs-file-audio.js"
 import { isAbsolutePath, normalizeRealpath } from "./http-history.js"
 
 export type { ParsedBytesRange } from "./http-fs-file-range.js"
 export { parseBytesRange } from "./http-fs-file-range.js"
 
-const MAX_FILE_BYTES = 8 * 1024 * 1024 // 8MB
+export const MAX_FILE_BYTES = 8 * 1024 * 1024 // 8MB
 export const MAX_AUDIO_FULL_BYTES = 32 * 1024 * 1024 // 32MB — GET without Range
 export const MAX_AUDIO_FILE_BYTES = 512 * 1024 * 1024 // 512MB — file cap when Range is used
 
@@ -95,9 +99,11 @@ export function registerFsFileHttp(
      * הפרמטר קיים כדי שהטסט השלילי יהיה בר-הרצה בלי restart של התהליך.
      */
     allowedBase?: string
+    splitFile?: SplitFileContext
   } = {},
 ): void {
   const allowedBase = opts.allowedBase
+  const splitFile = opts.splitFile
 
   app.get("/api/fs/file", async (c) => {
     const uri = c.req.query("uri")
@@ -144,6 +150,21 @@ export function registerFsFileHttp(
       return c.json({ error: "unsupported file type" }, 415)
     }
 
+    const normalized = resolve(rawPath)
+    if (splitFile !== undefined) {
+      const route = classifySplitPath(
+        normalized,
+        splitFile.projectRoots,
+        splitFile.beServeRoots,
+      )
+      if (route === "forbidden") {
+        return c.json({ error: "access denied" }, 403)
+      }
+      if (route === "project") {
+        return serveRemoteProjectFile(c, normalized, splitFile, contentType)
+      }
+    }
+
     // 3. realpath — פתרון-symlink + בדיקת-קיום.
     let real: string
     try {
@@ -153,7 +174,12 @@ export function registerFsFileHttp(
     }
 
     // 4. 🔴 דלתא 2 — הכלה opt-in. מועתק אחד-לאחד מבלוק ה-"access denied" ב-http-history.ts.
-    if (allowedBase !== undefined) {
+    if (splitFile !== undefined) {
+      const allowed = splitFile.beServeRoots.some((root) => isPathUnderRoot(root, real))
+      if (!allowed) {
+        return c.json({ error: "access denied" }, 403)
+      }
+    } else if (allowedBase !== undefined) {
       const safeBase = await realpath(allowedBase).catch(() => allowedBase)
       if (real !== safeBase) {
         const rel = relative(safeBase, real)
@@ -174,8 +200,8 @@ export function registerFsFileHttp(
     if (isAudioContentType(contentType)) {
       const rangeHeader = c.req.header("Range")
       const hasRange = rangeHeader !== undefined && rangeHeader.trim() !== ""
-      const maxBytes = hasRange ? MAX_AUDIO_FILE_BYTES : MAX_AUDIO_FULL_BYTES
-      if (size > maxBytes) {
+      const maxCap = hasRange ? MAX_AUDIO_FILE_BYTES : MAX_AUDIO_FULL_BYTES
+      if (size > maxCap) {
         return c.json({ error: "file too large" }, 413)
       }
       return serveAudioFile(real, size, contentType, rangeHeader)

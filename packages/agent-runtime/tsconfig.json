@@ -6,6 +6,11 @@
     "composite": true,
     "types": ["node"]
   },
-  "references": [{ "path": "../core" }, { "path": "../acp-wire" }, { "path": "../provider" }],
+  "references": [
+    { "path": "../core" },
+    { "path": "../acp-wire" },
+    { "path": "../provider" },
+    { "path": "../project-files" }
+  ],
   "include": ["src/**/*"]
 }

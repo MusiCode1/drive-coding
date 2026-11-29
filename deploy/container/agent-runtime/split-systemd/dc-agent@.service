@@ -8,7 +8,7 @@ Group=dc
 SupplementaryGroups=dc-acp
 KillMode=control-group
 Restart=no
-UMask=0117
+UMask=0027
 LoadCredential=agent-launch:/run/dc-launcher/creds/%i.json
 ExecStart=/opt/drive-coding/.runtime/bin/bun /opt/drive-coding/packages/agent-runtime/src/host/bin/agent-sidecar.ts %i
 Environment=HOME=/home/dc

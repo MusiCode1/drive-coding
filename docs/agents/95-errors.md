@@ -9,8 +9,8 @@ read_when:
 tags: [errors, rpc]
 surface: [http, mcp]
 stability: stable
-docs_version: 1.10.4
-updated: 2026-11-20
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # Errors
@@ -57,6 +57,10 @@ Stream ends with **`taken-over`** when another client owns the epoch.
 | **POST /api/agents** | **400** invalid body; **500** spawn failure message |
 | **DELETE /api/agents/:id** | **404** unknown id |
 | **PATCH /api/agents/:id** | **400** schema/undeclared keys; **409** connection tuple conflicts |
+
+## Project file access
+
+`GET /api/fs/browse` and `GET /api/fs/file` can be served by a file service in split deployments. A `403` indicates an access restriction. A `404` indicates a missing object, and `413` indicates a size or listing limit. A `503` indicates a disconnected or busy file service. A `504` indicates a timeout before the response began. See `90-files-and-media` for the full status table.
 
 ## MCP scope and limits
 

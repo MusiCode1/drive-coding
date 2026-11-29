@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs"
-import { isAbsolute, resolve } from "node:path"
+import { isAbsolute } from "node:path"
+import { launchRootsFromEnv } from "@drive-coding/project-files/launch-roots"
 import { CLI_KINDS } from "@drive-coding/core"
 import { type } from "arktype"
 import {
@@ -135,13 +136,4 @@ export function assertAgentEnvSize(
   return undefined
 }
 
-export function launchRootsFromEnv(env: NodeJS.ProcessEnv): string[] {
-  const roots: string[] = []
-  const configured = env.DC_LAUNCHER_CWD_ROOTS
-  if (configured !== undefined && configured !== "") {
-    for (const part of configured.split(":")) {
-      if (part) roots.push(part)
-    }
-  }
-  return roots.map((r) => resolve(r))
-}
+export { launchRootsFromEnv }

@@ -9,6 +9,7 @@ export default defineConfig({
       "packages/backend",
       "packages/provider",
       "packages/agent-runtime",
+      "packages/project-files",
       "packages/acp-wire",
       "packages/frontend",
       "scripts",

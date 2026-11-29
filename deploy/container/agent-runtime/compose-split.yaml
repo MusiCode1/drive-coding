@@ -7,6 +7,8 @@ services:
       - acp:/shared/acp
       - control:/shared/control
       - be-state:/shared/be-state
+      - files-rpc:/shared/files-rpc
+      - dc-projects:/srv/dc-projects
     command:
       - /bin/sh
       - -ec
@@ -17,6 +19,11 @@ services:
         chmod 2750 /shared/control
         chown 1002:1002 /shared/be-state
         chmod 0700 /shared/be-state
+        chown 1003:1103 /shared/files-rpc
+        chmod 0750 /shared/files-rpc
+        chown 1000:1102 /srv/dc-projects
+        chmod 2750 /srv/dc-projects
+        chmod g+s /srv/dc-projects
 
   dc-split-be:
     image: ${DC_SPLIT_IMAGE:?build the split acceptance image first}
@@ -28,6 +35,7 @@ services:
     environment:
       HOME: /home/dc-be
       PORT: "18400"
+      DC_FILES_SOCKET: /shared/files-rpc/project-files.sock
       DRIVE_CODING_HOST: 0.0.0.0
       AGENT_SIDECAR: cursor
       AGENT_LAUNCHER_SOCKET: /shared/control/launcher.sock
@@ -38,6 +46,7 @@ services:
       - acp:/shared/acp
       - control:/shared/control
       - be-state:/shared/be-state
+      - files-rpc:/shared/files-rpc
     ports:
       - "127.0.0.1::18400"
     command:
@@ -60,6 +69,8 @@ services:
     volumes:
       - acp:/shared/acp
       - control:/shared/control
+      - files-rpc:/shared/files-rpc
+      - dc-projects:/srv/dc-projects
       - ./split-fixture.env:/etc/dc-split-fixture.env:ro
     command: [/lib/systemd/systemd]
 
@@ -67,3 +78,5 @@ volumes:
   acp:
   control:
   be-state:
+  files-rpc:
+  dc-projects:

@@ -1,3 +1,5 @@
+import { absolutePathToFileUri, fileUriToAbsolutePath } from "./file-uri-codec"
+
 /**
  * file-path-links.ts — זיהוי נתיבי-קבצים בטקסט והפיכתם ל-URI שהפרוקסי מבין.
  *
@@ -71,11 +73,15 @@ export function findFilePathMatches(text: string): FilePathMatch[] {
  *                  בצד-השרת — לינק כזה היה מחזיר 404 ומטעה.
  */
 export function resolveFileUri(raw: string, cwd: string | null): string | null {
-  if (/^file:\/\//i.test(raw)) return raw
+  if (/^file:\/\//i.test(raw)) {
+    const path = fileUriToAbsolutePath(raw)
+    if (path === null) return raw
+    return absolutePathToFileUri(path)
+  }
   if (raw.startsWith("~")) return null
-  if (raw.startsWith("/")) return `file://${raw}`
+  if (raw.startsWith("/")) return absolutePathToFileUri(raw)
   if (cwd === null || cwd === "") return null
   const base = cwd.endsWith("/") ? cwd.slice(0, -1) : cwd
   const rel = raw.startsWith("./") ? raw.slice(2) : raw
-  return `file://${base}/${rel}`
+  return absolutePathToFileUri(`${base}/${rel}`)
 }

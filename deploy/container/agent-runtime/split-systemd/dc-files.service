@@ -1,0 +1,15 @@
+[Unit]
+Description=Drive Coding project file service (read-only)
+After=split-shared-init.service
+
+[Service]
+User=dc-files
+Group=dc-files-rpc
+SupplementaryGroups=dc-projects
+Environment=DC_FILES_SOCKET=/shared/files-rpc/project-files.sock
+EnvironmentFile=/etc/dc-split-fixture.env
+ExecStart=/opt/drive-coding/.runtime/bin/bun /opt/drive-coding/packages/project-files/src/bin/dc-files-service.ts
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

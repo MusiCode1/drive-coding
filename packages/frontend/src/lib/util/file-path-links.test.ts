@@ -65,6 +65,11 @@ describe("resolveFileUri", () => {
     expect(resolveFileUri("/tmp/a.md", null)).toBe("file:///tmp/a.md")
   })
 
+  it("נתיב עם רווח ו-% מקודדים לפי סגמנט", () => {
+    expect(resolveFileUri("/tmp/a b.md", null)).toBe("file:///tmp/a%20b.md")
+    expect(resolveFileUri("/tmp/100%.md", null)).toBe("file:///tmp/100%25.md")
+  })
+
   it("יחסי נפתר מול ה-cwd, גם כשה-cwd מסתיים בלוכסן", () => {
     expect(resolveFileUri("a.md", "/home/u/p")).toBe("file:///home/u/p/a.md")
     expect(resolveFileUri("a.md", "/home/u/p/")).toBe("file:///home/u/p/a.md")

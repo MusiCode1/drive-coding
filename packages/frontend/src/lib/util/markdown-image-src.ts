@@ -5,8 +5,8 @@
  * or inert (show source text). Used by markdown-parse renderer.image.
  */
 
-import { beUrl } from "./be-url"
 import { resolveFileUri } from "./file-path-links"
+import { fsFileProxyUrl } from "./file-uri-codec"
 
 export type ImageSrcDecision =
   | { kind: "proxy"; src: string }
@@ -43,6 +43,6 @@ export function decideImageSrc(href: string, cwd: string | null): ImageSrcDecisi
 
   return {
     kind: "proxy",
-    src: beUrl(`/api/fs/file?uri=${encodeURIComponent(uri)}`),
+    src: fsFileProxyUrl(uri),
   }
 }

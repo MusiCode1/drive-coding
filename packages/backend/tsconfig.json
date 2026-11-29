@@ -5,6 +5,10 @@
     "rootDir": "./src",
     "types": []
   },
-  "references": [{ "path": "../core" }, { "path": "../agent-runtime" }],
+  "references": [
+    { "path": "../core" },
+    { "path": "../agent-runtime" },
+    { "path": "../project-files" }
+  ],
   "include": ["src/**/*"]
 }

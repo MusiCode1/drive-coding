@@ -18,8 +18,8 @@ routes:
   - POST /api/client-log
   - POST /api/reload-config
   - GET /api/options
-docs_version: 1.9.1
-updated: 2026-10-27
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # Diagnostics and operations
@@ -85,7 +85,9 @@ These env keys are in `HOT_KEYS` and take effect on the **next session host** cr
 
 | Status | Body | Anchor |
 |--------|------|--------|
-| `200` | `{ homeDir }` | `http-options.ts:13` |
+| `200` | `{ homeDir, projectRoots? }` | `http-options.ts` |
+
+`projectRoots` is an ordered array of the configured project paths when the backend uses a split file service.
 
 ## Scope action policy (boot config)
 

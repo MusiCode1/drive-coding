@@ -16,6 +16,7 @@
   "dependencies": {
     "@drive-coding/acp-wire": "workspace:*",
     "@drive-coding/core": "workspace:*",
+    "@drive-coding/project-files": "workspace:*",
     "@drive-coding/provider": "workspace:*",
     "arktype": "^2.0.0"
   },

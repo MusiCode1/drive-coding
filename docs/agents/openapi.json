@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "drive-coding HTTP API",
-    "version": "1.10.5",
+    "version": "1.10.6",
     "description": "Documentable Hono routes on the drive-coding backend. Generated from code — run `bun scripts/gen-openapi.mjs` to refresh."
   },
   "paths": {
@@ -289,6 +289,26 @@
           },
           "416": {
             "description": "Range not satisfiable"
+          },
+          "503": {
+            "description": "Split file service unavailable or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Split file service timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -641,11 +661,23 @@
         "summary": "GET /api/options",
         "responses": {
           "200": {
-            "description": "OK",
+            "description": "Backend environment options and optional split project roots",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "homeDir": {
+                      "type": "string"
+                    },
+                    "projectRoots": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["homeDir"]
                 }
               }
             }
@@ -1106,8 +1138,48 @@
               }
             }
           },
+          "413": {
+            "description": "Directory listing too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported directory object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Cannot read directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Split file service unavailable or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Split file service timed out",
             "content": {
               "application/json": {
                 "schema": {

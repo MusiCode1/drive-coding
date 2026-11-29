@@ -10,9 +10,12 @@ RUN groupadd --gid 1000 dc \
   && groupadd --gid 1002 dc-be \
   && groupadd --gid 1100 dc-acp \
   && groupadd --gid 1101 dc-control \
-  && useradd --uid 1000 --gid dc --groups dc-acp --create-home dc \
+  && groupadd --gid 1102 dc-projects \
+  && groupadd --gid 1103 dc-files-rpc \
+  && useradd --uid 1000 --gid dc --groups dc-acp,dc-projects --create-home dc \
   && useradd --uid 1001 --gid dc-launcher --groups dc-acp,dc-control --create-home dc-launcher \
-  && useradd --uid 1002 --gid dc-be --groups dc-acp,dc-control --create-home dc-be
+  && useradd --uid 1002 --gid dc-be --groups dc-acp,dc-control,dc-files-rpc --create-home dc-be \
+  && useradd --uid 1003 --gid dc-files-rpc --groups dc-projects --no-create-home dc-files
 
 WORKDIR /opt/drive-coding
 ENV PATH=/opt/drive-coding/.runtime/bin:/usr/local/bin:/usr/bin:/bin
@@ -25,4 +28,4 @@ COPY source/ ./
 RUN install -m 0644 deploy/container/agent-runtime/split-systemd/*.service /etc/systemd/system/ \
   && install -m 0644 deploy/container/agent-runtime/split-systemd/*.socket /etc/systemd/system/ \
   && install -m 0644 deploy/container/agent-runtime/split-systemd/dc-launcher-tmpfiles.conf /etc/tmpfiles.d/ \
-  && systemctl enable dc-launcher.service dc-agent-ctl.socket
+  && systemctl enable dc-launcher.service dc-agent-ctl.socket dc-files.service

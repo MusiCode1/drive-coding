@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import { execFile } from "node:child_process"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -117,10 +118,13 @@ async function mcp(name, args) {
   }
 }
 
+const projectRoot = "/srv/dc-projects"
+const selectedProject = `${projectRoot}/acceptance-project`
+
 async function open() {
   const { agent, sessionId } = await mcp("session_open", {
     cli: "cursor",
-    cwd: "/tmp",
+    cwd: selectedProject,
     env: { SPLIT_ACCEPTANCE_SENTINEL: "synthetic-split-sentinel" },
   })
   assert(agent && sessionId)
@@ -136,14 +140,36 @@ async function open() {
   return { agent, sessionId }
 }
 
+function browseProject(path) {
+  return fetch(`${base()}/api/fs/browse?${new URLSearchParams({ path })}`)
+}
+
+function readProjectFile(path, headers) {
+  const uri = pathToFileURL(path).href
+  return fetch(`${base()}/api/fs/file?${new URLSearchParams({ uri })}`, { headers })
+}
+
 await waitForBe()
 await eventually("launcher control socket", () => assert(control({ op: "ping" }).ok))
+const options = await fetch(`${base()}/api/options`)
+assert(options.ok)
+assert.deepEqual((await options.json()).projectRoots, [projectRoot])
+assert.equal(be("/bin/sh", "-c", 'test ! -e "$1" && echo absent', "--", projectRoot), "absent")
+agents("install", "-d", "-o", "dc", "-g", "dc-projects", "-m", "2750", selectedProject)
+await eventually("project browse before open", async () => {
+  const response = await browseProject(projectRoot)
+  assert.equal(response.status, 200)
+  const listing = await response.json()
+  assert.equal(listing.path, projectRoot)
+  assert(listing.entries.some((entry) => entry.name === "acceptance-project" && entry.isDir))
+})
+assert.equal((await browseProject("/etc")).status, 403)
 assert.equal(be("id", "-u"), "1002")
 assert.equal(agents("systemctl", "show", "-p", "User", "--value", "dc-launcher"), "dc-launcher")
 assert.equal(control({ op: "launch", shell: "synthetic" }).ok, false)
 const missing = randomUUID()
 assert.equal(
-  control({ op: "launch", agentId: missing, cliKind: "cursor", cwd: "/tmp", intent: "attachOnly" })
+  control({ op: "launch", agentId: missing, cliKind: "cursor", cwd: selectedProject, intent: "attachOnly" })
     .outcome,
   "gone",
 )
@@ -151,6 +177,49 @@ assert.equal(
 const first = await open()
 const second = await open()
 assert.notEqual(first.agent, second.agent)
+await mcp("session_send", { agent: first.agent, prompt: "Create the split acceptance files" })
+const created = `${selectedProject}/fixture % #`
+const markdown = `${created}/100%.md`
+const wav = `${created}/sample.wav`
+assert.equal(
+  agents("/bin/sh", "-c", 'test -d "$1" && test -f "$2" && echo created', "--", created, markdown),
+  "created",
+)
+const listed = await browseProject(created)
+assert.equal(listed.status, 200)
+assert((await listed.json()).entries.some((entry) => entry.name === "100%.md"))
+const textFile = await readProjectFile(markdown)
+assert.equal(textFile.status, 200)
+assert.match(await textFile.text(), /Split project fixture/)
+const image = await readProjectFile(`${created}/sample.png`)
+assert.equal(image.status, 200)
+assert.equal(Buffer.from(await image.arrayBuffer()).subarray(1, 4).toString("ascii"), "PNG")
+const audio = await readProjectFile(wav, { Range: "bytes=44-107" })
+assert.equal(audio.status, 206)
+assert.equal(audio.headers.get("Content-Range"), "bytes 44-107/64044")
+assert.equal((await audio.arrayBuffer()).byteLength, 64)
+const suffix = await readProjectFile(wav, { Range: "bytes=-64" })
+assert.equal(suffix.status, 416)
+await suffix.body?.cancel()
+assert.equal((await readProjectFile(`${created}/missing.md`)).status, 404)
+agents("chmod", "0600", markdown)
+assert.equal((await readProjectFile(markdown)).status, 403)
+agents("chmod", "0640", markdown)
+agents("ln", "-s", "/etc/passwd", `${created}/outside.md`)
+assert.equal((await readProjectFile(`${created}/outside.md`)).status, 403)
+assert.equal(
+  agents("/bin/sh", "-c", 'if runuser -u dc-files -- touch "$1"; then exit 1; fi; echo denied', "--", `${created}/not-written`),
+  "denied",
+)
+agents("systemctl", "stop", "dc-files.service")
+assert.equal((await readProjectFile(markdown)).status, 503)
+assert.equal(control({ op: "ping" }).ok, true)
+agents("systemctl", "start", "dc-files.service")
+await eventually("file service recovery", async () => {
+  const response = await readProjectFile(markdown)
+  assert.equal(response.status, 200)
+  await response.body?.cancel()
+})
 const firstInvocation = invocation(first.agent)
 const secondInvocation = invocation(second.agent)
 assert.match(firstInvocation, /^[0-9a-f]{32}$/)
@@ -171,7 +240,7 @@ assert.match(
   /invalid instance/,
 )
 assert.equal(
-  control({ op: "launch", agentId: first.agent, cliKind: "cursor", cwd: "/tmp" }).outcome,
+  control({ op: "launch", agentId: first.agent, cliKind: "cursor", cwd: selectedProject }).outcome,
   "attached",
 )
 assert.equal(invocation(first.agent), firstInvocation)
@@ -258,7 +327,7 @@ await eventually("launcher reloaded ownership", () => {
       op: "launch",
       agentId: first.agent,
       cliKind: "cursor",
-      cwd: "/tmp",
+      cwd: selectedProject,
       intent: "attachOnly",
     }).outcome,
     "attached",

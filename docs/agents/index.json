@@ -1,5 +1,5 @@
 {
-  "docsVersion": "1.10.5",
+  "docsVersion": "1.10.6",
   "docs": [
     {
       "id": "orientation",
@@ -330,7 +330,7 @@
     {
       "id": "files",
       "title": "Files, projects, and recordings",
-      "summary": "Browse local paths, serve file bytes to the browser, and store short audio recordings.",
+      "summary": "Browse project paths, serve file bytes to the browser, and store short audio recordings.",
       "read_when": [
         "You need a clickable file:// link the user can open in the chat UI",
         "You want to list project roots or browse a directory through the backend",
@@ -339,7 +339,7 @@
       "tags": ["files", "output"],
       "surface": ["http"],
       "stability": "stable",
-      "docs_version": "1.2.1",
+      "docs_version": "1.10.6",
       "routes": [
         "GET /api/fs/browse",
         "GET /api/fs/file",
@@ -398,7 +398,7 @@
       "tags": ["diagnostics"],
       "surface": ["http"],
       "stability": "stable",
-      "docs_version": "1.9.1",
+      "docs_version": "1.10.6",
       "routes": [
         "GET /api/diag",
         "GET /api/usage/summary",
@@ -434,7 +434,7 @@
       "tags": ["errors", "rpc"],
       "surface": ["http", "mcp"],
       "stability": "stable",
-      "docs_version": "1.10.4",
+      "docs_version": "1.10.6",
       "routes": [],
       "mcp_tools": [],
       "path": "docs/agents/95-errors.md",
@@ -444,6 +444,7 @@
         "SSE `GET /api/agents/:id/events`",
         "History / state",
         "Agent CRUD",
+        "Project file access",
         "MCP scope and limits",
         "Decision cheatsheet"
       ]

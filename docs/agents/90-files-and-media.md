@@ -1,7 +1,7 @@
 ---
 id: files
 title: Files, projects, and recordings
-summary: Browse local paths, serve file bytes to the browser, and store short audio recordings.
+summary: Browse project paths, serve file bytes to the browser, and store short audio recordings.
 read_when:
   - You need a clickable file:// link the user can open in the chat UI
   - You want to list project roots or browse a directory through the backend
@@ -17,8 +17,8 @@ routes:
   - GET /api/sessions/:cliKind/:sessionId
   - GET /api/recordings/:id
   - POST /api/recordings
-docs_version: 1.2.1
-updated: 2026-11-21
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # Files, projects, and recordings
@@ -33,32 +33,38 @@ Use the user's **`PUBLIC_BASE_URL`** when present for links they click in a brow
 
 ## GET /api/fs/file
 
-Serves a local file from an encoded **`file://`** URI (or path resolved to absolute).
+Serves a file from a percent-encoded `file://` URI or an absolute path. Encode the path components when creating a file URI, then encode that URI as the `uri` query value. In split mode the backend forwards project file requests to the configured project file service. Backend-owned files are served from the configured local roots.
 
-| Status | When | Anchor |
-|--------|------|--------|
-| `400` | Missing `uri`, remote URL, malformed/invalid uri, non-absolute path | `http-fs-file.ts:104`, `:112`, `:123`, `:128`, `:137` |
-| `415` | Unsupported extension | `http-fs-file.ts:144` |
-| `404` | Not found | `http-fs-file.ts:152`, `:171` |
-| `403` | Access denied (allowed roots) | `http-fs-file.ts:161` |
-| `413` | Over size cap | `http-fs-file.ts:179`, `:185` |
-| `200` | Full file body | `http-fs-file.ts:230` |
-| `206` | Partial content (audio + Range) | `http-fs-file-audio.ts:54-55` |
-| `416` | Unsatisfiable Range | `http-fs-file-audio.ts:24-25` |
+| Status | When |
+|---|---|
+| `200` | Full file body |
+| `206` | Audio byte range. Includes `Content-Range` |
+| `400` | Missing or malformed URI or invalid path |
+| `403` | Path or file access denied |
+| `404` | File not found |
+| `413` | Request or file exceeds the permitted size |
+| `415` | File type or object is unsupported |
+| `416` | Unsatisfiable Range. Includes `Content-Range: bytes */<size>` |
+| `503` | Split file service unavailable or at its concurrency limit |
+| `504` | Split file service timed out before sending response headers |
 
-Audio extensions delegate to **`serveAudioFile`** (`http-fs-file.ts:181`); Range parsing is in `http-fs-file-range.ts` (parser only — responses are from `http-fs-file-audio.ts`).
+Audio supports `bytes=start-end` and `bytes=start-`. A suffix range is unsupported. If a transfer fails after headers have been sent, the body terminates.
 
 ## GET /api/fs/browse
 
-Directory listing under an allowed root.
+Lists directory entries. Set `showHidden=true` to include hidden entries. In split mode, `GET /api/options` can advertise the available project roots. The returned `path` then stays under the configured root name so callers can use it for navigation and session creation.
 
-| Status | When | Anchor |
-|--------|------|--------|
-| `400` | Missing `path` query | `http-history.ts:182` |
-| `404` | Path not found | `http-history.ts:192` |
-| `403` | Access denied | `http-history.ts:204` |
-| `500` | Cannot read directory | `http-history.ts:213` |
-| `200` | `{ path, entries }` | `http-history.ts:238` |
+| Status | When |
+|---|---|
+| `200` | `{ path, entries }` |
+| `400` | Missing or invalid `path` |
+| `403` | Access denied |
+| `404` | Directory not found |
+| `413` | Directory listing exceeds the split response limit |
+| `415` | Requested object is not a directory supported by the split service |
+| `500` | Directory could not be read |
+| `503` | Split file service unavailable or at its concurrency limit |
+| `504` | Split file service timed out |
 
 ## Projects
 

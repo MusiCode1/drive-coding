@@ -11,6 +11,8 @@ import { beUrl } from "$lib/util/be-url"
 
 export type ServerOptions = {
   homeDir: string
+  /** מצב מפוצל — שורשי פרויקט מותרים לבחירת cwd ובורר (סדר תצורה). */
+  projectRoots?: string[]
 }
 
 /**

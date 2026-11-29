@@ -188,10 +188,10 @@
       "codeLines": 82
     },
     "packages/backend/src/delivery/http-history.ts": {
-      "metric": 227,
-      "impurity": 12,
+      "metric": 96,
+      "impurity": 3,
       "class": "mixed",
-      "codeLines": 132
+      "codeLines": 58
     },
     "packages/backend/src/delivery/http-live-token.ts": {
       "metric": 155,
@@ -728,16 +728,16 @@
       "codeLines": 123
     },
     "packages/frontend/src/lib/components/modals/FileContentViewer.svelte": {
-      "metric": 66,
-      "impurity": 4,
+      "metric": 46,
+      "impurity": 1,
       "class": "mixed",
-      "codeLines": 106
+      "codeLines": 80
     },
     "packages/frontend/src/lib/components/modals/FolderPickerDialog.svelte": {
-      "metric": 159,
+      "metric": 95,
       "impurity": 4,
       "class": "mixed",
-      "codeLines": 198
+      "codeLines": 117
     },
     "packages/frontend/src/lib/components/modals/SessionCard.svelte": {
       "metric": 79,
@@ -1088,10 +1088,10 @@
       "codeLines": 211
     },
     "packages/frontend/src/routes/+page.svelte": {
-      "metric": 405,
-      "impurity": 8,
+      "metric": 259,
+      "impurity": 7,
       "class": "mixed",
-      "codeLines": 307
+      "codeLines": 186
     },
     "packages/frontend/src/routes/bt-test/+page.svelte": {
       "metric": 329,

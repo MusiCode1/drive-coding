@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { access, writeFile } from "node:fs/promises"
+import { access, mkdir, writeFile } from "node:fs/promises"
 import { createConnection } from "node:net"
+import { join } from "node:path"
 import { createInterface } from "node:readline"
+import { pathToFileURL } from "node:url"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
@@ -88,6 +90,48 @@ async function checkMcp(servers) {
   }
 }
 
+function testAudio() {
+  const sampleRate = 8_000
+  const byteCount = sampleRate * 4 * 2
+  const bytes = Buffer.alloc(44 + byteCount)
+  bytes.write("RIFF", 0)
+  bytes.writeUInt32LE(bytes.length - 8, 4)
+  bytes.write("WAVEfmt ", 8)
+  bytes.writeUInt32LE(16, 16)
+  bytes.writeUInt16LE(1, 20)
+  bytes.writeUInt16LE(1, 22)
+  bytes.writeUInt32LE(sampleRate, 24)
+  bytes.writeUInt32LE(sampleRate * 2, 28)
+  bytes.writeUInt16LE(2, 32)
+  bytes.writeUInt16LE(16, 34)
+  bytes.write("data", 36)
+  bytes.writeUInt32LE(byteCount, 40)
+  return bytes
+}
+
+let sessionCwd
+async function writeProjectFixtures() {
+  assert(sessionCwd, "session cwd required")
+  const dir = join(sessionCwd, "fixture % #")
+  await mkdir(dir, { recursive: true })
+  const png = join(dir, "sample.png")
+  const wav = join(dir, "sample.wav")
+  const markdown = join(dir, "100%.md")
+  await Promise.all([
+    writeFile(markdown, "# Split project fixture\n\n![Relative image](sample.png)\n"),
+    writeFile(png, Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/9v8AAAAASUVORK5CYII=",
+      "base64",
+    )),
+    writeFile(wav, testAudio()),
+  ])
+  return [
+    `[Open project text](${pathToFileURL(markdown)})`,
+    `[Open project image](${pathToFileURL(png)})`,
+    `[Open project audio](${pathToFileURL(wav)})`,
+  ].join("\n\n")
+}
+
 for await (const line of lines) {
   if (line.trim() === "") continue
   const { id, method, params } = JSON.parse(line)
@@ -103,9 +147,19 @@ for await (const line of lines) {
         },
       })
     } else if (method === "session/new" || method === "session/load") {
+      sessionCwd = params.cwd ?? sessionCwd
       if (method === "session/new") await checkMcp(params.mcpServers ?? [])
       send({ id, result: method === "session/new" ? { sessionId } : {} })
     } else if (method === "session/prompt") {
+      checkpoint = "project prompt artifacts"
+      const text = await writeProjectFixtures()
+      send({
+        method: "session/update",
+        params: {
+          sessionId: params.sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+        },
+      })
       send({ id, result: { stopReason: "end_turn" } })
     } else {
       send({ id, result: {} })

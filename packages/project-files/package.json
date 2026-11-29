@@ -1,0 +1,27 @@
+{
+  "name": "@drive-coding/project-files",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./launch-roots": "./src/launch-roots.ts",
+    "./path": "./src/path.ts",
+    "./browse": "./src/browse.ts",
+    "./service": "./src/service/dc-files-server.ts",
+    "./client": "./src/client/dc-files-client.ts",
+    "./split-classify": "./src/split-classify.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "arktype": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^4.0.0"
+  }
+}
