@@ -1,3 +1,62 @@
+## 2026-11-25 06:12 — slice `fast-session-open-1` C6 (אליעזר)
+
+ענף: `slice/fast-session-open-1` @ base `1b323d96`. worktree: `.worktrees/fast-session-open-1`.
+
+**C6 — אימות חי / TTFP / פריוויו**
+
+- BE preview: tmux `dc-fso1-preview`, `DC_DEPLOYMENT=fso1-preview`, `PORT=4033`, `FE_STATIC_DIR=packages/frontend/build` (נבדק ב-`/proc/<pid>/environ`). `GET /api/agents` על הפריוויו — 0 סוכנים מ-main.
+- סשן מדידה: agent `cf18acfd…` (cursor sidecar על הפריוויו), `session/load` של `741504c9…` → `/history` ~11.2MB (חריגה מול DoD #7 ≥20MB; גם אין ≥9.1MB על main כרגע — גדול ביותר שם ~6MB).
+- **TTFP (probe `scripts/fast-session-open-ttfp.mjs`, חציון/5 ריצות, סשן למעלה):**
+
+| phase | transport | median ms |
+|---|---|---|
+| before (`snapshot=full`) | http | 110 |
+| before | ws | 129 |
+| after (`snapshot=meta` + parallel `/history`) | http | 15 |
+| after | ws | 6 |
+
+- **DoD #11:** `Content-Encoding: gzip` על `GET /history?tail=1&maxBytes=262144` (localhost + Accept-Encoding).
+- **קוד C6:** `compress()` על route `/history`; טסט gzip ב-`history.test.ts`; טסטי `replay-quiet meta` ב-`agent-session.history-quiet.test.svelte.ts`.
+- **פריוויו (production build):** http://127.0.0.1:4033/chat/cursor/cf18acfd-b7b5-4206-9408-9117884df386?sessionTransport=http — tmux נשאר רץ. מנהרת `fso1-fast-session-open.tuns.sh` החזירה 404 (subdomain לא נגיש); הרמת מחדש נדרשת למשתמש מחוץ ל-violate9.
+- **DoD #10 (חלקי ב-API):** meta tail + `historyOmitted`, parity http/ws TTFP; אימות עין (טען הכול / TTS בניתוק) — למשתמשת + calev על ה-URL לעיל.
+- **שערים (אחרי C6):** `tsc --build` 0 · `typecheck:fe` 0 · core **1070** passed (4 failed קדם-קיימים: openapi-coupling, agent-api-gate×2, message-seq-index.perf) · backend **1566** passed · FE **2088** passed (1 collect error, rc=0) · `lint:i18n` ירוק · `lint-docs-fresh` שקט.
+
+**קומיט C6:** `498a6379` · סה״כ `1b323d96..498a6379`.
+
+---
+
+## 2026-11-25 02:25 — slice `fast-session-open-1` C0 (אליעזר)
+
+ענף: `slice/fast-session-open-1` @ base `1b323d96`. worktree: `.worktrees/fast-session-open-1`.
+
+**שערי בסיס:** core `1055 passed` (3 כשלים קדם-קיימים ב-docs gates); backend vitest `1547 passed`; FE `2118 passed`; `tsc --build` 0; `typecheck:fe` 0.
+
+**עוגנים §0:** `openViewer` 6 · `drainRemoteUpdates` 2 · `readViewEmission` 3 · `SubagentTranscriptRouter` 2 · `decodeSnapshotFrame` 3 · `waitForSnapshot` 2 · `RemoteSessionView` 20 · `createRemoteView` 18 · `history-query`/`parseSnapshotMode` — ייווצרו ב-C3.
+
+**TTFP לפני:** אין סשן לא-פעיל ≥20MB על BE חי (גדול ביותר `1fa7a97f` ~5.8MB, `tail-budget-probe`); פרוב `ttfp-probe.mjs` נוצר ב-docs; מדידת P1/P2 נדחית ל-C6 אחרי מימוש. **סטייה:** תקציב ה-DoD דורש ≥20MB — נדרש `session/load` לפני C6.
+
+**C1** — `_drive/seq` (`d2009584`). **C2** — `history-range`, `snapshot=meta`, דפי `/history`. **C3** — `history-query`, `snapshot-mode`, events/WS/history (docs agents — לפני merge).
+
+---
+
+## 2026-11-25 01:10 — slice `subagent-identity-gate` (אליעזר)
+
+ענף: `slice/subagent-identity-gate` @ base `0fd374b2`. worktree: `.worktrees/subagent-identity-gate`.
+
+**C0** — עוגני בסיס: אין פרסור תת-סוכן ב-BE/core (רק carry). `typecheck:fe` 0 שגיאות; FE `212` קבצי-טסט ירוקים (`2108` טסטים); `agent-session.svelte.ts` `codeLines=1130`.
+
+**C1** — `isSubagentToolCall` + טסטים טהורים (Agent/Task/Bash/fallback).
+
+**C2** — `SubagentTranscriptRouter` + שער בשתי נקודות; טסטי אינטגרציה #70 / fallback / מעורב; `codeLines` 1130→1094; `size-baseline` עודכן.
+
+**C3** — אימות ידני: הבנייה `bun run --filter @drive-coding/frontend build` ירוקה; preview BE `PORT=4004` + `FE_STATIC_DIR` (tmux `dc-subagent-identity-gate-be`, HTTP 200). פרוב-חי עם `claude` CLI (פרומפטים מ-`probe-cli-task-frames.sh`) **לא הורץ** — מדיניות הקפאת Claude בשרת (אליעזר חסום מ-`session_open`/`claude`). כיסוי תרחישי probe בטסטי harness (Bash+`local_bash` שלילי, Agent replay, רצף מעורב). שער אימות עיניים — calev על preview.
+
+**סטיות (§7):** `#flushPendingSubagentEvents` עדיין נקרא רק מ-`tool_call` (לא מתוקן בסלייס).
+
+**קומיטים:** `b00880a8` (C1), `3c909ec6` (C2).
+
+---
+
 ## 2026-09-27 — slice `usage-per-cli` (אליעזר)
 
 ענף: `slice/usage-per-cli` @ base `0f32eabf`. worktree: `.worktrees/usage-per-cli`.

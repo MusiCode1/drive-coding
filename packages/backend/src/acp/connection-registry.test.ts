@@ -98,12 +98,28 @@ describe("connection-registry — connection set", () => {
     await reg.close("a5")
   })
 
-  it("epoch rises on ws addConnection", async () => {
+  it("starts one epoch per viewer group across HTTP and WebSocket", async () => {
     const reg = createConnectionRegistry()
-    await reg.connect("a6", "opencode", { cwd: os.tmpdir() })
-    reg.addConnection("a6", "w1", "ws")
-    expect(reg.getEpoch("a6")).toBe(1)
-    await reg.close("a6")
+    const agentId = "mixed-viewers"
+    await reg.connect(agentId, "opencode", { cwd: os.tmpdir() })
+    try {
+      reg.addConnection(agentId, "first-http", "http")
+      expect(reg.getEpoch(agentId)).toBe(1)
+      reg.addConnection(agentId, "first-ws", "ws")
+      expect(reg.getEpoch(agentId)).toBe(1)
+      reg.addConnection(agentId, "second-http", "http")
+      expect(reg.getEpoch(agentId)).toBe(1)
+
+      for (const id of ["first-http", "first-ws", "second-http"]) {
+        reg.removeConnection(agentId, id)
+      }
+      reg.addConnection(agentId, "second-ws", "ws")
+      expect(reg.getEpoch(agentId)).toBe(2)
+      reg.addConnection(agentId, "third-http", "http")
+      expect(reg.getEpoch(agentId)).toBe(2)
+    } finally {
+      await reg.close(agentId)
+    }
   })
 
   it("via prefers ws when both ws and http rows exist", async () => {
@@ -113,16 +129,6 @@ describe("connection-registry — connection set", () => {
     reg.addConnection("a7", "w1", "ws")
     expect(reg.getRuntimeInfo("a7")?.via).toBe("ws")
     await reg.close("a7")
-  })
-
-  it("isOwnedByWs uses injected checker, not the set", async () => {
-    const reg = createConnectionRegistry({ isWsSocketActive: () => false })
-    await reg.connect("a8", "opencode", { cwd: os.tmpdir() })
-    reg.addConnection("a8", "w1", "ws")
-    expect(reg.isOwnedByWs("a8")).toBe(false)
-    reg.setWsSocketChecker(() => true)
-    expect(reg.isOwnedByWs("a8")).toBe(true)
-    await reg.close("a8")
   })
 
   it("touchConnection no-op when row missing", async () => {

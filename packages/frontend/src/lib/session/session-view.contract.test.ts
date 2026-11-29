@@ -1,24 +1,28 @@
 /**
- * session-view.contract.test.ts — מריץ את session-view-contract פעמיים: local + remote.
+ * session-view.contract.test.ts — מריץ את session-view-contract על HTTP/SSE ו-WebSocket.
  *
  * Testing: tdd (brief §C1)
  *
- * local  — LocalSessionView עם mock AcpClient (createClient מוזרק).
- * remote — RemoteSessionView עם mock fetch/SSE. ⚠️ ה-harness מריץ `reduce`/`applyPendingRequest`/
+ * remote — RemoteSessionView עם fake SSE או WS. ⚠️ ה-harness מריץ `reduce`/`applyPendingRequest`/
  *          `clearPendingRequest`/`applyTurnEnd` מ-core (לא patches ידניים) — כדי שהתנהגות 3
- *          תבדוק את ה-view, לא את ה-harness. כל patch עובר `PatchSchema` (SSEReader מאמת).
+ *          תבדוק את ה-view, לא את ה-harness. אותם פריימים מפוענחים ב-FrameReader.
  *
- * + טבלת-הסטייה (session mgmt reject, prompt(PromptBlocks) throws, HTTP-כשל, respond id לא-מוכר).
+ * + טבלת-הסטייה (session management, PromptBlocks, RPC failure, respond id לא-מוכר).
  *
  * ─── slice view-switch C1 (TDD) ───
  */
 
-import type { SessionNotification } from "@agentclientprotocol/sdk"
 import {
   applyPendingRequest,
   applyTurnEnd,
+  type ChannelResponse,
   clearPendingRequest,
+  closeCodeForStatus,
   createInitialSessionState,
+  decodeWsClientMessage,
+  encodeWsControl,
+  encodeWsFrame,
+  encodeWsServerResponse,
   type Patch,
   type PendingKind,
   RPC_METHODS,
@@ -27,107 +31,28 @@ import {
   type SseFrame,
   serializeFrame,
   snapshotFrame,
+  snapshotPayload,
+  type ToolOutput,
+  type ToolOutputRules,
   updateFrame,
 } from "@drive-coding/core/session"
-import { toWireText } from "@drive-coding/core/session/testing"
-import type { AcpClient } from "@drive-coding/provider/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { fakeSessionSockets } from "./__contract__/fake-session-socket"
 import {
   type ContractHarness,
   describeSessionViewContract,
   PatchBuffer,
 } from "./__contract__/session-view-contract.js"
-import { LocalSessionView } from "./local-session-view.js"
-import { RemoteSessionView } from "./remote-session-view.js"
-
-// ⚠️ `AcpClientCallbacks` אינו re-exported מ-"@drive-coding/provider/client" (פער קיים,
-// לא בהיקף ה-slice — משפיע כבר על local-session-view.ts/test.ts). נגזר structurally
-// מחתימת ה-constructor במקום לייבא את הסמל השבור (מונע DELTA-CHECK חדש).
-type CapturedCallbacks = Parameters<
-  NonNullable<ConstructorParameters<typeof LocalSessionView>[0]["createClient"]>
->[0]
-
-// ── local harness ──────────────────────────────────────────────────────────────
-
-function createMockAcpClient(outboundLog: Array<{ method: string; params: unknown }>): AcpClient {
-  return {
-    newSession: vi.fn().mockResolvedValue({ sessionId: "s-contract" }),
-    loadSession: vi.fn().mockResolvedValue({}),
-    // ⚠️ התוויות כאן קנוניות **בכוונה**, ולא "כדי שהטסט יעבור". ה-harness
-    // המרוחק דוחף את גוף-החוט האמיתי; המקומי דוחף תווית מסונתזת. אם השתיים
-    // אינן מדברות אותו אוצר-מילים, כל קיבוע ב-contract המשותף נעשה
-    // תלוי-תעבורה — וזה בדיוק מה ש-contract משותף אמור למנוע.
-    // וזו גם התווית הנכונה: החוט-לספק במסלול המקומי **הוא** session/prompt.
-    prompt: vi.fn(async (sessionId: string, content: unknown) => {
-      outboundLog.push({ method: RPC_METHODS.prompt, params: { sessionId, content } })
-    }),
-    cancel: vi.fn(async (sessionId: string) => {
-      outboundLog.push({ method: RPC_METHODS.cancel, params: { sessionId } })
-    }),
-    extMethod: vi.fn().mockResolvedValue({ snapshot: null }),
-    listSessions: vi.fn().mockResolvedValue({ sessions: [] }),
-    deleteSession: vi.fn().mockResolvedValue(undefined),
-    setSessionConfigOption: vi.fn().mockResolvedValue({ configOptions: [] }),
-    setSessionMode: vi.fn().mockResolvedValue(undefined),
-    setSessionModel: vi.fn().mockResolvedValue(undefined),
-    close: vi.fn(),
-    conn: {} as AcpClient["conn"],
-    capabilities: {} as AcpClient["capabilities"],
-    authMethods: [],
-  } as unknown as AcpClient
-}
-
-async function createLocalHarness(): Promise<ContractHarness> {
-  const outboundLog: Array<{ method: string; params: unknown }> = []
-  const client = createMockAcpClient(outboundLog)
-  let cbs: CapturedCallbacks | null = null
-  const view = new LocalSessionView({
-    cwd: "/workspace",
-    cliKind: "claude",
-    createClient: async (c) => {
-      cbs = c
-      return client
-    },
-  })
-  // ⚠️ חובה — LocalSessionView בונה את ה-client/callbacks רק כאן (brief §C1)
-  await view.newSession()
-  if (!cbs) throw new Error("createLocalHarness: newSession() did not invoke createClient")
-  const boundCbs = cbs as CapturedCallbacks
-
-  const pb = new PatchBuffer(view.patches)
-
-  return {
-    view,
-    nextPatches: (n) => pb.nextPatches(n),
-    async emitUpdate(update) {
-      const target = pb.totalPushed + 1
-      boundCbs.onUpdate({ sessionId: "s-contract", update } as SessionNotification)
-      await pb.waitForTotalAtLeast(target)
-    },
-    async emitPermission(params) {
-      // ⚠️ local: אסור await על onRequestPermission — הוא נפתר רק כש-respond() נקרא (deadlock).
-      void boundCbs.onRequestPermission?.(params as never)
-      await Promise.resolve()
-      const requestId = view.state.pending.permission?.requestId
-      if (requestId === undefined) throw new Error("emitPermission: pending.permission not set")
-      return requestId
-    },
-    async settle() {
-      // local: כתיבה סינכרונית — אין מה להמתין לו.
-    },
-    outbound: () => outboundLog,
-    async dispose() {
-      await pb.dispose()
-      await view.close().catch(() => {})
-    },
-  }
-}
-
-// ── remote harness ─────────────────────────────────────────────────────────────
+import { createRemoteView } from "./create-session-view.js"
+import type { RemoteSessionView } from "./remote-session-view.js"
+import type { SessionTransport } from "./session-transport"
+import { readViewEmission } from "./session-view"
+import type { RpcKind } from "./wire/pipe"
 
 function makeLiveSSEBody(): {
   body: ReadableStream<Uint8Array>
   pushRaw: (frame: SseFrame) => void
+  close: () => void
 } {
   const encoder = new TextEncoder()
   let ctrl!: ReadableStreamDefaultController<Uint8Array>
@@ -138,6 +63,7 @@ function makeLiveSSEBody(): {
   })
   return {
     body,
+    close: () => ctrl.close(),
     // ⚠️ המסגור נעשה ע"י הקורא, לא כאן. ה-harness הוא היחיד שמחזיק את
     // ה-shadowState — וה-state נדרש כדי למפות patch ל-`session/update`
     // (‏`append-segment` נושא `targetId` בלבד, והסוג נגזר מה-role של היעד).
@@ -147,50 +73,96 @@ function makeLiveSSEBody(): {
   }
 }
 
-async function createRemoteHarness(): Promise<ContractHarness> {
-  const outboundLog: Array<{ method: string; params: unknown }> = []
+type HandleRequest = (kind: RpcKind, body: unknown) => ChannelResponse
+type FrameTransform = (frame: SseFrame) => SseFrame
+
+async function connectRemoteHarness(
+  transport: SessionTransport,
+  snapshot: SessionState,
+  handleRequest: HandleRequest,
+  liveState: () => SessionState,
+  transformWsFrame: FrameTransform = (frame) => frame,
+  maxBytes = 262_144,
+) {
+  const initialFrame = snapshotFrame(snapshot, undefined, "meta")
+  const base = { agentId: "agent-contract", baseUrl: "http://be.local", transport }
+  const fetchHistory = async (url: string) => {
+    const { pathname, searchParams } = new URL(url, base.baseUrl)
+    if (pathname.endsWith("/history")) {
+      const before = searchParams.get("before")
+      const range =
+        before !== null
+          ? { before: Number(before), maxBytes }
+          : searchParams.has("tail")
+            ? { tail: true as const, maxBytes }
+            : undefined
+      return Response.json(snapshotPayload(liveState(), undefined, { range }), { status: 200 })
+    }
+    throw new Error(`Unexpected HTTP request: ${url}`)
+  }
+  if (transport === "ws") {
+    const sockets = fakeSessionSockets()
+    const connected = createRemoteView({
+      ...base,
+      _WebSocket: sockets.WebSocket,
+      _fetch: fetchHistory,
+    })
+    const socket = sockets.latest()
+    const send = socket.send.bind(socket)
+    vi.spyOn(socket, "send").mockImplementation((data) => {
+      send(data)
+      const message = decodeWsClientMessage(data)
+      if (!message) throw new Error("Malformed WS client message")
+      if (message.kind === "ping") socket.receive(encodeWsControl("$/pong"))
+      if (message.kind !== "request") return
+      const { id, method, params } = message.request
+      const reply = handleRequest(method === "_drive/rpc" ? "rpc" : "reply", params)
+      socket.receive(encodeWsServerResponse(id, reply))
+    })
+    const pushRaw = (frame: SseFrame) => socket.receive(encodeWsFrame(transformWsFrame(frame)))
+    socket.connect()
+    pushRaw(initialFrame)
+    return { view: await connected, pushRaw }
+  }
+
   const sse = makeLiveSSEBody()
-  // ⚠️ מלכודת #2 (brief §C1): מונה-version עולה. shadowState הוא ייצוג-הצללה שרק ה-harness
-  // מחזיק כדי לגזור patches ב-version נכון דרך reduce/applyPendingRequest/וכו' — RemoteSessionView
-  // עצמו אינו רואה אותו, רק את ה-patches שנשלחים על החוט (frame-per-patch, בדיוק כמו production).
-  let shadowState: SessionState = createInitialSessionState({ sessionId: "sess-contract" })
+  const view = await createRemoteView({
+    ...base,
+    async _fetch(url, init) {
+      const path = new URL(url, base.baseUrl).pathname
+      if (path.endsWith("/events")) {
+        sse.pushRaw(initialFrame)
+        init?.signal?.addEventListener("abort", sse.close, { once: true })
+        return new Response(sse.body)
+      }
+      if (path.endsWith("/history")) return fetchHistory(url)
+      const raw: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined
+      if (!path.endsWith("/rpc") && !path.endsWith("/reply")) throw new Error("Unexpected RPC URL")
+      const response = handleRequest(path.endsWith("/rpc") ? "rpc" : "reply", raw)
+      return Response.json(response.body, { status: response.status })
+    },
+  })
+  return { view, pushRaw: sse.pushRaw }
+}
+
+async function createRemoteHarness(transport: SessionTransport): Promise<ContractHarness> {
+  const outboundLog: Array<{ method: string; params: unknown }> = []
+  // The fixture folds the same updates as the host so each frame carries the right version.
+  let shadowState = createInitialSessionState({ sessionId: "sess-contract" })
   let nextRequestId = 0
-
-  const mockFetch = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.includes("/events")) {
-      // frame-zero חייב להיות snapshot (brief §C1 harness pitfall #5 — שם event מדויק).
-      sse.pushRaw(snapshotFrame(shadowState))
-      return { ok: true, status: 200, body: sse.body } as unknown as Response
-    }
-    if (url.includes("/rpc")) {
-      const body = init?.body
-        ? (JSON.parse(init.body as string) as { method: string; params: unknown })
-        : undefined
-      if (body) outboundLog.push({ method: body.method, params: body.params })
-      // ⚠️ מלכודת #4: mock שמחזיר Response בלי ok:true מפיל כל RPC (RemoteSessionView#post בודק res.ok).
-      return {
-        ok: true,
-        status: 202,
-        json: () => Promise.resolve({ version: shadowState.version }),
-      } as unknown as Response
-    }
-    if (url.includes("/reply")) {
-      const body = init?.body ? (JSON.parse(init.body as string) as unknown) : undefined
-      outboundLog.push({ method: "reply", params: body })
-      return {
-        ok: true,
-        status: 200,
-        json: () => Promise.resolve({ ok: true }),
-      } as unknown as Response
-    }
-    throw new Error(`unexpected fetch: ${url}`)
-  })
-
-  const view = new RemoteSessionView("agent-contract", "http://be.local", {
-    _fetch: mockFetch,
-    _sleep: () => Promise.resolve(),
-  })
-  await view.connect()
+  const { view, pushRaw } = await connectRemoteHarness(
+    transport,
+    shadowState,
+    (kind, body) => {
+      if (kind === "reply") {
+        outboundLog.push({ method: "reply", params: body })
+        return { status: 200, body: { ok: true } }
+      }
+      outboundLog.push(body as { method: string; params: unknown })
+      return { status: 202, body: { version: shadowState.version } }
+    },
+    () => shadowState,
+  )
 
   const pb = new PatchBuffer(view.patches)
 
@@ -202,7 +174,7 @@ async function createRemoteHarness(): Promise<ContractHarness> {
     // דרך **אותו** `updateFrame` שה-BE משתמש בו — לא דרך העתק של הפורמט.
     for (const p of patches) {
       const frame = updateFrame(shadowState, p)
-      if (frame !== null) sse.pushRaw(frame)
+      if (frame !== null) pushRaw(frame)
     }
     await pb.waitForTotalAtLeast(target)
   }
@@ -254,89 +226,453 @@ async function createRemoteHarness(): Promise<ContractHarness> {
   }
 }
 
-// ── shared contract — פעמיים ─────────────────────────────────────────────────
+// ── shared contract ──────────────────────────────────────────────────────────
 
-describeSessionViewContract("local", createLocalHarness)
-describeSessionViewContract("remote", createRemoteHarness)
+describe.each(["http", "ws"] as const)("paged history order — %s", (transport) => {
+  it("prepends all pages in the order of a folded full snapshot", async () => {
+    let snapshot = createInitialSessionState({ sessionId: "order" })
+    for (const text of ["first", "second", "last"]) {
+      snapshot = reduce(snapshot, {
+        sessionUpdate: "user_message",
+        messageId: text,
+        content: { type: "text", text },
+      }).state
+    }
+    const { view } = await connectRemoteHarness(
+      transport,
+      snapshot,
+      () => ({ status: 200, body: {} }),
+      () => snapshot,
+      undefined,
+      1,
+    )
+    try {
+      expect(view.state.messages.map(({ id }) => id)).toEqual(["m_2"])
+      await view.history.loadOlder()
+      expect(view.state.messages.map(({ id }) => id)).toEqual(["m_1", "m_2"])
+      await view.history.loadOlder()
+      const folded = snapshotPayload(snapshot).updates.reduce(
+        (state, update) => reduce(state, update).state,
+        createInitialSessionState({ sessionId: snapshot.sessionId }),
+      )
+      expect(view.state.messages.map(({ id }) => id)).toEqual(folded.messages.map(({ id }) => id))
+      expect(view.history.window.hasMore).toBe(false)
+    } finally {
+      await view.close()
+    }
+  })
+})
+
+describe.each(["http", "ws"] as const)("new empty session history — %s", (transport) => {
+  it("clears the previous history edge after a warm new-session reset", async () => {
+    let state = createInitialSessionState({ sessionId: "old" })
+    for (const text of ["first", "last"]) {
+      state = reduce(state, {
+        sessionUpdate: "user_message",
+        messageId: text,
+        content: { type: "text", text },
+      }).state
+    }
+    const { view, pushRaw } = await connectRemoteHarness(
+      transport,
+      state,
+      () => ({ status: 200, body: {} }),
+      () => state,
+      undefined,
+      1,
+    )
+    try {
+      expect(view.history.window.hasMore).toBe(true)
+      const version = state.version + 1
+      state = { ...createInitialSessionState({ sessionId: "new" }), version }
+      const frame = updateFrame(
+        state,
+        {
+          op: "reset",
+          version,
+          messages: [],
+          nextMessageSeq: 0,
+          nextSegmentSeq: 0,
+        },
+        "meta",
+      )
+      if (!frame) throw new Error("meta reset needs a frame")
+      pushRaw(frame)
+      await vi.waitFor(() => expect(view.state.messages).toHaveLength(0))
+      expect(view.history.window.hasMore).toBe(false)
+      await vi.waitFor(() => expect(view.history.reloading).toBe(false))
+      expect(view.state.sessionId).toBe("new")
+    } finally {
+      await view.close()
+    }
+  })
+})
+
+describeSessionViewContract("remote-http", () => createRemoteHarness("http"))
+describeSessionViewContract("remote-ws", () => createRemoteHarness("ws"))
+
+const terminalRules: ToolOutputRules = {
+  fields: {
+    text: [{ from: "meta", key: "terminal_output_delta", path: ["data"] }],
+    exitCode: [{ from: "meta", key: "terminal_exit", path: ["exit_code"] }],
+  },
+  metaKeys: {
+    terminal_info: "replace",
+    terminal_output_delta: "append",
+    terminal_exit: "replace",
+  },
+}
+
+function stripWireMeta(frame: SseFrame): SseFrame {
+  function strip({ _meta, ...update }: Record<string, unknown>) {
+    return update
+  }
+  if (frame.event === "snapshot") {
+    const snapshot = JSON.parse(frame.data) as { updates: Record<string, unknown>[] }
+    return { ...frame, data: JSON.stringify({ ...snapshot, updates: snapshot.updates.map(strip) }) }
+  }
+  const batch = JSON.parse(frame.data) as {
+    params: { update: Record<string, unknown> }
+  }[]
+  return {
+    ...frame,
+    data: JSON.stringify(
+      batch.map((entry) => ({
+        ...entry,
+        params: { ...entry.params, update: strip(entry.params.update) },
+      })),
+    ),
+  }
+}
+
+function firstToolOutput(state: SessionState): ToolOutput | undefined {
+  const message = state.messages[0]
+  return message?.role === "tool" ? message.toolCall.output : undefined
+}
+
+async function readToolOutput(transport: SessionTransport, transformWsFrame?: FrameTransform) {
+  const toolCallId = "exec-fixture"
+  const update = { sessionUpdate: "tool_call_update", toolCallId }
+  const inputs = [
+    { sessionUpdate: "tool_call", toolCallId, kind: "execute", _meta: { terminal_info: {} } },
+    { ...update, _meta: { terminal_output_delta: { data: "one\n" } } },
+    { ...update, _meta: { terminal_output_delta: { data: "two\n" } } },
+    { ...update, status: "failed", _meta: { terminal_exit: { exit_code: 3 } } },
+  ]
+
+  let state = createInitialSessionState({ sessionId: "s1" })
+  const ack: HandleRequest = () => ({ status: 202, body: {} })
+  const { view, pushRaw } = await connectRemoteHarness(
+    transport,
+    state,
+    ack,
+    () => state,
+    transformWsFrame,
+  )
+  const patches = new PatchBuffer(view.patches)
+  let frameCount = 0
+  let live: ToolOutput | undefined
+  try {
+    for (const input of inputs) {
+      const next = reduce(state, input, { toolOutput: terminalRules })
+      state = next.state
+      for (const patch of next.patches) {
+        const frame = updateFrame(state, patch)
+        if (!frame) continue
+        pushRaw(frame)
+        frameCount++
+      }
+    }
+    await patches.waitForTotalAtLeast(frameCount)
+    live = firstToolOutput(view.state)
+  } finally {
+    await patches.dispose()
+    await view.close()
+  }
+
+  const late = await connectRemoteHarness(transport, state, ack, () => state, transformWsFrame)
+  try {
+    return { live, snapshot: firstToolOutput(late.view.state) }
+  } finally {
+    await late.view.close()
+  }
+}
+
+describe("remote tool output", () => {
+  const output = { text: "one\ntwo\n", exitCode: 3 }
+
+  it("keeps canonical output equal across both transports and delivery modes", async () => {
+    const sse = await readToolOutput("http")
+    const ws = await readToolOutput("ws")
+    expect(sse).toEqual({ live: output, snapshot: output })
+    expect(ws).toEqual(sse)
+  })
+
+  it("detects a WS pipe that strips canonical metadata", async () => {
+    const stripped = await readToolOutput("ws", stripWireMeta)
+    expect(stripped).not.toEqual({ live: output, snapshot: output })
+    expect(stripped.live).toBeUndefined()
+    expect(stripped.snapshot).toEqual(output)
+  })
+})
+
+describe.each(["http", "ws"] as const)("crash during history open — %s", (transport) => {
+  it("surfaces the crash while the history request is still pending and hydrates its transcript", async () => {
+    vi.useFakeTimers()
+    const state = reduce(createInitialSessionState({ sessionId: "crash-open" }), {
+      sessionUpdate: "user_message",
+      messageId: "earlier",
+      content: { type: "text", text: "Before the crash" },
+    }).state
+    const initial = snapshotFrame(state, undefined, "meta")
+    const sse = makeLiveSSEBody()
+    const sockets = fakeSessionSockets()
+    let replyHistory: (response: Response) => void = () => {}
+    let events = 0
+    const history = new Promise<Response>((resolve) => {
+      replyHistory = resolve
+    })
+    const connected = createRemoteView({
+      agentId: "crash-open",
+      baseUrl: "http://be.local",
+      transport,
+      _WebSocket: sockets.WebSocket,
+      async _fetch(url) {
+        const { pathname } = new URL(url, "http://be.local")
+        if (pathname.endsWith("/history")) return history
+        if (pathname.endsWith("/events")) {
+          if (events++ > 0) return new Response(null, { status: 404 })
+          sse.pushRaw(initial)
+          return new Response(sse.body)
+        }
+        return Response.json({
+          agent: { status: "crashed", crashReason: "Killed by signal SIGTERM" },
+        })
+      },
+    })
+    let view: RemoteSessionView | undefined
+    void connected.then(
+      (value) => {
+        view = value
+      },
+      () => {},
+    )
+    try {
+      if (transport === "ws") {
+        sockets.latest().connect()
+        sockets.latest().receive(encodeWsFrame(initial))
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      if (transport === "ws") sockets.latest().close(1006)
+      else sse.close()
+      await vi.advanceTimersByTimeAsync(1000)
+      if (transport === "ws") sockets.latest().close(closeCodeForStatus(404))
+      await vi.advanceTimersByTimeAsync(10)
+      expect(view).toBeDefined()
+      const attached = await connected
+      const reader = attached.patches.getReader()
+      try {
+        expect((await reader.read()).value).toMatchObject({
+          terminal: true,
+          terminalError: "Killed by signal SIGTERM",
+        })
+        replyHistory(
+          Response.json(
+            snapshotPayload(state, undefined, { range: { tail: true, maxBytes: 262_144 } }),
+          ),
+        )
+        expect((await reader.read()).value).toMatchObject({ history: "tail" })
+        expect(attached.state.messages).toEqual(state.messages)
+      } finally {
+        reader.releaseLock()
+      }
+    } finally {
+      replyHistory(new Response(null, { status: 404 }))
+      await connected.then(
+        (value) => value.close(),
+        () => {},
+      )
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe("terminal session stream", () => {
+  const crashReason = "The provider process exited"
+
+  async function connectForTerminalTest(
+    transport: SessionTransport,
+    metadata: () => Response | Promise<Response>,
+  ) {
+    const state = createInitialSessionState({ sessionId: "s-crash" })
+    const initial = snapshotFrame(state, undefined, "meta")
+    const sse = makeLiveSSEBody()
+    const sockets = fakeSessionSockets()
+    let eventsRequests = 0
+    const fetcher = vi.fn(async (url: string) => {
+      const path = new URL(url, "http://be.local").pathname
+      if (path.endsWith("/events")) {
+        if (eventsRequests++ === 0) {
+          sse.pushRaw(initial)
+          return new Response(sse.body)
+        }
+        return Response.json({ error: "Agent connection not found" }, { status: 404 })
+      }
+      if (path.endsWith("/history")) {
+        return Response.json(
+          snapshotPayload(state, undefined, { range: { tail: true, maxBytes: 262_144 } }),
+          { status: 200 },
+        )
+      }
+      expect(path).toBe("/api/agents/agent-crash")
+      return metadata()
+    })
+    const connected = createRemoteView({
+      agentId: "agent-crash",
+      baseUrl: "http://be.local",
+      transport,
+      _WebSocket: sockets.WebSocket,
+      _fetch: fetcher,
+    })
+    if (transport === "ws") {
+      sockets.latest().connect()
+      sockets.latest().receive(encodeWsFrame(initial))
+    }
+    const view = await connected
+    return {
+      view,
+      metadataRequests: () =>
+        fetcher.mock.calls.filter(([url]) => {
+          const path = new URL(String(url), "http://be.local").pathname
+          return !path.endsWith("/events") && !path.endsWith("/history")
+        }).length,
+      async endAsGone() {
+        if (transport === "ws") {
+          sockets.latest().close(1006)
+          await vi.advanceTimersByTimeAsync(1000)
+          await vi.waitFor(() => expect(sockets.instances.length).toBeGreaterThan(1))
+          sockets.latest().close(closeCodeForStatus(404))
+        } else {
+          sse.close()
+          await vi.advanceTimersByTimeAsync(1000)
+        }
+        await vi.advanceTimersByTimeAsync(0)
+      },
+    }
+  }
+
+  it.each(["http", "ws"] as const)(
+    "disconnects and delivers the crash reason exactly once via %s",
+    async (transport) => {
+      vi.useFakeTimers()
+      const host = await connectForTerminalTest(transport, () =>
+        Response.json({ agent: { status: "crashed", crashReason } }),
+      )
+      const reader = host.view.patches.getReader()
+      try {
+        await host.endAsGone()
+        expect(host.metadataRequests()).toBe(1)
+        const { value } = await reader.read()
+        const session = { status: "connected", error: null }
+        readViewEmission(session, value)
+        expect(session).toEqual({ status: "disconnected", error: crashReason })
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(host.metadataRequests()).toBe(1)
+      } finally {
+        reader.releaseLock()
+        await host.view.close()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  const missingReason = {
+    "network failure": () => Promise.reject(new Error("offline")),
+    "404 response": () => new Response(null, { status: 404 }),
+    "invalid JSON": () => new Response("{"),
+    "missing field": () => Response.json({ agent: { status: "ready" } }),
+    "invalid field": () => Response.json({ agent: { crashReason: 1 } }),
+  }
+
+  it.each(Object.entries(missingReason))(
+    "disconnects without replacing the error after %s",
+    async (_name, response) => {
+      vi.useFakeTimers()
+      const host = await connectForTerminalTest("http", response)
+      const reader = host.view.patches.getReader()
+      try {
+        await host.endAsGone()
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(host.metadataRequests()).toBe(1)
+        const { value } = await reader.read()
+        const session = { status: "connected", error: "This session is gone" }
+        readViewEmission(session, value)
+        expect(session).toEqual({ status: "disconnected", error: "This session is gone" })
+      } finally {
+        await host.view.close()
+        await reader.cancel()
+        reader.releaseLock()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it("discards a metadata result that arrives after closing the view", async () => {
+    vi.useFakeTimers()
+    let complete!: (response: Response) => void
+    const metadata = new Promise<Response>((resolve) => {
+      complete = resolve
+    })
+    const host = await connectForTerminalTest("http", () => metadata)
+    const reader = host.view.patches.getReader()
+    try {
+      await host.endAsGone()
+      expect(host.metadataRequests()).toBe(1)
+      await host.view.close()
+      complete(Response.json({ agent: { crashReason } }))
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(reader.read()).resolves.toMatchObject({ done: true })
+    } finally {
+      reader.releaseLock()
+      vi.useRealTimers()
+    }
+  })
+})
 
 // ── טבלת-הסטייה (brief §C1) ──────────────────────────────────────────────────
 
-describe("SessionView deviation table — remote-only behaviors", () => {
-  function mockFetchFor(opts: {
-    events?: Array<{ event: string; data: string }>
-    rpcStatus?: number
-  }): (url: string, init?: RequestInit) => Promise<Response> {
-    const encoder = new TextEncoder()
-    return vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url.includes("/events")) {
-        const frames = opts.events ?? [
-          {
-            event: "snapshot",
-            data: JSON.stringify(createInitialSessionState({ sessionId: "s-1" })),
-          },
-        ]
-        const text = toWireText(frames)
-        const body = new ReadableStream<Uint8Array>({
-          start(ctrl) {
-            ctrl.enqueue(encoder.encode(text))
-            // keepOpen — a closing stream would spin the no-sleep reconnect loop
-            // and #handleReconnected would keep resetting state to the snapshot
-            // (the C4 session-mgmt assertions need state to stay put).
-          },
-        })
-        return { ok: true, status: 200, body } as unknown as Response
-      }
-      if (url.includes("/rpc")) {
-        // slice remote-session-mgmt C4: the three blocking mappings answer with
-        // real bodies; the six fire-and-forget methods keep the 202 {version}.
-        const rawBody = init?.body ? JSON.parse(init.body as string) : undefined
-        const rpcMethod = (rawBody as { method?: string } | undefined)?.method
-        if (rpcMethod === RPC_METHODS.listSessions) {
-          return {
-            ok: true,
-            status: 200,
-            json: () =>
-              Promise.resolve({
+describe.each(["http", "ws"] as const)("SessionView deviation table — %s", (transport) => {
+  async function connect(rpcStatus = 202): Promise<RemoteSessionView> {
+    const snapshot = createInitialSessionState({ sessionId: "s-1" })
+    const { view } = await connectRemoteHarness(
+      transport,
+      snapshot,
+      (kind, body) => {
+        if (kind === "reply") return { status: 200, body: { ok: true } }
+        const { method, params } = body as { method?: string; params?: { sessionId?: string } }
+        switch (method) {
+          case RPC_METHODS.listSessions:
+            return {
+              status: 200,
+              body: {
                 sessions: [{ sessionId: "s-9", cwd: "/w", title: "Listed" }],
                 sessionCapabilities: { delete: {} },
-              }),
-          } as unknown as Response
+              },
+            }
+          case RPC_METHODS.loadSession:
+            return { status: 200, body: { sessionId: params?.sessionId ?? "s", version: 2 } }
+          case RPC_METHODS.newSession:
+            return { status: 200, body: { sessionId: "s-brand-new", version: 3 } }
+          case RPC_METHODS.deleteSession:
+            return { status: 200, body: { ok: true } }
+          default:
+            return { status: rpcStatus, body: { version: 1 } }
         }
-        if (rpcMethod === RPC_METHODS.loadSession) {
-          const params = (rawBody as { params?: { sessionId?: string } }).params
-          return {
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ sessionId: params?.sessionId ?? "s", version: 2 }),
-          } as unknown as Response
-        }
-        if (rpcMethod === RPC_METHODS.newSession) {
-          return {
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ sessionId: "s-brand-new", version: 3 }),
-          } as unknown as Response
-        }
-        if (rpcMethod === RPC_METHODS.deleteSession) {
-          return {
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ ok: true }),
-          } as unknown as Response
-        }
-        const status = opts.rpcStatus ?? 202
-        return {
-          ok: status < 300,
-          status,
-          json: () => Promise.resolve({ version: 1 }),
-        } as unknown as Response
-      }
-      return {
-        ok: true,
-        status: 200,
-        json: () => Promise.resolve({ ok: true }),
-      } as unknown as Response
-    })
+      },
+      () => snapshot,
+    )
+    activeViews.push(view)
+    return view
   }
 
   const activeViews: RemoteSessionView[] = []
@@ -346,12 +682,7 @@ describe("SessionView deviation table — remote-only behaviors", () => {
   })
 
   it("newSession/loadSession/listSessions/deleteSession perform real RPCs", async () => {
-    const view = new RemoteSessionView("a1", "http://be.local", {
-      _fetch: mockFetchFor({}),
-      _sleep: () => Promise.resolve(),
-    })
-    activeViews.push(view)
-    await view.connect()
+    const view = await connect()
 
     await expect(view.newSession("/w")).resolves.toBeUndefined()
     expect(view.state.sessionId).toBe("s-brand-new")
@@ -371,45 +702,19 @@ describe("SessionView deviation table — remote-only behaviors", () => {
   })
 
   it("prompt(PromptBlocks) passes blocks to RPC without throwing (slice remote-images C1)", async () => {
-    const view = new RemoteSessionView("a1", "http://be.local", {
-      _fetch: mockFetchFor({}),
-      _sleep: () => Promise.resolve(),
-    })
-    activeViews.push(view)
-    await view.connect()
+    const view = await connect()
 
     await expect(view.prompt([{ type: "text", text: "hi" }] as never)).resolves.toBeUndefined()
   })
 
-  it("an HTTP failure (5xx) on any RPC is rejected -- not silently swallowed", async () => {
-    const view = new RemoteSessionView("a1", "http://be.local", {
-      _fetch: mockFetchFor({ rpcStatus: 500 }),
-      _sleep: () => Promise.resolve(),
-    })
-    activeViews.push(view)
-    await view.connect()
+  it("rejects a failed RPC (5xx)", async () => {
+    const view = await connect(500)
 
     await expect(view.prompt("hi")).rejects.toThrow("500")
   })
 
-  it("respond() with an unknown id is a silent no-op (like LocalSessionView)", async () => {
-    const view = new RemoteSessionView("a1", "http://be.local", {
-      _fetch: mockFetchFor({
-        events: [
-          {
-            event: "snapshot",
-            data: JSON.stringify(
-              createInitialSessionState({ sessionId: "s-1" }) as SessionState & {
-                pending: { permission: { requestId: number; params: unknown }; elicitation: null }
-              },
-            ),
-          },
-        ],
-      }),
-      _sleep: () => Promise.resolve(),
-    })
-    activeViews.push(view)
-    await view.connect()
+  it("respond() with an unknown id is a silent no-op", async () => {
+    const view = await connect()
 
     await expect(view.respond(999, {})).resolves.toBeUndefined()
   })

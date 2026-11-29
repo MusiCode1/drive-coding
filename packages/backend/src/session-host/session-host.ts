@@ -29,13 +29,11 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk"
-import type { Patch, SessionConfigOption, SessionState } from "@drive-coding/core/session"
-import { defaultRequestTimeouts } from "./request-timeout.js"
+import { type AcpTransport, createFromLineWire } from "@drive-coding/acp-wire"
+import type { Patch, SessionConfigOption, SessionState, ToolOutputRules } from "@drive-coding/core/session"
 import {
   applyPatch,
   applyPendingRequest,
-  applyTurnEnd,
-  applyTurnStart,
   applyUserMessage,
   clearPendingRequest,
   createInitialSessionState,
@@ -53,15 +51,20 @@ import type {
 import { createAcpClient, createAttachedAcpClient } from "@drive-coding/provider/client"
 import type { ProviderConnection } from "@drive-coding/provider/connection"
 import { parseExtResult } from "@drive-coding/provider/extensions"
-import type { AcpTransport } from "@drive-coding/acp-wire"
-import { createFromLineWire } from "@drive-coding/acp-wire"
+import { createPendingRequests } from "./pending-requests.js"
+import { defaultRequestTimeouts } from "./request-timeout.js"
+import {
+  configOptionsAfterLoad,
+  createPatchChannel,
+  createUpdateIngest,
+  publishResponseModes,
+} from "./session-host-ingest.js"
+import { attachScopePermission, type ScopePermissionHost } from "./session-host-scope.js"
+import { type CancelActiveTurnOutcome, createSessionHostTurn } from "./session-host-turn.js"
+import { createSessionSwitch, SWITCHING_SESSION_ID } from "./session-switch.js"
+import { createTurnLifecycleHandlers, type TurnTimingHost } from "./turn-lifecycle.js"
 
 type SessionMcpOpts = { mcpServers?: NewSessionRequest["mcpServers"] }
-import { createTurnLifecycleHandlers, type TurnTimingHost } from "./turn-lifecycle.js"
-import { msgOf } from "./error-message.js"
-import { createPendingRequests } from "./pending-requests.js"
-import { createSessionSwitch } from "./session-switch.js"
-import { attachScopePermission, type ScopePermissionHost } from "./session-host-scope.js"
 
 // ─── C2: createSessionHost ───────────────────────────────────────────────────
 
@@ -220,20 +223,20 @@ export async function createSessionHost(deps: SessionHostDeps): Promise<SessionH
 
     async newSession(opts: { cwd: string; _meta?: Record<string, unknown> } & SessionMcpOpts) {
       if (disposed) throw new Error("SessionHost disposed")
-      return client.newSession({
-        ...opts,
-        mcpServers: opts.mcpServers ?? [],
-      }) as Promise<{ sessionId: string }>
+      return client.newSession({ ...opts, mcpServers: opts.mcpServers ?? [] }).then((result) => {
+        publishResponseModes(handleUpdate, result.sessionId, result.modes)
+        return result
+      })
     },
 
     async loadSession(
       opts: { cwd: string; sessionId: string; _meta?: Record<string, unknown> } & SessionMcpOpts,
     ) {
       if (disposed) throw new Error("SessionHost disposed")
-      return client.loadSession({
-        ...opts,
-        mcpServers: opts.mcpServers ?? [],
-      }) as Promise<{ sessionId: string }>
+      return client.loadSession({ ...opts, mcpServers: opts.mcpServers ?? [] }).then((result) => {
+        publishResponseModes(handleUpdate, opts.sessionId, result?.modes)
+        return result as { sessionId: string }
+      })
     },
     async cancel(sessionId: string) {
       if (disposed) throw new Error("SessionHost disposed")
@@ -245,6 +248,7 @@ export async function createSessionHost(deps: SessionHostDeps): Promise<SessionH
 // ─── C4: createSessionHostFromConnection ─────────────────────────────────────
 
 export type SessionHostFromConnOptions = {
+  toolOutputRules?: ToolOutputRules
   /** ACP initialize timeout (passed to createAcpClient). */
   initTimeoutMs?: number
   /** requestPermission timeout; null = none. Default: PERMISSION_TIMEOUT_MS env. */
@@ -303,6 +307,7 @@ export type ExtendedSessionHost = Omit<SessionHost, "loadSession"> & TurnTimingH
     sessionId: string
     _meta?: Record<string, unknown>
   } & SessionMcpOpts): Promise<{ sessionId: string; version: number }>
+  cancelActiveTurn(): CancelActiveTurnOutcome
   /**
    * Respond to a pending permission request.
    * requestId is a sequential counter (0, 1, 2...) assigned internally.
@@ -397,63 +402,15 @@ export async function createSessionHostFromConnection(
     warmReattach,
     _createAcpClient = createAcpClient,
     transformPromptForAcp,
+    toolOutputRules,
   } = opts
 
   // Internal mutable state (same pattern as createSessionHost)
   let currentState: SessionState = createInitialSessionState({ sessionId: null })
-  let patchController: ReadableStreamDefaultController<Patch> | null = null
+  const { stream: patchStream, emit: emitPatches, close: closePatches } = createPatchChannel()
 
   // slice handoff-foundations C1: disposed flag — once set, all I/O is rejected.
   let disposed = false
-
-  const patchStream = new ReadableStream<Patch>({
-    start(controller) {
-      patchController = controller
-    },
-    cancel() {
-      patchController = null
-    },
-  })
-
-  function emitPatches(patches: Patch[]): void {
-    if (!patchController) return
-    for (const p of patches) {
-      try {
-        patchController.enqueue(p)
-      } catch {
-        // controller closed — ignore
-      }
-    }
-  }
-
-  function handleUpdate(notification: SessionNotification): void {
-    // slice handoff-foundations C1: no updates after dispose
-    if (disposed) return
-    // ─── slice remote-session-mgmt C2 step 5: sessionId filter ───
-    // During a switch (loadSession) the flip already points currentState at the
-    // NEW session before the await, so the new session's replay passes (B===B)
-    // while the outgoing session's tails are dropped (A≠B). Defensive fallbacks:
-    // a notification lacking sessionId (required per SDK types.gen.d.ts:3409) or
-    // a host with no session yet (currentState.sessionId===null) passes through.
-    const sid = notification.sessionId as string | undefined
-    if (sid !== undefined && currentState.sessionId !== null && sid !== currentState.sessionId) {
-      return
-    }
-    const result = reduce(currentState, notification.update)
-    currentState = result.state
-    emitPatches(result.patches)
-  }
-
-  function handleExtNotification(method: string, params: Record<string, unknown>): void {
-    if (disposed) return
-    const result = reduce(currentState, {
-      sessionUpdate: "_drive/ext_notification",
-      method,
-      params,
-    })
-    currentState = result.state
-    emitPatches(result.patches)
-  }
 
   /** מיישם {state,patches} על currentState + פולט — עוזר-IO מקומי. */
   function emit(r: { state: SessionState; patches: Patch[] }): void {
@@ -461,12 +418,19 @@ export async function createSessionHostFromConnection(
     emitPatches(r.patches)
   }
 
+  const { applySessionChanges, handleUpdate, handleExtNotification } = createUpdateIngest({
+    isDisposed: () => disposed,
+    getState: () => currentState,
+    emit,
+    toolOutputRules,
+  })
+
   // ── C3: turn boundaries ─────────────────────────────────────────────────
-  const { turn: turnLifecycle, emitTurnEnd, maybeScheduleCloseOnTurnEnd, stampTurnStart, turnHostMethods } =
-    createTurnLifecycleHandlers({
-      getState: () => currentState, emit, closeOnTurnEnd, onScheduleCloseOnTurnEnd,
-      onTurnEnded, disposed: () => disposed,
-    })
+  const turnHandlers = createTurnLifecycleHandlers({
+    getState: () => currentState, emit, closeOnTurnEnd, onScheduleCloseOnTurnEnd,
+    onTurnEnded, disposed: () => disposed,
+  })
+  const { turn: turnLifecycle, turnHostMethods } = turnHandlers
 
   // ── PendingRequests for permission + elicitation ──────────────────────────
   // slice session-host-pending-surface C4: מונה requestId משותף יחיד — לא שני
@@ -634,8 +598,8 @@ export async function createSessionHostFromConnection(
   // ── slice http-usable C1: capabilities → SessionState ────────────────────
   // 🔴 חייב להיות **אחרי** יצירת ה-client: תגובת ה-initialize מחליפה את אובייקט
   // היכולות (provider/connection/spawn.ts). העתקה מוקדמת שומרת ערך שקרי.
-  // למה בכלל: ב-remote אין #client ב-FE, ו-_drive/capabilities נשלח רק מ-ws-agent,
-  // ולכן supportsImageInput היה false תמיד ב-HTTP. ה-snapshot נושא את זה.
+  // The initial snapshot carries provider capabilities, including image input,
+  // to both SSE and WS viewers.
   if (conn.capabilities) {
     currentState = { ...currentState, capabilities: conn.capabilities }
   }
@@ -672,14 +636,7 @@ export async function createSessionHostFromConnection(
     await new Promise<void>((r) => setTimeout(r, 0))
     transport.close()
     // Terminate the patches stream — readers get done=true.
-    if (patchController) {
-      try {
-        patchController.close()
-      } catch {
-        // already closed
-      }
-      patchController = null
-    }
+    closePatches()
   }
 
   const sessionSwitch = createSessionSwitch({
@@ -698,6 +655,18 @@ export async function createSessionHostFromConnection(
     emitPatches,
   })
 
+  let activeSessionSwitches = 0
+  const turnOperations = createSessionHostTurn({
+    client,
+    getState: () => currentState,
+    isDisposed: () => disposed,
+    isSwitching: () => activeSessionSwitches > 0,
+    turnHandlers,
+    transformPromptForAcp,
+    emit,
+    startQuotaFetch,
+  })
+
   // ── ExtendedSessionHost ───────────────────────────────────────────────────
 
   return {
@@ -708,52 +677,7 @@ export async function createSessionHostFromConnection(
     patches: patchStream,
 
     dispose,
-    // C3 turn boundaries — waiting before add-message (hotfix).
-    // slice agent-charter C2: transformPromptForAcp prepends charter to ACP only.
-    async prompt(
-      sessionId: string,
-      content: string | PromptBlocks,
-      meta?: Record<string, unknown>,
-    ): Promise<void> {
-      if (disposed) throw new Error("SessionHost disposed")
-      const turn = ++turnLifecycle.turnSeq
-      stampTurnStart()
-      emit(applyTurnStart(currentState)) // 1. waiting — לפני ה-await, ולפני add-message (hotfix)
-      const msg = synthesizeUserMessage(currentState, content, meta)
-      const applied = applyUserMessage(currentState, msg)
-      currentState = applied.state
-      emitPatches(applied.patches) // 2. add-message — role="user" משמר waiting (מלכודת ג')
-      try {
-        const acpContent = transformPromptForAcp?.(content) ?? content
-        await client.prompt(sessionId, acpContent)
-        if (turn === turnLifecycle.turnSeq) {
-          emitTurnEnd(applyTurnEnd(currentState), {
-            stopReason: "end_turn",
-            contextUsage: currentState.contextUsage,
-            acpSessionId: currentState.sessionId,
-          }) // 3א. הצלחה
-          maybeScheduleCloseOnTurnEnd()
-          // slice http-state-gaps C3: refresh quota at turn end — the brief asked for
-          // it and it was missing (calev finding 7). A turn is exactly when usage
-          // changes. Non-blocking, and guarded by the same generation/in-flight rules.
-          if (currentState.sessionId) startQuotaFetch(currentState.sessionId)
-        }
-      } catch (err) {
-        if (turn === turnLifecycle.turnSeq) {
-          const error =
-            turn === turnLifecycle.cancelledTurn
-              ? undefined
-              : { message: msgOf(err), at: Date.now() }
-          emitTurnEnd(applyTurnEnd(currentState, error), {
-            stopReason: error?.message,
-            lastTurnError: error ?? null,
-            contextUsage: currentState.contextUsage,
-            acpSessionId: currentState.sessionId,
-          }) // 3ב. שגיאה — אין closeOnTurnEnd (הסוכן נשאר כראיה)
-        }
-        throw err // rethrow — הקורא הישיר עדיין רואה את השגיאה
-      }
-    },
+    ...turnOperations,
 
     /**
      * Cold create (no prior sessionId): thin path — ACP session/new + optional
@@ -767,63 +691,50 @@ export async function createSessionHostFromConnection(
       const sessionOpts = { ...opts, mcpServers: opts.mcpServers ?? [] }
 
       if (!hadSession) {
-        const result = (await client.newSession(sessionOpts)) as {
-          sessionId: string
-          configOptions?: SessionConfigOption[]
-        }
+        const result = await client.newSession(sessionOpts)
         const configOptions = Array.isArray(result.configOptions) ? result.configOptions : []
         currentState = { ...currentState, sessionId: result.sessionId, configOptions }
-        if (configOptions.length > 0) {
-          const updatePatch: Patch = {
-            op: "update-session",
-            version: currentState.version + 1,
-            changes: { configOptions },
-          }
-          currentState = applyPatch(currentState, updatePatch)
-          emitPatches([updatePatch])
-        }
+        if (configOptions.length > 0) applySessionChanges({ configOptions })
+        publishResponseModes(handleUpdate, result.sessionId, result.modes)
         quotaGeneration++
         startQuotaFetch(result.sessionId)
         return result
       }
 
-      sessionSwitch.beginSessionSwitchInvalidate()
-      if (sessionSwitch.cancelOpenPendingSync()) {
-        // One microtask: let handlers' finally (clearPendingRequest + emit) land
-        // before the reset. ❌ Do not await when there is no pending — that would
-        // yield and let old-session tails land before the sessionId flip.
-        await Promise.resolve()
-      }
-      const { oldSessionId, snapshot } = sessionSwitch.emitSessionSwitchReset()
-      // Sentinel ≠ any real ACP sessionId → handleUpdate drops outgoing tails.
-      // null would pass the filter (host-with-no-session pass-through) and re-fill.
-      currentState = { ...currentState, sessionId: "__drive_switching__" }
-
+      activeSessionSwitches++
       try {
-        const result = (await client.newSession(sessionOpts)) as {
-          sessionId: string
-          configOptions?: SessionConfigOption[]
+        sessionSwitch.beginSessionSwitchInvalidate()
+        if (sessionSwitch.cancelOpenPendingSync()) {
+          // One microtask: let handlers' finally (clearPendingRequest + emit) land
+          // before the reset. ❌ Do not await when there is no pending — that would
+          // yield and let old-session tails land before the sessionId flip.
+          await Promise.resolve()
         }
-        const configOptions = Array.isArray(result.configOptions) ? result.configOptions : []
-        currentState = { ...currentState, sessionId: result.sessionId, configOptions }
-        const updatePatch: Patch = {
-          op: "update-session",
-          version: currentState.version + 1,
-          changes: {
+        const { oldSessionId, snapshot } = sessionSwitch.emitSessionSwitchReset()
+        // Sentinel ≠ any real ACP sessionId → handleUpdate drops outgoing tails.
+        // null would pass the filter (host-with-no-session pass-through) and re-fill.
+        currentState = { ...currentState, sessionId: SWITCHING_SESSION_ID }
+
+        try {
+          const result = await client.newSession(sessionOpts)
+          const configOptions = Array.isArray(result.configOptions) ? result.configOptions : []
+          currentState = { ...currentState, sessionId: result.sessionId, configOptions }
+          applySessionChanges({
             turnState: "idle",
             lastTurnError: null,
             quota: null,
             title: "",
             ...(configOptions.length > 0 ? { configOptions } : {}),
-          },
+          })
+          publishResponseModes(handleUpdate, result.sessionId, result.modes)
+          startQuotaFetch(result.sessionId)
+          return result
+        } catch (err) {
+          sessionSwitch.rollbackSessionSwitch(oldSessionId, snapshot)
+          throw err
         }
-        currentState = applyPatch(currentState, updatePatch)
-        emitPatches([updatePatch])
-        startQuotaFetch(result.sessionId)
-        return result
-      } catch (err) {
-        sessionSwitch.rollbackSessionSwitch(oldSessionId, snapshot)
-        throw err
+      } finally {
+        activeSessionSwitches--
       }
     },
 
@@ -834,77 +745,46 @@ export async function createSessionHostFromConnection(
     } & SessionMcpOpts): Promise<{ sessionId: string; version: number }> {
       if (disposed) throw new Error("SessionHost disposed")
       sessionSwitch.assertCanLoad(opts.sessionId)
-      sessionSwitch.beginSessionSwitchInvalidate()
-      if (sessionSwitch.cancelOpenPendingSync()) {
-        await Promise.resolve()
-      }
-      const { oldSessionId, preResetConfigOptions, snapshot } = sessionSwitch.emitSessionSwitchReset()
-
-      // 4. Flip sessionId BEFORE the await — otherwise the step-5 filter would
-      //    drop the new session's replay (arriving during the await; streamHistory
-      //    runs inside the CLI's loadSession handler) and let in old-session tails.
-      currentState = { ...currentState, sessionId: opts.sessionId }
-
-      // 6.
+      activeSessionSwitches++
       try {
-        const result = (await client.loadSession({
-          ...opts,
-          mcpServers: opts.mcpServers ?? [],
-        })) as {
-          sessionId: string
-          configOptions?: unknown[]
+        sessionSwitch.beginSessionSwitchInvalidate()
+        if (sessionSwitch.cancelOpenPendingSync()) {
+          await Promise.resolve()
         }
+        const { oldSessionId, preResetConfigOptions, snapshot } = sessionSwitch.emitSessionSwitchReset()
 
-        // 7. Success — one update-session patch.
-        // slice http-state-gaps C2: same session → existing wins (last C1-recorded value
-        // is more recent than stale load response); different session → load wins + quota reset.
-        const loadedConfigOptions = (
-          Array.isArray(result.configOptions) ? result.configOptions : []
-        ) as SessionConfigOption[]
-        const isSameSession = opts.sessionId === oldSessionId
-        const mergedConfigOptions = isSameSession
-          ? loadedConfigOptions.map((opt) => {
-              const existing = preResetConfigOptions.find((e) => e.id === opt.id)
-              return existing !== undefined ? existing : opt
-            })
-          : loadedConfigOptions
-        const baseChanges = {
-          turnState: "idle" as const,
-          lastTurnError: null,
-          ...(mergedConfigOptions.length > 0 ? { configOptions: mergedConfigOptions } : {}),
-        }
-        const updatePatch: Patch = {
-          op: "update-session",
-          version: currentState.version + 1,
-          changes: isSameSession ? baseChanges : { ...baseChanges, quota: null },
-        }
-        currentState = applyPatch(currentState, updatePatch)
-        emitPatches([updatePatch])
-        // slice http-state-gaps C3: the generation already advanced at entry (above).
-        startQuotaFetch(opts.sessionId)
-        return { sessionId: opts.sessionId, version: currentState.version }
-      } catch (err) {
-        sessionSwitch.rollbackSessionSwitch(oldSessionId, snapshot)
-        throw err
-      }
-    },
+        // 4. Flip sessionId BEFORE the await — otherwise the step-5 filter would
+        //    drop the new session's replay (arriving during the await; streamHistory
+        //    runs inside the CLI's loadSession handler) and let in old-session tails.
+        currentState = { ...currentState, sessionId: opts.sessionId }
 
-    async cancel(sessionId: string) {
-      if (disposed) throw new Error("SessionHost disposed")
-      const turn = turnLifecycle.turnSeq // מסמן, ❌ לא מקדם
-      turnLifecycle.cancelledTurn = turn
-      try {
-        await client.cancel(sessionId)
-      } catch {
-        // best-effort — תואם ל-local
-      }
-      if (turn === turnLifecycle.turnSeq) {
-        emitTurnEnd(applyTurnEnd(currentState), {
-          stopReason: "cancelled",
-          contextUsage: currentState.contextUsage,
-          acpSessionId: currentState.sessionId,
-        }) // אותה גדר בדיוק כמו ב-prompt
-        maybeScheduleCloseOnTurnEnd()
+        // 6.
+        try {
+          const result = await client.loadSession({
+            ...opts,
+            mcpServers: opts.mcpServers ?? [],
+          })
+          const isSameSession = opts.sessionId === oldSessionId
+          const mergedConfigOptions = configOptionsAfterLoad(
+            result?.configOptions,
+            isSameSession ? preResetConfigOptions : undefined,
+          )
+          applySessionChanges({
+            turnState: "idle",
+            lastTurnError: null,
+            ...(mergedConfigOptions.length > 0 ? { configOptions: mergedConfigOptions } : {}),
+            ...(isSameSession ? {} : { quota: null }),
+          })
+          publishResponseModes(handleUpdate, opts.sessionId, result?.modes)
+          // slice http-state-gaps C3: the generation already advanced at entry (above).
+          startQuotaFetch(opts.sessionId)
+          return { sessionId: opts.sessionId, version: currentState.version }
+        } catch (err) {
+          sessionSwitch.rollbackSessionSwitch(oldSessionId, snapshot)
+          throw err
+        }
+      } finally {
+        activeSessionSwitches--
       }
     },
 
@@ -936,15 +816,7 @@ export async function createSessionHostFromConnection(
       const configOptions = Array.isArray(result?.configOptions)
         ? (result.configOptions as SessionConfigOption[])
         : null
-      if (configOptions !== null) {
-        const patch: Patch = {
-          op: "update-session",
-          version: currentState.version + 1,
-          changes: { configOptions },
-        }
-        currentState = applyPatch(currentState, patch)
-        emitPatches([patch])
-      }
+      if (configOptions !== null) applySessionChanges({ configOptions })
     },
 
     async extMethod(

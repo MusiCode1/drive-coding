@@ -8,9 +8,14 @@
 
 import {
   createInitialSessionState,
+  messageWireByteSize,
   type Patch,
+  reduce,
   type SessionState,
+  selectRange,
   serializeFrame,
+  snapshotPayload,
+  updateFrame,
 } from "@drive-coding/core/session"
 import { type IntentFrame, toWireFrames } from "@drive-coding/core/session/testing"
 import { splitIntoSentences } from "@drive-coding/core/voice/sentence-boundary"
@@ -24,7 +29,13 @@ import { tick } from "svelte"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AudioPlaylist } from "$lib/engines/audio-playlist.svelte"
 import type { AudioSink } from "$lib/engines/audio-sink"
-import { RemoteSessionView } from "$lib/session/remote-session-view.js"
+import { createRemoteSessionView } from "$lib/session/create-session-view.js"
+import type { RemoteSessionView } from "$lib/session/remote-session-view.js"
+import {
+  historyTailResponse,
+  metaSnapshotFrame,
+  withHistoryTail,
+} from "./__fixtures__/meta-history-fetch"
 import { AgentSession } from "./agent-session.svelte.js"
 import { Settings } from "./settings.svelte"
 import { Speaker } from "./speaker.svelte"
@@ -228,12 +239,21 @@ async function flushEffects(rounds = 8): Promise<void> {
   await new Promise<void>((r) => setTimeout(r, 0))
 }
 
+function wrapMetaFetch(
+  fullState: SessionState,
+  frameSets: IntentFrame[][],
+  opts?: { keepOpenLast?: boolean },
+): (url: string, init?: RequestInit) => Promise<Response> {
+  const base = makeMockFetch(frameSets, opts)
+  return withHistoryTail("http://be.local", fullState, base, { history: "omit" })
+}
+
 function createQuietHarness(
   frames: IntentFrame[],
   mockFetch?: (url: string, init?: RequestInit) => Promise<Response>,
 ): QuietHarness {
   const fetchImpl = mockFetch ?? makeMockFetch([frames])
-  const view = new RemoteSessionView("agent-quiet", "http://be.local", {
+  const view = createRemoteSessionView("agent-quiet", "http://be.local", {
     _fetch: fetchImpl,
     _sleep: noSleep,
   })
@@ -460,4 +480,237 @@ describe("replay-quiet harness", () => {
     expect(harness.enqueueCount()).toBe(RECONNECT_ENQUEUE_BASELINE)
     harness.destroy()
   })
+})
+
+describe("replay-quiet meta path", () => {
+  it("meta א — tail from /history must not enqueue", async () => {
+    const fullState = makeSnapshot({
+      version: 505,
+      messages: [historicalMessage()],
+      turnState: "idle",
+      nextMessageSeq: 1,
+      nextSegmentSeq: 8,
+    })
+    const opening = metaSnapshotFrame(fullState)
+    const mockFetch = wrapMetaFetch(fullState, [
+      [{ event: "snapshot", data: opening.data as string }],
+    ])
+    const harness = createQuietHarness([], mockFetch)
+
+    await harness.view.connect()
+    await flushEffects(16)
+
+    expect(harness.enqueueCount()).toBe(0)
+    harness.destroy()
+  })
+
+  it("meta ד — second meta attach does not re-enqueue tail", async () => {
+    const fullState = makeSnapshot({
+      version: 505,
+      messages: [historicalMessage()],
+      turnState: "idle",
+    })
+    const opening = metaSnapshotFrame(fullState)
+    const frame = [{ event: "snapshot", data: opening.data as string }]
+    const mockFetch = () => wrapMetaFetch(fullState, [frame])
+
+    const harness1 = createQuietHarness([], mockFetch())
+    await harness1.view.connect()
+    await flushEffects(16)
+    harness1.destroy()
+
+    const harness2 = createQuietHarness([], mockFetch())
+    await harness2.view.connect()
+    await flushEffects(16)
+    expect(harness2.enqueueCount()).toBe(0)
+    harness2.destroy()
+  })
+
+  it("keeps a visible tail and the prepended history quiet", async () => {
+    const older = historicalMessage()
+    const newest = { ...older, id: "m_1", messageId: "newest" }
+    const fullState = makeSnapshot({ version: 505, messages: [older, newest] })
+    const opening = metaSnapshotFrame(fullState)
+    const base = makeMockFetch([[{ event: "snapshot", data: opening.data }]])
+    const harness = createQuietHarness([], async (url, init) => {
+      const { pathname, searchParams } = new URL(url)
+      if (pathname.endsWith("/history")) {
+        const range = searchParams.has("tail")
+          ? { tail: true as const, maxBytes: 1 }
+          : { before: Number(searchParams.get("before")), maxBytes: 1 }
+        return jsonResponse(snapshotPayload(fullState, undefined, { range }))
+      }
+      return base(url, init)
+    })
+    try {
+      await harness.view.connect()
+      await flushEffects()
+      expect(harness.agent.bubbles).toHaveLength(1)
+      expect(harness.enqueueCount()).toBe(0)
+      await harness.view.history.loadOlder()
+      await flushEffects()
+      expect(harness.agent.bubbles.map(({ id }) => id)).toEqual(["m_0", "m_1"])
+      expect(harness.enqueueCount()).toBe(0)
+    } finally {
+      harness.destroy()
+    }
+  })
+
+  it("shows a tool from earlier history with the status received during its GET", async () => {
+    let state = reduce(makeSnapshot(), {
+      sessionUpdate: "tool_call",
+      toolCallId: "earlier-tool",
+      title: "Earlier tool",
+      status: "in_progress",
+    }).state
+    state = reduce(state, {
+      sessionUpdate: "user_message",
+      messageId: "visible",
+      content: { type: "text", text: "Visible tail" },
+    }).state
+    const completed = reduce(state, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "earlier-tool",
+      status: "completed",
+    })
+    const patch = completed.patches[0]
+    if (!patch) throw new Error("Missing tool status patch")
+    const live = updateFrame(completed.state, patch, "meta")
+    if (!live) throw new Error("Missing tool status update")
+    const opening = metaSnapshotFrame(state)
+    const pending = Promise.withResolvers<Response>()
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+    const encoder = new TextEncoder()
+    const harness = createQuietHarness([], async (url) => {
+      const { pathname, searchParams } = new URL(url)
+      if (pathname.endsWith("/events")) {
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              stream = controller
+              controller.enqueue(encoder.encode(serializeFrame(opening)))
+            },
+          }),
+        )
+      }
+      if (searchParams.has("before")) return pending.promise
+      return jsonResponse(snapshotPayload(state, undefined, { range: { tail: true, maxBytes: 1 } }))
+    })
+    try {
+      await harness.view.connect()
+      const loading = harness.view.history.loadOlder()
+      await vi.waitFor(() => expect(harness.view.history.loadingOlder).toBe(true))
+      stream?.enqueue(encoder.encode(serializeFrame(live)))
+      await vi.waitFor(() => expect(harness.view.state.version).toBe(completed.state.version))
+      pending.resolve(
+        jsonResponse(snapshotPayload(state, undefined, { range: { before: 1, maxBytes: 1 } })),
+      )
+      await loading
+      await vi.waitFor(() => {
+        const first = harness.agent.bubbles[0]
+        expect(first?.kind === "tool" && first.toolCall.status).toBe("completed")
+      })
+    } finally {
+      harness.destroy()
+    }
+  })
+
+  it.each([false, true])(
+    "speaks only reconnect additions within the same session (replacement=%s)",
+    async (replacement) => {
+      const first = makeSnapshot({
+        version: 200,
+        messages: [historicalMessage(1)],
+        turnState: "responding",
+      })
+      const next = makeSnapshot({
+        sessionId: replacement ? "replacement" : first.sessionId,
+        version: 201,
+        messages: [
+          historicalMessage(1),
+          {
+            id: "m_1",
+            role: "assistant",
+            messageId: "new-response",
+            segments: [{ id: "s_8", text: "A new sentence is ready to hear after reconnect." }],
+          },
+        ],
+        turnState: "responding",
+      })
+      let requests = 0
+      const base = makeMockFetch(
+        [first, next].map((state) => [{ event: "snapshot", data: metaSnapshotFrame(state).data }]),
+      )
+      const harness = createQuietHarness([], async (url, init) => {
+        if (new URL(url).pathname.endsWith("/history"))
+          return jsonResponse(historyTailResponse(requests++ === 0 ? first : next))
+        return base(url, init)
+      })
+      try {
+        await harness.view.connect()
+        await vi.waitFor(() => expect(harness.agent.bubbles).toHaveLength(2))
+        await flushEffects(16)
+        expect(harness.enqueueCount()).toBe(replacement ? 0 : 1)
+      } finally {
+        harness.destroy()
+      }
+    },
+  )
+
+  it("meta — oversized session tail marks hasMore (HistoryEdge signal)", () => {
+    const fullState = makeSnapshot({
+      version: 20,
+      messages: Array.from({ length: 48 }, (_, i) => ({
+        id: `m_${i}`,
+        role: "assistant" as const,
+        messageId: `p-${i}`,
+        segments: [{ id: `s_${i}`, text: "x".repeat(8_000) }],
+      })),
+      turnState: "idle",
+      nextMessageSeq: 48,
+      nextSegmentSeq: 48,
+    })
+    const sized = selectRange(fullState, { tail: true, maxBytes: 262_144 }, messageWireByteSize)
+    expect(sized.ok && sized.page?.hasMore).toBe(true)
+    const tail = historyTailResponse(fullState)
+    expect(tail.page?.hasMore).toBe(true)
+  })
+})
+
+it("prepends silently and preserves the existing tool narration", async () => {
+  const seed = makeSnapshot({ messages: [historicalMessage()], nextMessageSeq: 1 })
+  const state = reduce(seed, {
+    sessionUpdate: "tool_call",
+    toolCallId: "visible-tool",
+    title: "Visible tool",
+    status: "completed",
+  }).state
+  const opening = metaSnapshotFrame(state)
+  const base = makeMockFetch([[{ event: "snapshot", data: opening.data }]])
+  const harness = createQuietHarness([], async (url, init) => {
+    const { pathname, searchParams } = new URL(url)
+    if (!pathname.endsWith("/history")) return base(url, init)
+    const range = searchParams.has("before")
+      ? { before: 1, maxBytes: 1 }
+      : { tail: true as const, maxBytes: 1 }
+    return jsonResponse(snapshotPayload(state, undefined, { range }))
+  })
+  try {
+    await harness.view.connect()
+    await flushEffects()
+    const existing = harness.agent.bubbles[0]
+    if (existing?.kind !== "tool") throw new Error("Missing tail tool")
+    existing.toolCall.narration = "Existing narration"
+    const epoch = harness.agent.historyEpoch
+    const enqueues = harness.enqueueCount()
+    await harness.view.history.loadOlder()
+    await flushEffects()
+    expect(harness.agent.bubbles.map(({ id }) => id)).toEqual(["m_0", "m_1"])
+    const tool = harness.agent.bubbles[1]
+    expect(tool?.kind === "tool" && tool.toolCall.narration).toBe("Existing narration")
+    expect(harness.agent.historyEpoch).toBe(epoch + 1)
+    expect(harness.enqueueCount()).toBe(enqueues)
+  } finally {
+    harness.destroy()
+  }
 })

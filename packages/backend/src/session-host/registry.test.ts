@@ -16,7 +16,7 @@ import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { AcpClient } from "@drive-coding/provider/client"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ConnectionRegistry } from "../acp/connection-registry.js"
+import type { ConnectionRegistry, ConnectionRow } from "../acp/connection-registry.js"
 import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import { buildAgentMcpServers } from "../agent-identity.js"
 import { setSelfBaseUrlForTests } from "../instances.js"
@@ -83,10 +83,14 @@ function makeMockConnectionRegistry(
   conn?: ProviderConnection,
   attached = false,
   touchState = makeTouchState(),
-  initialVia: "ws" | "http" = "http",
 ): ConnectionRegistry {
-  const rows = new Map<string, { via: "ws" | "http"; lastSeenAt: number }>()
-  if (attached) rows.set("mock", { via: initialVia, lastSeenAt: touchState.get() ?? Date.now() })
+  const rows = new Map<string, ConnectionRow>()
+  if (attached) {
+    rows.set("mock", {
+      via: "http",
+      lastSeenAt: touchState.get() ?? Date.now(),
+    })
+  }
 
   return {
     connect: vi.fn(),
@@ -95,8 +99,8 @@ function makeMockConnectionRegistry(
     getCharter: vi.fn().mockReturnValue(undefined),
     consumeCharter: vi.fn().mockReturnValue(undefined),
     list: vi.fn().mockReturnValue([]),
-    addConnection: vi.fn((_id, cid, via, stream) => {
-      rows.set(cid, { via, lastSeenAt: Date.now(), ...(stream !== undefined ? { stream } : {}) })
+    addConnection: vi.fn<ConnectionRegistry["addConnection"]>((_id, cid, via, stream) => {
+      rows.set(cid, { via, lastSeenAt: Date.now(), stream })
     }),
     removeConnection: vi.fn((_id, cid) => {
       rows.delete(cid)
@@ -117,29 +121,29 @@ function makeMockConnectionRegistry(
         .filter(([, r]) => r.via === "http")
         .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt })),
     ),
+    listViewerRows: vi.fn(() =>
+      [...rows.entries()]
+        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
+    ),
     isAttached: vi.fn(() => rows.size > 0),
     getEpoch: vi.fn().mockReturnValue(0),
-    isOwnedByWs: vi.fn().mockReturnValue(false),
     getRuntimeInfo: vi.fn().mockReturnValue(null),
     getCliKind: vi.fn().mockReturnValue("opencode"),
     close: vi.fn().mockResolvedValue(undefined),
     onCrash: vi.fn(() => () => {}),
-    setWsSocketChecker: vi.fn(),
   } as unknown as ConnectionRegistry
 }
 
 function makeStatefulConnReg(conn: ProviderConnection) {
-  const rows = new Map<
-    string,
-    { via: "ws" | "http"; lastSeenAt: number; stream?: ReadableStream }
-  >()
+  const rows = new Map<string, ConnectionRow>()
   let epoch = 0
-  const addConnection = vi.fn((_id: string, cid: string, via: "ws" | "http", stream?: ReadableStream) => {
-    const hadHttp = [...rows.values()].some((r) => r.via === "http")
-    rows.set(cid, { via, lastSeenAt: Date.now(), ...(stream !== undefined ? { stream } : {}) })
-    if (via === "http" && !hadHttp) epoch++
-    if (via === "ws") epoch++
-  })
+  const addConnection = vi.fn<ConnectionRegistry["addConnection"]>(
+    (_id, cid, via, stream) => {
+      const hadViewer = rows.size > 0
+      rows.set(cid, { via, lastSeenAt: Date.now(), stream: stream ?? rows.get(cid)?.stream })
+      if (!hadViewer) epoch++
+    },
+  )
   const removeConnection = vi.fn((_id: string, cid: string) => {
     rows.delete(cid)
   })
@@ -160,6 +164,10 @@ function makeStatefulConnReg(conn: ProviderConnection) {
           lastSeenAt: r.lastSeenAt,
           stream: r.stream,
         })),
+    ),
+    listViewerRows: vi.fn(() =>
+      [...rows.entries()]
+        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
     ),
     touchConnection: vi.fn((_id: string, cid: string) => {
       const row = rows.get(cid)
@@ -182,6 +190,7 @@ function makeMockHost(sessionId: string | null = null): ExtendedSessionHost {
     newSession: vi.fn().mockResolvedValue({ sessionId: "s1" }),
     loadSession: vi.fn().mockResolvedValue({ sessionId: "s1" }),
     cancel: vi.fn().mockResolvedValue(undefined),
+    cancelActiveTurn: () => "no-active-turn",
     setMode: vi.fn().mockResolvedValue(undefined),
     setConfigOption: vi.fn().mockResolvedValue(undefined),
     setSessionModel: vi.fn().mockResolvedValue(undefined),
@@ -493,7 +502,7 @@ describe("AgentSessionRegistry", () => {
         })
 
         await registry.getOrCreateHost("agent-1")
-        expect(registry.isHeld("agent-1")).toBe(true)
+        expect(registry.getHost("agent-1")).toBeDefined()
 
         await vi.advanceTimersByTimeAsync(300)
 
@@ -541,43 +550,6 @@ describe("AgentSessionRegistry", () => {
 
         expect(connectionRegistry.removeConnection).not.toHaveBeenCalled()
         expect(broadcaster.close).not.toHaveBeenCalled()
-      } finally {
-        vi.useRealTimers()
-      }
-    })
-
-    // 🔴 DoD 7 — slice liveness C1 §2.1: הסויפ המאוחד **לעולם לא** מפנה בעלי-WS.
-    // גם אם ה-WS לא דיווח 200ש׳ (lastSeen פקוע) — ה-WS הוא סימן-החיים של עצמו
-    // (sweep של סוקטים ב-ws-agent.ts, תפקיד נפרד). בלי בדיקת-התעבורה המפורשת
-    // (getConnectionCount().via !== "http") הטסט הזה היה נכשל — touchConnection אגנוסטי גרם
-    // ל-getLastSeenAt להחזיר מספר גם ל-WS. (mutant 21ב).
-    // 🔴 slice ttl-ownership: mutated — same replacement as the two tests above.
-    it("🔴 sweep does NOT evict a WS owner even with a stale stamp", async () => {
-      vi.useFakeTimers()
-      try {
-        const conn = makeMockConnection()
-        const touchState = makeTouchState(Date.now() - 10_000) // פקוע
-        // attached=false ⇒ יצירת ה-host מותרת; owner={via:"ws"} ⇒ הסויפ חייב לדלג
-        // על בעל-ה-WS הזה (הבדיקה המפורשת של התעבורה, §2.1).
-        const connectionRegistry = makeMockConnectionRegistry(conn, true, touchState, "ws")
-        const mockHost = makeMockHost()
-        const broadcaster = makeMockBroadcaster()
-
-        const registry = createAgentSessionRegistry({
-          connectionRegistry,
-          _createHostFn: vi.fn().mockResolvedValue(mockHost),
-          _createBroadcasterFn: vi.fn().mockReturnValue(broadcaster),
-          _httpOwnerTtlMs: 100,
-          _httpSweepMs: 20,
-        })
-
-        await registry.getOrCreateHost("agent-1")
-
-        await vi.advanceTimersByTimeAsync(300)
-
-        expect(connectionRegistry.removeConnection).not.toHaveBeenCalled()
-        expect(broadcaster.close).not.toHaveBeenCalled()
-        expect(registry.getHost("agent-1")).toBe(mockHost)
       } finally {
         vi.useRealTimers()
       }
@@ -1256,90 +1228,20 @@ describe("AgentSessionRegistry", () => {
     })
   })
 
-  // ─── slice remote-warm-reconnect C2: guard host→WS ─────────────────────────
+  it("creates a host normally when the agent is not attached (regression)", async () => {
+    const conn = makeMockConnection()
+    const connectionRegistry = makeMockConnectionRegistry(conn, /* attached */ false)
+    const mockHost = makeMockHost()
 
-  describe("attached-agent refusal (slice remote-warm-reconnect C2)", () => {
-    it("refuses to create a host for a WS-owned agent (WS holds the wire) — reason:'ws-owned'", async () => {
-      const conn = makeMockConnection()
-      const connectionRegistry = makeMockConnectionRegistry(conn, /* attached */ false)
-      ;(connectionRegistry.isOwnedByWs as ReturnType<typeof vi.fn>).mockReturnValue(true)
-      const createHostFn = vi.fn().mockResolvedValue(makeMockHost())
-
-      const registry = createAgentSessionRegistry({
-        connectionRegistry,
-        _createHostFn: createHostFn,
-        _createBroadcasterFn: vi.fn().mockReturnValue(makeMockBroadcaster()),
-      })
-
-      const result = await registry.getOrCreateHost("agent-1")
-
-      // slice host-result-reason C1: no evictionController injected here — the
-      // final ("no takeover possible") ws-owned reason, mapped to 404 by callers.
-      expect(result).toEqual({ ok: false, reason: "ws-owned" })
-      expect(createHostFn).not.toHaveBeenCalled() // host לא נוצר בכלל
-      expect(registry.getHost("agent-1")).toBeUndefined()
+    const registry = createAgentSessionRegistry({
+      connectionRegistry,
+      _createHostFn: vi.fn().mockResolvedValue(mockHost),
+      _createBroadcasterFn: vi.fn().mockReturnValue(makeMockBroadcaster()),
     })
 
-    it("creates a host normally when the agent is not attached (regression)", async () => {
-      const conn = makeMockConnection()
-      const connectionRegistry = makeMockConnectionRegistry(conn, /* attached */ false)
-      const mockHost = makeMockHost()
+    const result = await registry.getOrCreateHost("agent-1")
 
-      const registry = createAgentSessionRegistry({
-        connectionRegistry,
-        _createHostFn: vi.fn().mockResolvedValue(mockHost),
-        _createBroadcasterFn: vi.fn().mockReturnValue(makeMockBroadcaster()),
-      })
-
-      const result = await registry.getOrCreateHost("agent-1")
-
-      expect(unwrap(result).host).toBe(mockHost)
-    })
-  })
-
-  // ─── slice host-result-reason C1: evict-timeout is TRANSIENT, distinct from ws-owned ───
-
-  describe("evict-timeout (slice host-result-reason C1)", () => {
-    it("evictAndWait rejecting → {ok:false, reason:'evict-timeout'} (NOT ws-owned, NOT 404-equivalent)", async () => {
-      const conn = makeMockConnection()
-      const connectionRegistry = makeMockConnectionRegistry(conn, /* attached */ false)
-      ;(connectionRegistry.isOwnedByWs as ReturnType<typeof vi.fn>).mockReturnValue(true)
-      const createHostFn = vi.fn().mockResolvedValue(makeMockHost())
-      const evictAndWait = vi.fn().mockRejectedValue(new Error("evict timed out"))
-
-      const registry = createAgentSessionRegistry({
-        connectionRegistry,
-        _createHostFn: createHostFn,
-        _createBroadcasterFn: vi.fn().mockReturnValue(makeMockBroadcaster()),
-        evictionController: { evictAndWait },
-      })
-
-      const result = await registry.getOrCreateHost("agent-1")
-
-      expect(result).toEqual({ ok: false, reason: "evict-timeout" })
-      expect(evictAndWait).toHaveBeenCalledWith("agent-1", 4409)
-      expect(createHostFn).not.toHaveBeenCalled() // never got past the failed eviction
-    })
-
-    it("evictAndWait resolving → HTTP takeover proceeds normally (regression: injecting the controller does not break the happy path)", async () => {
-      const conn = makeMockConnection()
-      const connectionRegistry = makeMockConnectionRegistry(conn, /* attached */ false)
-      ;(connectionRegistry.isOwnedByWs as ReturnType<typeof vi.fn>).mockReturnValue(true)
-      const mockHost = makeMockHost()
-      const evictAndWait = vi.fn().mockResolvedValue(undefined)
-
-      const registry = createAgentSessionRegistry({
-        connectionRegistry,
-        _createHostFn: vi.fn().mockResolvedValue(mockHost),
-        _createBroadcasterFn: vi.fn().mockReturnValue(makeMockBroadcaster()),
-        evictionController: { evictAndWait },
-      })
-
-      const result = await registry.getOrCreateHost("agent-1")
-
-      expect(evictAndWait).toHaveBeenCalledWith("agent-1", 4409)
-      expect(unwrap(result).host).toBe(mockHost)
-    })
+    expect(unwrap(result).host).toBe(mockHost)
   })
 
   // ─── slice remote-warm-reconnect C2b: liveness (אין hosts יתומים) ──────────
@@ -1363,7 +1265,7 @@ describe("AgentSessionRegistry", () => {
       // ה-connection מת (crash/DELETE) — connectionRegistry.get מחזיר undefined
       ;(connectionRegistry.get as ReturnType<typeof vi.fn>).mockReturnValue(undefined)
 
-      // slice host-result-reason C1: FINAL — reason:"conn-dead", never evict-timeout
+      // slice host-result-reason C1: The saved host no longer has a connection.
       await expect(registry.getOrCreateHost("agent-1")).resolves.toEqual({
         ok: false,
         reason: "conn-dead",
@@ -1437,7 +1339,7 @@ describe("AgentSessionRegistry", () => {
       expect(clearAllSpy).toHaveBeenCalledWith("test-agent")
     })
 
-    it("unregisterHost always clears connections (ws owner too)", () => {
+    it("unregisterHost always clears connections for a WS viewer", () => {
       const conn = makeMockConnection()
       const connectionRegistry = makeMockConnectionRegistry(conn)
       const clearAllSpy = connectionRegistry.clearAllConnections as ReturnType<typeof vi.fn>
@@ -1474,65 +1376,6 @@ describe("AgentSessionRegistry", () => {
 // ─── slice handoff-foundations C3: reservation + rollback ─────────────────────
 
 describe("AgentSessionRegistry — reservation + rollback (handoff-foundations C3)", () => {
-  // DoD 7: isHeld returns true during the creation window (in-flight)
-  it("isHeld returns true while getOrCreateHost is in-flight (creation window)", async () => {
-    const conn = makeMockConnection()
-    const connectionRegistry = makeMockConnectionRegistry(conn)
-    const mockHost = makeMockHost(null)
-    // Delay host creation so we can check isHeld during the window
-    let resolveCreate!: () => void
-    const createHostFn = vi.fn().mockImplementation(() => {
-      return new Promise((resolve) => {
-        resolveCreate = () => resolve(mockHost)
-      })
-    })
-
-    const registry = createAgentSessionRegistry({
-      connectionRegistry,
-      _createHostFn: createHostFn,
-      _createBroadcasterFn: vi.fn().mockReturnValue(makeMockBroadcaster()),
-    })
-
-    // Start creation — don't await yet
-    const createPromise = registry.getOrCreateHost("agent-1")
-
-    // Flush microtasks so the promise is in-flight
-    await Promise.resolve()
-
-    // isHeld must be true during the creation window
-    expect(registry.isHeld("agent-1")).toBe(true)
-
-    // Complete creation
-    resolveCreate!()
-    await createPromise
-
-    // After creation, isHeld is still true (host is in the map now)
-    expect(registry.isHeld("agent-1")).toBe(true)
-  })
-
-  it("isHeld returns false for an unknown agentId", () => {
-    const registry = createAgentSessionRegistry({
-      connectionRegistry: makeMockConnectionRegistry(),
-    })
-    expect(registry.isHeld("unknown")).toBe(false)
-  })
-
-  it("isHeld returns false after unregisterHost", async () => {
-    const conn = makeMockConnection()
-    const connectionRegistry = makeMockConnectionRegistry(conn)
-    const registry = createAgentSessionRegistry({
-      connectionRegistry,
-      _createHostFn: vi.fn().mockResolvedValue(makeMockHost()),
-      _createBroadcasterFn: vi.fn().mockReturnValue(makeMockBroadcaster()),
-    })
-
-    await registry.getOrCreateHost("agent-1")
-    expect(registry.isHeld("agent-1")).toBe(true)
-
-    registry.unregisterHost("agent-1")
-    expect(registry.isHeld("agent-1")).toBe(false)
-  })
-
   // DoD 8: rollback calls host.dispose() on newSession failure
   it("rollback calls host.dispose() when newSession fails (not just inFlight cleanup)", async () => {
     const conn = makeMockConnection()
@@ -1545,9 +1388,10 @@ describe("AgentSessionRegistry — reservation + rollback (handoff-foundations C
 
     const disposeSpy = mockHost.dispose as ReturnType<typeof vi.fn>
 
+    const createHostFn = vi.fn().mockResolvedValue(mockHost)
     const registry = createAgentSessionRegistry({
       connectionRegistry,
-      _createHostFn: vi.fn().mockResolvedValue(mockHost),
+      _createHostFn: createHostFn,
       _createBroadcasterFn: vi.fn().mockReturnValue(makeMockBroadcaster()),
     })
 
@@ -1556,9 +1400,12 @@ describe("AgentSessionRegistry — reservation + rollback (handoff-foundations C
     // The host was disposed — crash subscription removed, patches terminated
     expect(disposeSpy).toHaveBeenCalledTimes(1)
 
-    // isHeld is false — the reservation was cleaned up
-    expect(registry.isHeld("agent-1")).toBe(false)
     expect(registry.getHost("agent-1")).toBeUndefined()
+
+    // The rejected creation no longer occupies the reservation.
+    expect(createHostFn).toHaveBeenCalledTimes(1)
+    await expect(registry.getOrCreateHost("agent-1")).rejects.toThrow("newSession failed")
+    expect(createHostFn).toHaveBeenCalledTimes(2)
   })
 
   // DoD 9: inFlight still works — two concurrent callers create exactly one host

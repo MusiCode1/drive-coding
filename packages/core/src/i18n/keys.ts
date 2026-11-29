@@ -50,6 +50,12 @@ export type MessageKey =
   | "chat.prompt.placeholder"
   | "chat.send"
   | "chat.disconnect"
+  | "chat.history.edge.label"
+  | "chat.history.loadOlder"
+  | "chat.history.loadingOlder"
+  | "chat.history.start"
+  | "chat.history.error"
+  | "chat.history.retry"
   | "chat.audioToggle"
   // ─── voice picker ─── (slice 9 — voice selection)
   | "chat.voicePicker.label"
@@ -162,9 +168,6 @@ export type MessageKey =
   | "record.status.idle"
   | "record.send"
   | "record.placeholder"
-  | "record.reconnect"
-  | "record.reconnecting"
-  | "record.reconnectAttempt"
   // ─── live ─── (slice live-ears)
   | "live.toggle.open"
   | "live.toggle.close"
@@ -257,8 +260,6 @@ export type MessageKey =
   | "connect.agents.killConfirm"
   | "connect.agents.inUse"
   // ─── reconnect-ws-takeover Commit 2 ─── (panel takeover-affordance)
-  | "connect.agents.takeOver"
-  | "connect.agents.takeOverConfirm"
   | "connect.agents.noSession"
   // ─── agent-busy-indicator ─── (slice agent-busy-indicator)
   | "connect.agents.working"
@@ -343,11 +344,6 @@ export type MessageKey =
   | "session.scopePolicy.note"
   | "session.leaveRunning" // תווית כפתור "צא — השאר רץ" (חדש)
   | "session.closeSession" // title כפתור הכיבוי-המלא (Power) — מבדיל מ-leaveRunning
-  | "session.leaveWarning.title"
-  | "session.leaveWarning.body" // "הריצה תיעצר ברגע שתגיע בקשת-הרשאה..."
-  | "session.leaveWarning.confirm"
-  | "session.leaveWarning.cancel"
-  | "session.leaveWarning.dontShowAgain"
   // ─── playbackControls ─── (slice B1-controls-ui)
   | "playbackControls.stopRun"
   | "playbackControls.stopRun.thinking"
@@ -489,7 +485,6 @@ export type MessageKey =
   | "authGuidance.envVar.setLabel"
   | "authGuidance.envVar.linkLabel"
   // ─── reconnect takeover ─── (slice reconnect-ws-takeover)
-  | "session.openedElsewhere"
   // ─── reconnect-ws-takeover Commit 3 ─── (טבעת-חיבור פר-סשן, ActiveProcessesPanel)
   | "connect.agents.connected"
   | "connect.agents.disconnected"
@@ -519,10 +514,6 @@ export type MessageKey =
   | "sessionUrl.notFound.title"
   | "sessionUrl.notFound.body"
   | "sessionUrl.notFound.back"
-  | "sessionUrl.takeover.title"
-  | "sessionUrl.takeover.body"
-  | "sessionUrl.takeover.confirm"
-  | "sessionUrl.takeover.cancel"
   | "sessionUrl.busy.title"
   | "sessionUrl.busy.body"
   | "sessionUrl.busy.back"
@@ -536,6 +527,7 @@ export type MessageKey =
   | "connect.cwd.combo.loadError"
   // ─── tool output (tool-render-fidelity) ───
   | "chat.tool.output.exitCode"
+  | "chat.tool.output.truncatedHead"
   | "chat.tool.output.stderr"
   | "chat.tool.output.empty"
   // ─── notifications ─── (slice notify-local)
@@ -631,10 +623,13 @@ export type MessageKey =
   | "scopePrompt.target"
   | "scopePrompt.action"
   | "scopePrompt.watched"
+  | "scopePrompt.watchedAgentPendingCreation"
   | "scopePrompt.subscribeGrant"
   | "scopePrompt.messageGrant"
   | "scopePrompt.allowAlways"
   | "scopePrompt.verb.subscribe"
+  | "scopePrompt.unsubscribeGrant"
+  | "scopePrompt.verb.unsubscribe"
   | "scopePrompt.verb.detach"
   | "scopePrompt.verb.close"
   | "scopePrompt.verb.patch"
