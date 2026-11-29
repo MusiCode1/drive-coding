@@ -4,6 +4,7 @@
  */
 import { join } from "node:path"
 import { spawnSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import {
   canonicalUuid,
   handleHelperRequest,
@@ -111,7 +112,7 @@ async function main(): Promise<void> {
   }
 
   const lockFile = join(LOCK_DIR(), `${agentId}.lock`)
-  const res = spawnSync("/usr/bin/flock", ["-x", lockFile, process.execPath, import.meta.path, "--locked"], {
+  const res = spawnSync("/usr/bin/flock", ["-x", lockFile, process.execPath, fileURLToPath(import.meta.url), "--locked"], {
     encoding: "utf8",
     input: `${body}\n`,
   })

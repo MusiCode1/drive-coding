@@ -109,12 +109,7 @@ async function handleLaunch(req: LaunchReq, env: NodeJS.ProcessEnv): Promise<Lau
   const probe = await probeAgentSocket(socket)
   const decision = decideAfterProbe(probe, req.intent)
 
-  if (req.intent === "attachOnly") {
-    if (decision.action === "attached") return ownershipAttach(req.agentId, env)
-    if (decision.action === "gone") return { ok: true, outcome: "gone" }
-    return { ok: false, error: decision.reason }
-  }
-
+  if (decision.action === "gone") return { ok: true, outcome: "gone" }
   if (decision.action === "attached") return ownershipAttach(req.agentId, env)
   if (decision.action === "failed") return { ok: false, error: decision.reason }
 
