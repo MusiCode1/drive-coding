@@ -11,22 +11,20 @@ import { createServer, type Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { decodePing, encodePong } from "@drive-coding/acp-wire"
-import { afterEach, describe, expect, it } from "vitest"
 import {
   agentSocketPath,
+  deploymentDir,
+  deploymentName,
+  ensureDeploymentDir,
   listAgentSockets,
   MAX_SOCKET_PATH,
   probeAgentSocket,
   readAgentMeta,
   SocketPathTooLongError,
+  snapshotPathIn,
   writeAgentMeta,
 } from "@drive-coding/agent-runtime/sockets"
-import {
-  deploymentDir,
-  deploymentName,
-  ensureDeploymentDir,
-  snapshotPathIn,
-} from "@drive-coding/agent-runtime/sockets"
+import { afterEach, describe, expect, it } from "vitest"
 import { getStateDir } from "../src/paths.js"
 
 const dirs: string[] = []
