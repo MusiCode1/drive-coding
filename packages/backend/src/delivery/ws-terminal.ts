@@ -194,7 +194,7 @@ export function createTerminalWsHandler(deps: {
     const shellEnv = buildMinimalShellEnv(deps.env, rec.cwd)
     const attachCommand = tmuxAttachCmd(socketPath, session)
 
-    function startDisplay(): void {
+    const startDisplay = (): void => {
       try {
         const terminal = new Bun.Terminal({
           cols,
