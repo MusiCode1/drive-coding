@@ -20,7 +20,9 @@ context="$(mktemp -d "${TMPDIR:-/tmp}/dc-split-image.XXXXXXXX")"
 project="dc-split-${context##*.}"
 project="${project,,}"
 export DC_SPLIT_IMAGE="${project}:local"
-compose=(docker compose -p "${project}" -f "${deploy}/compose-split.yaml")
+revision="$(git rev-parse --verify HEAD)"
+archived_deploy="${context}/source/deploy/container/agent-runtime"
+compose=(docker compose -p "${project}" -f "${archived_deploy}/compose-split.yaml")
 
 cleanup() {
   "${compose[@]}" down --volumes >/dev/null 2>&1 || true
@@ -30,14 +32,17 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir "${context}/source" "${context}/manifests"
-git -c tar.umask=0022 archive HEAD | tar -x -C "${context}/source"
-git -c tar.umask=0022 archive HEAD package.json bun.lock bunfig.toml vendor 'packages/*/package.json' |
+git -c tar.umask=0022 archive "${revision}" | tar -x -C "${context}/source"
+git -c tar.umask=0022 archive "${revision}" package.json bun.lock bunfig.toml vendor 'packages/*/package.json' |
   tar -x -C "${context}/manifests"
 cp -- "$(command -v bun)" "${context}/bun"
-docker build -f "${deploy}/Containerfile.split" -t "${DC_SPLIT_IMAGE}" "${context}"
+printf 'Split acceptance revision %s\n' "${revision}"
+docker build -f "${archived_deploy}/Containerfile.split" -t "${DC_SPLIT_IMAGE}" "${context}"
 "${compose[@]}" up -d
-if ! bun packages/backend/tests/split-compose-e2e.mjs "${deploy}/compose-split.yaml" "${project}"; then
+ln -s "${root}/node_modules" "${context}/source/node_modules"
+if ! bun "${context}/source/packages/backend/tests/split-compose-e2e.mjs" "${archived_deploy}/compose-split.yaml" "${project}"; then
   "${compose[@]}" logs --tail 60
   "${compose[@]}" exec -T dc-split-agents journalctl -u dc-launcher --no-pager -n 40 || true
+  "${compose[@]}" exec -T dc-split-agents journalctl -u 'dc-agent@*' --no-pager -n 40 || true
   exit 1
 fi

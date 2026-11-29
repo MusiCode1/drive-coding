@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { type } from "arktype"
+import { CANONICAL_AGENT_UUID } from "../client/launch-credential.js"
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const INVOCATION = /^[0-9a-f]{32}$/i
 
 const StartSchema = type({
@@ -28,8 +28,7 @@ export type HelperDeps = {
 export type HelperResponse = { ok: true; invocationId: string } | { ok: false; error: string }
 
 export function canonicalUuid(agentId: string): string | undefined {
-  if (!UUID.test(agentId)) return undefined
-  return agentId.toLowerCase()
+  return CANONICAL_AGENT_UUID.test(agentId) ? agentId : undefined
 }
 
 function canonicalInvocation(id: string): string | undefined {
@@ -107,12 +106,11 @@ function handleStart(agentId: string, deps: HelperDeps): HelperResponse {
   return { ok: true, invocationId: canon }
 }
 
-function handleStop(
-  agentId: string,
-  invocationId: string,
-  deps: HelperDeps,
-): HelperResponse {
+function handleStop(agentId: string, invocationId: string, deps: HelperDeps): HelperResponse {
   const unit = unitName(agentId)
+  const state = deps.systemctlShow(unit, "ActiveState")
+  if (state === "error") return { ok: false, error: "unit state unavailable" }
+  if (state === "inactive" || state === "failed") return { ok: true, invocationId }
   const active = deps.systemctlShow(unit, "InvocationID")
   if (active === "error") return { ok: false, error: "unit state unavailable" }
   const activeCanon = canonicalInvocation(active)

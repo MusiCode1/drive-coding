@@ -27,9 +27,11 @@ async function checkMcp(servers) {
     requestInit: { headers },
   }))
   try {
-    checkpoint = "MCP identity response"
-    const response = await client.callTool({ name: "session_whoami" })
+    checkpoint = "MCP identity request"
+    const response = await client.callTool({ name: "session_whoami", arguments: {} })
+    checkpoint = "MCP identity tool result"
     assert(!response.isError)
+    checkpoint = "MCP agent id"
     assert.equal(JSON.parse(response.content[0].text).agent, agentId)
     checkpoint = "fixture proof file"
     await writeFile(`/shared/acp/${agentId}.fixture.json`, JSON.stringify({

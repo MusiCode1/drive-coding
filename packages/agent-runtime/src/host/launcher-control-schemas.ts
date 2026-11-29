@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from "node:path"
 import { CLI_KINDS } from "@drive-coding/core"
 import { type } from "arktype"
 import {
+  CANONICAL_AGENT_UUID,
   CREDENTIAL_FORWARDED_ENV,
   LaunchCredentialSchema,
   scrubCredentialForwardedEnv,
@@ -16,12 +17,12 @@ const PingSchema = type({ op: "'ping'" })
 
 const StopSchema = type({
   op: "'stop'",
-  agentId: "string.uuid",
+  agentId: CANONICAL_AGENT_UUID,
 })
 
 const LaunchFields = type({
   op: "'launch'",
-  agentId: "string.uuid",
+  agentId: CANONICAL_AGENT_UUID,
   cliKind: "string >= 1",
   cwd: "string >= 1",
   "modelOverride?": "string | null",
@@ -34,7 +35,15 @@ export type ParsedControl =
   | { op: "stop"; agentId: string }
   | ({ op: "launch" } & typeof LaunchCredentialSchema.infer)
 
-const launchKeys = new Set(["op", "agentId", "cliKind", "cwd", "modelOverride", "intent", "agentEnv"])
+const launchKeys = new Set([
+  "op",
+  "agentId",
+  "cliKind",
+  "cwd",
+  "modelOverride",
+  "intent",
+  "agentEnv",
+])
 
 export function parseControlRequest(raw: unknown): ParsedControl | { error: string } {
   if (typeof raw !== "object" || raw === null) return { error: "invalid request" }
@@ -61,7 +70,8 @@ export function parseControlRequest(raw: unknown): ParsedControl | { error: stri
     if (p instanceof type.errors) return { error: "invalid launch" }
     const cliOk = (CLI_KINDS as readonly string[]).includes(p.cliKind)
     if (!cliOk) return { error: "unsupported cli" }
-    const cred = LaunchCredentialSchema(p)
+    const { op: _op, ...parameters } = p
+    const cred = LaunchCredentialSchema(parameters)
     if (cred instanceof type.errors) return { error: "invalid launch credential" }
     return {
       op: "launch",
@@ -76,7 +86,9 @@ export function parseControlRequest(raw: unknown): ParsedControl | { error: stri
   return { error: "unknown op" }
 }
 
-export function buildSpawnerForwardedEnv(env: NodeJS.ProcessEnv): Record<string, string> | undefined {
+export function buildSpawnerForwardedEnv(
+  env: NodeJS.ProcessEnv,
+): Record<string, string> | undefined {
   const forwarded: Record<string, string> = {}
   for (const key of CREDENTIAL_FORWARDED_ENV) {
     const value = env[key]
@@ -109,7 +121,9 @@ export function assertCwdUnderRoots(cwd: string, roots: readonly string[]): stri
   return "cwd outside allowed roots"
 }
 
-export function assertAgentEnvSize(agentEnv: Record<string, string> | undefined): string | undefined {
+export function assertAgentEnvSize(
+  agentEnv: Record<string, string> | undefined,
+): string | undefined {
   if (agentEnv === undefined) return undefined
   const size = encodeSidecarAgentEnv(agentEnv).length
   if (size > SIDECAR_LAUNCH_ENV_LIMIT) return "agent env too large"

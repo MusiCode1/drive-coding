@@ -7,24 +7,10 @@
  */
 
 import { loopbackBaseUrl, type UrlConfig } from "./delivery/public-url.js"
-import { isSplitAgentDeployment, splitChildBaseUrl } from "./split-child-url.js"
+import { splitChildBaseUrl } from "./split-child-url.js"
 
+export { isSplitAgentDeployment } from "./split-child-url.js"
 export type { UrlConfig }
-export { isSplitAgentDeployment }
-
-const LOOPBACK_IN_CHILD_OUTPUT = /(?:^|\/\/)(?:127\.0\.0\.1|localhost)(?::|\/|$)/i
-
-/** Policy gate: child-facing strings must not contain loopback hosts in split mode. */
-export function assertNoLoopbackInChildOutput(
-  value: string,
-  label: string,
-  env: NodeJS.ProcessEnv = process.env,
-): void {
-  if (!isSplitAgentDeployment(env)) return
-  if (LOOPBACK_IN_CHILD_OUTPUT.test(value)) {
-    throw new Error(`${label} must not contain loopback in split deployment: ${value}`)
-  }
-}
 
 /**
  * Base URL injected into child env, MCP wiring, prompts, and surface text.

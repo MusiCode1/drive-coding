@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { handleHelperRequest, type HelperDeps, type HelperResponse } from "../src/host/dc-agent-helper-core.js"
+import {
+  type HelperDeps,
+  type HelperResponse,
+  handleHelperRequest,
+} from "../src/host/dc-agent-helper-core.js"
 
 function deps(overrides: Partial<HelperDeps> & Pick<HelperDeps, "systemctlShow">): HelperDeps {
   return {
@@ -74,5 +78,18 @@ describe("dc-agent-helper-core", () => {
       }),
     )
     expect(res).toEqual({ ok: true, invocationId: inv })
+  })
+
+  it("stops idempotently after the unit has already exited", () => {
+    const result = handleHelperRequest(
+      { action: "stop", agentId, invocationId: inv },
+      deps({
+        systemctlShow: () => "inactive",
+        systemctlStop: () => {
+          throw new Error("an inactive unit needs no stop job")
+        },
+      }),
+    )
+    expect(result).toEqual({ ok: true, invocationId: inv })
   })
 })

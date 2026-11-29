@@ -1,17 +1,17 @@
-import { afterEach, describe, expect, it } from "vitest"
-import { setSelfBaseUrlForTests } from "../src/instances.js"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
-  assertNoLoopbackInChildOutput,
   buildChildBaseEnvFromConfig,
   isSplitAgentDeployment,
   resolveChildAgentBaseUrl,
 } from "../src/child-agent-base.js"
+import { getSelfBaseUrl, setSelfBaseUrlForTests } from "../src/instances.js"
 
 const urlConfig = { host: "127.0.0.1", port: 4000 }
 
 describe("child-agent-base (split gates)", () => {
   afterEach(() => {
     setSelfBaseUrlForTests(undefined)
+    vi.unstubAllEnvs()
   })
 
   it("embedded mode allows loopback from listen URL", () => {
@@ -42,17 +42,23 @@ describe("child-agent-base (split gates)", () => {
     }
     expect(isSplitAgentDeployment(env)).toBe(true)
     const envOut = buildChildBaseEnvFromConfig(urlConfig, env)
-    expect(envOut.DRIVE_CODING_BASE).toBe("http://be.test:4000")
-    expect(() => assertNoLoopbackInChildOutput(envOut.DC_BASE, "DC_BASE", env)).not.toThrow()
+    expect(envOut).toEqual({
+      DRIVE_CODING_BASE: env.AGENT_CHILD_BASE_URL,
+      DC_BASE: env.AGENT_CHILD_BASE_URL,
+    })
+    vi.stubEnv("AGENT_LAUNCHER_SOCKET", env.AGENT_LAUNCHER_SOCKET)
+    vi.stubEnv("AGENT_CHILD_BASE_URL", env.AGENT_CHILD_BASE_URL)
+    expect(getSelfBaseUrl()).toBe(env.AGENT_CHILD_BASE_URL)
   })
 
-  it("negative control: gate fails when loopback is injected into child output", () => {
+  it("rejects loopback in both env and MCP builders when configured", () => {
     const env = {
       AGENT_LAUNCHER_SOCKET: "/run/dc/ctl.sock",
-      AGENT_CHILD_BASE_URL: "http://be.test:4000",
+      AGENT_CHILD_BASE_URL: "http://localhost:4000",
     }
-    expect(() =>
-      assertNoLoopbackInChildOutput("http://localhost:4000/api/mcp", "mcp url", env),
-    ).toThrow(/loopback/)
+    expect(() => buildChildBaseEnvFromConfig(urlConfig, env)).toThrow(/loopback/)
+    vi.stubEnv("AGENT_LAUNCHER_SOCKET", env.AGENT_LAUNCHER_SOCKET)
+    vi.stubEnv("AGENT_CHILD_BASE_URL", env.AGENT_CHILD_BASE_URL)
+    expect(() => getSelfBaseUrl()).toThrow(/loopback/)
   })
 })

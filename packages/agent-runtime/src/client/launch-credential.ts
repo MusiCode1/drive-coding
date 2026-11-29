@@ -8,6 +8,9 @@ export const TEMPLATE_PROTECTED_ENV_KEYS = new Set([
   "XDG_CONFIG_HOME",
 ])
 
+export const CANONICAL_AGENT_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
 /** Identity-independent env forwarded inside the launch credential (split mode). */
 export const CREDENTIAL_FORWARDED_ENV = [
   "CLI_SPECS_FILE",
@@ -20,7 +23,8 @@ export const CREDENTIAL_FORWARDED_ENV = [
 ] as const
 
 export const LaunchCredentialSchema = type({
-  agentId: "string.uuid",
+  "+": "reject",
+  agentId: CANONICAL_AGENT_UUID,
   cliKind: "string >= 1",
   cwd: "string >= 1",
   "modelOverride?": "string | null",
