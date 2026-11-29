@@ -14,8 +14,6 @@
  * prop `depth` — מונע recursion runaway ב-Task-בתוך-Task (SubagentBubble מעביר depth+1;
  * מעבר ל-MAX_NEST_DEPTH מרונדר Task מקונן כ-ToolBubble שטוח, בלי transcript מקונן).
  *
- * ─── slice/bubble-alignment-rail (Commit 2) — BubbleRow wraps entire switch ───
- *
  * ─── slice codex-voice-poc — voice-conversation messages (`bubble.voice`) take their own
  *     placement and render as VoiceSpeechBubble / VoiceHandoffBubble ───
  */
@@ -35,7 +33,13 @@ import VoiceSpeechBubble from "./bubbles/VoiceSpeechBubble.svelte"
 
 const MAX_NEST_DEPTH = 1
 
-let { bubble, depth = 0 }: { bubble: Bubble; depth?: number } = $props()
+let {
+  bubble,
+  depth = 0,
+}: {
+  bubble: Bubble
+  depth?: number
+} = $props()
 const placement = $derived(
   bubble.voice
     ? voicePlacement(bubble.voice)
@@ -43,7 +47,7 @@ const placement = $derived(
 )
 </script>
 
-<BubbleRow side={placement.side} avatar={placement.avatar}>
+<BubbleRow side={placement.side} avatar={placement.avatar} historyBubbleId={depth === 0 ? bubble.id : undefined}>
   {#if bubble.kind === "user" && bubble.voice?.kind === "handoff"}
     <VoiceHandoffBubble {bubble} />
   {:else if (bubble.kind === "user" || bubble.kind === "message") && bubble.voice?.kind === "speech"}

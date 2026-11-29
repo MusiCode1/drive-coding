@@ -12,7 +12,7 @@
  * ─── slice chat-virtualization (Commit 1) ───
  * החלפת {#each} ב-<Virtualizer scrollRef={bridge.scrollEl}>.
  * gap-5 עבר ל-pb-5 פר-item (נמדד כחלק מגובה ה-item).
- * startMargin=80 תואם את ה-pt-20 (80px) של .chat-scroll.
+ * The virtualizer's start margin includes the scroll padding and history edge.
  * {#if chatScroll.scrollEl} מונע mount לפני שה-scrollEl קיים.
  */
 import { Virtualizer, type VirtualizerHandle } from "virtua/svelte"
@@ -21,6 +21,9 @@ import BubbleRenderer from "./BubbleRenderer.svelte"
 import ActivityGroupBubble from "./bubbles/ActivityGroupBubble.svelte"
 import { groupActivityRuns } from "./bubbles/activity-groups"
 import ElicitationDialog from "./ElicitationDialog.svelte"
+import HistoryEdge from "./HistoryEdge.svelte"
+import { HISTORY_START_MARGIN } from "./history-edge"
+import { createHistoryScroll } from "./history-scroll"
 import PermissionRequestBlock from "./PermissionRequestBlock.svelte"
 import PlanChecklist from "./PlanChecklist.svelte"
 import StatusBubble from "./StatusBubble.svelte"
@@ -33,27 +36,40 @@ const chatScroll = getChatScroll()
 const items = $derived(groupActivityRuns(session.renderBubbles, settings.compactActivity))
 
 let handle = $state<VirtualizerHandle | undefined>(undefined)
+const historyScroll = createHistoryScroll(
+  () => items,
+  () => chatScroll.scrollEl,
+  () => handle,
+)
 
 // פרסם handle ל-bridge — ChatBubbles הוא owner ה-Virtualizer
 $effect(() => {
   chatScroll.handle = handle ?? null
+  return session.history.observeOlder(historyScroll)
 })
 </script>
 
+<HistoryEdge history={session.history} hasBubbles={session.renderBubbles.length > 0} />
 {#if chatScroll.scrollEl}
   <Virtualizer
     bind:this={handle}
     scrollRef={chatScroll.scrollEl}
     data={items}
     getKey={(it) => it.key}
-    startMargin={80}
+    startMargin={HISTORY_START_MARGIN}
+    shift={session.history.shiftNext}
   >
     {#snippet children(item)}
       <div class="pb-5">
         {#if item.kind === "single"}
           <BubbleRenderer bubble={item.bubble} />
         {:else}
-          <ActivityGroupBubble bubbles={item.bubbles} allBubbles={session.renderBubbles} />
+          <ActivityGroupBubble
+            bubbles={item.bubbles}
+            allBubbles={session.renderBubbles}
+            open={historyScroll.isOpen(item.key)}
+            onToggle={(open) => historyScroll.setOpen(item.key, open)}
+          />
         {/if}
       </div>
     {/snippet}

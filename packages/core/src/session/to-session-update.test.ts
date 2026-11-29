@@ -12,6 +12,7 @@
 
 import { describe, expect, it } from "vitest"
 import { A1_TS, CONVERSATION } from "./__testing__/conversation.js"
+import { applyPatch } from "./apply-patch.js"
 import { reduce } from "./reduce.js"
 import {
   findMessageIndex,
@@ -19,7 +20,7 @@ import {
   stateToSessionUpdates,
   type WireSessionUpdate,
 } from "./to-session-update.js"
-import type { SessionState } from "./types.js"
+import type { Patch, SessionState } from "./types.js"
 import { createInitialSessionState } from "./types.js"
 
 const mk = (): SessionState => createInitialSessionState({ sessionId: "s-1" })
@@ -60,6 +61,44 @@ function meaningful(s: SessionState) {
     ),
   }
 }
+
+describe("session reset", () => {
+  const empty: Extract<Patch, { op: "reset" }> = {
+    version: 1,
+    op: "reset",
+    messages: [],
+    nextMessageSeq: 0,
+    nextSegmentSeq: 0,
+  }
+
+  it("restores carried updates and clears them on an ordinary reset", () => {
+    const original = play([{ sessionUpdate: "plan", entries: [] }])
+    const reset = { ...empty, carried: original.carried ?? [] }
+    expect(original.carried).toHaveLength(1)
+    expect(applyPatch(mk(), reset).carried).toEqual(original.carried)
+    expect(applyPatch(original, empty).carried).toEqual([])
+  })
+
+  it("replays a reset with content, including session metadata", () => {
+    const original = play([...CONVERSATION, { sessionUpdate: "plan", entries: [] }])
+    const reset = {
+      ...empty,
+      messages: original.messages,
+      nextMessageSeq: original.nextMessageSeq,
+      nextSegmentSeq: original.nextSegmentSeq,
+      carried: original.carried ?? [],
+    }
+    const receiver = play([
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "partial replay" } },
+    ])
+    const restored = play(patchToSessionUpdates(original, reset), receiver)
+    expect(meaningful(restored)).toEqual(meaningful(original))
+  })
+
+  it("encodes an empty reset as a single control update", () => {
+    expect(patchToSessionUpdates(mk(), empty)).toEqual([{ sessionUpdate: "_drive/reset" }])
+  })
+})
 
 describe("snapshot round-trip — nothing may vanish", () => {
   it("state → updates → state reproduces every meaningful field", () => {
@@ -215,6 +254,35 @@ describe("snapshot round-trip — nothing may vanish", () => {
 })
 
 describe("patch → session/update", () => {
+  it("round-trips available modes in live updates and in the snapshot", () => {
+    const previous = {
+      currentModeId: "previous",
+      availableModes: [{ id: "previous", name: "Previous" }],
+    }
+    const availableModes = [
+      { id: "default", name: "Default" },
+      { id: "other", name: "Other" },
+    ]
+    const initial = { ...mk(), modes: previous }
+    const { state, patches } = reduce(initial, {
+      sessionUpdate: "current_mode_update",
+      currentModeId: "default",
+      _meta: { "_drive/availableModes": availableModes },
+    })
+    const expected = { currentModeId: "default", availableModes }
+    expect(state.modes).toEqual(expected)
+    expect(
+      play(
+        patches.flatMap((patch) => patchToSessionUpdates(state, patch)),
+        initial,
+      ).modes,
+    ).toEqual(expected)
+    expect(replay(stateToSessionUpdates(state)).modes).toEqual(expected)
+    expect(
+      reduce(state, { sessionUpdate: "current_mode_update", currentModeId: "other" }).state.modes,
+    ).toEqual({ ...expected, currentModeId: "other" })
+  })
+
   it("update-session splits into one canonical frame per field", () => {
     const s = mk()
     const updates = patchToSessionUpdates(s, {

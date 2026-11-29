@@ -16,7 +16,13 @@ import { Hono } from "hono"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as readProcessRssMod from "../adapters/read-process-rss.js"
 import { AGENT_ID_HEADER, DRIVE_CODING_AGENT_ID_ENV } from "../agent-identity.js"
-import { issueToken, SCOPE_HEADER } from "../agent-scope.js"
+import {
+  issueToken,
+  recordAllowAlwaysGrant,
+  recordReplyGrant,
+  resetAllowAlwaysGrantsForTests,
+  SCOPE_HEADER,
+} from "../agent-scope.js"
 import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import type { AgentOrchestrator } from "../app/agent-orchestrator.js"
 import { setSelfBaseUrlForTests } from "../instances.js"
@@ -44,6 +50,7 @@ type HostStub = {
     }>
   }
   prompt: ReturnType<typeof vi.fn>
+  cancelActiveTurn: ReturnType<typeof vi.fn>
   setConfigOption: ReturnType<typeof vi.fn>
 }
 
@@ -52,7 +59,6 @@ function makeStubSessionRegistry(): AgentSessionRegistry & { hosts: Map<string, 
   return {
     hosts,
     getHost: vi.fn((id: string) => hosts.get(id)),
-    isHeld: vi.fn((id: string) => hosts.has(id)),
     getOrCreateHost: vi.fn(async (id: string) => {
       let host = hosts.get(id)
       if (!host) {
@@ -85,6 +91,9 @@ function makeStubSessionRegistry(): AgentSessionRegistry & { hosts: Map<string, 
             messages: [],
           },
           prompt: vi.fn(),
+          cancelActiveTurn: vi.fn(() =>
+            created.state.turnState === "idle" ? "no-active-turn" : "cancel-requested",
+          ),
           setConfigOption: vi.fn(async () => {}),
         }
         created.prompt = vi.fn(async (_sid: string, content: string) => {
@@ -142,12 +151,13 @@ function makeOrchestrator(registry: AgentRegistry): AgentOrchestrator {
   }
 }
 
-function makeApp(opts?: { mcpHttp?: string }) {
+function makeApp(opts?: { mcpHttp?: string; sidecar?: string }) {
   // Hermetic: without this, displayName comes from the machine's ~/.config/drive-coding/cli-specs.jsonc
   // (measured 18/11/2026: a configured machine returned its own display name and failed the test).
   const env: NodeJS.ProcessEnv = {
     CLI_SPECS_FILE: "/nonexistent/drive-coding-test/cli-specs.jsonc",
   }
+  env.AGENT_SIDECAR = opts?.sidecar
   if (opts?.mcpHttp !== undefined) env.MCP_HTTP = opts.mcpHttp
   const app = new Hono()
   const registry = createInMemoryAgentRegistry()
@@ -226,6 +236,8 @@ describe("POST /api/mcp (slice session-bus-mcp C0)", () => {
     expect(instructions).toContain("configOptions")
     expect(instructions).toContain("session_whoami")
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "agent_cancel",
+      "agent_unsubscribe",
       "docs_get",
       "session_close",
       "session_field_delete",
@@ -238,6 +250,31 @@ describe("POST /api/mcp (slice session-bus-mcp C0)", () => {
       "session_subscribe",
       "session_surface",
       "session_whoami",
+    ])
+    expect(instructions).toContain("agent_cancel")
+    const cancelTool = tools.find((t) => t.name === "agent_cancel")
+    expect(cancelTool?.inputSchema).toMatchObject({
+      type: "object",
+      required: ["agentId"],
+      additionalProperties: false,
+      properties: { agentId: { type: "string", minLength: 1 } },
+    })
+    expect(Object.keys(cancelTool?.inputSchema.properties ?? {})).toEqual(["agentId"])
+    expect(instructions).toContain("agent_unsubscribe")
+    expect(instructions).not.toContain("session_unsubscribe")
+    const unsubscribeTool = tools.find((t) => t.name === "agent_unsubscribe")
+    expect(unsubscribeTool?.inputSchema).toMatchObject({
+      type: "object",
+      required: ["agentId"],
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", minLength: 1 },
+        subscriberAgentId: { type: "string", minLength: 1 },
+      },
+    })
+    expect(Object.keys(unsubscribeTool?.inputSchema.properties ?? {}).sort()).toEqual([
+      "agentId",
+      "subscriberAgentId",
     ])
     const openTool = tools.find((t) => t.name === "session_open")
     const schema = openTool?.inputSchema as { properties?: { cli?: { description?: string } } }
@@ -309,6 +346,64 @@ describe("POST /api/mcp (slice session-bus-mcp C0)", () => {
   })
 })
 
+describe("session_open rollback after spawn", () => {
+  it.each([
+    { mode: "host unavailable", cause: "session host did not start: not-found" },
+    { mode: "timeout", cause: "session did not come up within 30s" },
+    { mode: "host throws", cause: "handshake failed" },
+    { mode: "record remains", cause: "handshake failed", status: "Agent close failed" },
+    { mode: "close throws", cause: "handshake failed", status: "Agent close failed" },
+    { mode: "lookup throws", cause: "handshake failed", status: "Agent close status unknown" },
+  ])("keeps the original error and verifies rollback ($mode)", async ({ mode, cause, status }) => {
+    const { app, registry, orchestrator, agentSessionRegistry } = makeApp()
+    const client = await connectClient(app)
+    const close = vi.mocked(orchestrator.deleteAndKill)
+    let id = ""
+    let now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    vi.mocked(agentSessionRegistry.getOrCreateHost).mockImplementation(async (agentId) => {
+      id = agentId
+      if (mode === "host unavailable") return { ok: false, reason: "not-found" }
+      if (mode === "timeout") {
+        // Advance the polling clock only when the waiter looks up the host.
+        vi.mocked(agentSessionRegistry.getHost).mockImplementationOnce(() => {
+          now += 31_000
+          return undefined
+        })
+        return { ok: true, entry: {} as never }
+      }
+      throw new Error(cause)
+    })
+    if (mode === "record remains") close.mockResolvedValueOnce(undefined)
+    if (mode === "close throws") close.mockRejectedValueOnce(new Error("close unavailable"))
+    if (mode === "lookup throws") {
+      vi.spyOn(registry, "get").mockRejectedValueOnce(new Error("lookup unavailable"))
+    }
+
+    try {
+      const result = await client.callTool({
+        name: "session_open",
+        arguments: { cli: "cursor", cwd: process.cwd() },
+      })
+      expect(isToolError(result)).toBe(true)
+      expect(id).not.toBe("")
+      expect(close).toHaveBeenCalledExactlyOnceWith(id)
+      expect(toolText(result)).toContain(cause)
+      expect(toolText(result)).toContain(status ?? "Agent removed")
+      expect(toolText(result)).toContain(`agent=${id}`)
+      if (!status) {
+        expect(toolText(result)).toContain("process termination was not verified")
+        expect(await registry.get(id)).toBeNull()
+      } else if (mode !== "lookup throws") {
+        expect(await registry.get(id)).not.toBeNull()
+      }
+    } finally {
+      clock.mockRestore()
+      await client.close()
+    }
+  })
+})
+
 describe("session_open / session_close (slice session-bus-mcp C1)", () => {
   it("session_open maps cli→cliKind, waits for sessionId, returns url", async () => {
     const { app, orchestrator } = makeApp()
@@ -352,6 +447,29 @@ describe("session_open / session_close (slice session-bus-mcp C1)", () => {
         permissionPolicy: "allow_once",
       }),
     )
+  })
+
+  it("counts the MCP base and parent against the sidecar env limit before creating an agent", async () => {
+    const { app, orchestrator, registry } = makeApp({ sidecar: "cursor" })
+    const client = await connectClient(app)
+    try {
+      const result = await client.callTool({
+        name: "session_open",
+        arguments: {
+          cli: "cursor",
+          cwd: "/tmp",
+          env: { PADDING: "x".repeat(46_000) },
+          base: "http://127.0.0.1:4000",
+          parent: "synthetic-parent",
+        },
+      })
+      expect(isToolError(result)).toBe(true)
+      expect(toolText(result)).toMatch(/^agent env too large: \d+ > 61440 \(encoded\)$/)
+      expect(orchestrator.createAndSpawn).not.toHaveBeenCalled()
+      expect(await registry.list()).toEqual([])
+    } finally {
+      await client.close()
+    }
   })
 
   it("session_open passes env and parent through to createAndSpawn", async () => {
@@ -933,6 +1051,7 @@ describe("session_whoami (slice mcp-whoami)", () => {
         messages: [],
       },
       prompt: vi.fn(),
+      cancelActiveTurn: vi.fn(() => "no-active-turn"),
       setConfigOption: vi.fn(),
     })
     const client = await connectClient(app, { [AGENT_ID_HEADER]: child.id })
@@ -1275,4 +1394,105 @@ describe("scoped envelope MCP integration", () => {
       await client.close()
     }
   })
+})
+
+describe("agent_cancel binding", () => {
+  afterEach(() => {
+    resetScopePolicyForTests()
+    resetAllowAlwaysGrantsForTests()
+  })
+
+  it("rejects bad input and the old tool name before looking up any host", async () => {
+    const { app, registry, agentSessionRegistry } = makeApp()
+    const { id: agentId } = await registry.create({ cwd: "/fixture", cliKind: "claude" })
+    const client = await connectClient(app)
+    try {
+      for (const args of [
+        {},
+        { agentId: "" },
+        { agent: agentId },
+        { agentId, agent: agentId },
+        { agentId, subscriber: agentId },
+        { agentId, force: true },
+      ]) {
+        const result = await client.callTool({ name: "agent_cancel", arguments: args })
+        expect(isToolError(result), JSON.stringify(args)).toBe(true)
+      }
+      const legacy = await client.callTool({
+        name: "session_cancel",
+        arguments: { agentId },
+      })
+      expect(isToolError(legacy)).toBe(true)
+      expect(agentSessionRegistry.getHost).not.toHaveBeenCalled()
+      expect(agentSessionRegistry.getOrCreateHost).not.toHaveBeenCalled()
+    } finally {
+      await client.close()
+    }
+  })
+
+  it("reports a missing agent and returns a no-op for a registered agent with no host or an idle host", async () => {
+    const { app, registry, agentSessionRegistry } = makeApp()
+    const { id: agentId } = await registry.create({ cwd: "/fixture", cliKind: "claude" })
+    const client = await connectClient(app)
+    const call = (id: string) =>
+      client.callTool({ name: "agent_cancel", arguments: { agentId: id } })
+    const noOp = { ok: true, agentId, outcome: "no-active-turn" }
+    try {
+      const missing = await call(crypto.randomUUID())
+      expect(isToolError(missing)).toBe(true)
+      expect(toolText(missing)).toBe("agent not found")
+      expect(agentSessionRegistry.getHost).not.toHaveBeenCalled()
+      expect(JSON.parse(toolText(await call(agentId)))).toEqual(noOp)
+      expect(agentSessionRegistry.getOrCreateHost).not.toHaveBeenCalled()
+      await agentSessionRegistry.getOrCreateHost(agentId)
+      vi.mocked(agentSessionRegistry.getOrCreateHost).mockClear()
+      expect(JSON.parse(toolText(await call(agentId)))).toEqual(noOp)
+      expect(agentSessionRegistry.hosts.get(agentId)?.cancelActiveTurn).toHaveBeenCalledOnce()
+      expect(agentSessionRegistry.getOrCreateHost).not.toHaveBeenCalled()
+    } finally {
+      await client.close()
+    }
+  })
+
+  it.each(["permanent send grant", "reply grant"])(
+    "uses message scope before host lookup and accepts a %s",
+    async (grant) => {
+      const { app, registry, agentSessionRegistry } = makeApp()
+      const caller = await registry.create({ cwd: "/fixture", cliKind: "claude" })
+      const target = await registry.create({ cwd: "/fixture", cliKind: "claude" })
+      await agentSessionRegistry.getOrCreateHost(target.id)
+      vi.mocked(agentSessionRegistry.getOrCreateHost).mockClear()
+      const host = agentSessionRegistry.hosts.get(target.id)
+      if (!host) throw new Error("Target host fixture did not start")
+      host.state.turnState = "responding"
+      setScopePolicyOverride({ message: "deny", update: "allow", close: "deny" })
+      const client = await connectClient(app, { [SCOPE_HEADER]: issueToken(caller.id) })
+      const call = () =>
+        client.callTool({ name: "agent_cancel", arguments: { agentId: target.id } })
+      try {
+        const denied = await call()
+        expect(isToolError(denied)).toBe(true)
+        expect(toolText(denied)).toContain("scope-denied")
+        expect(agentSessionRegistry.getHost).not.toHaveBeenCalled()
+        expect(host.cancelActiveTurn).not.toHaveBeenCalled()
+        expect(host.state.turnState).toBe("responding")
+
+        if (grant === "permanent send grant") {
+          recordAllowAlwaysGrant(caller.id, target.id, "send")
+        } else {
+          recordReplyGrant(caller.id, target.id)
+        }
+        expect(JSON.parse(toolText(await call()))).toEqual({
+          ok: true,
+          agentId: target.id,
+          outcome: "cancel-requested",
+        })
+        expect(agentSessionRegistry.getHost).toHaveBeenCalledExactlyOnceWith(target.id)
+        expect(host.cancelActiveTurn).toHaveBeenCalledOnce()
+        expect(agentSessionRegistry.getOrCreateHost).not.toHaveBeenCalled()
+      } finally {
+        await client.close()
+      }
+    },
+  )
 })

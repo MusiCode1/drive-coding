@@ -11,14 +11,14 @@ import { env } from "$env/dynamic/public"
 import { listAgents } from "$lib/adapters/agents-api"
 import { readSessionTransport } from "$lib/session/session-transport-read"
 import { pickSessionHost } from "$lib/session/session-url"
-import type { ManualTitleInput } from "$lib/view-models/agent-session-manual-title"
 import type { AgentSession } from "$lib/view-models/agent-session.svelte"
+import type { ManualTitleInput } from "$lib/view-models/agent-session-manual-title"
 import { formatAcpError } from "$lib/view-models/format-acp-error"
 import type { Settings } from "$lib/view-models/settings.svelte"
+import { openSessionCold } from "./open-session-cold.js"
+import { connectionFailed } from "./session-connection.js"
 
-export type OpenSessionOutcome = "connected" | "not-found" | "needs-takeover" | "error"
-
-const OWNED_AGENT_KEY = "dc.ownedAgentId"
+export type OpenSessionOutcome = "connected" | "not-found" | "busy" | "error"
 
 export function sessionAttachExtras(agent: AgentPublic): ManualTitleInput {
   const out: ManualTitleInput = {}
@@ -31,18 +31,13 @@ export function sessionAttachExtras(agent: AgentPublic): ManualTitleInput {
   return out
 }
 
-function connectionFailed(session: AgentSession): boolean {
-  return session.status !== "connected" || session.error !== null
-}
-
 export async function openSessionUrl(params: {
   cliKind: string
   sessionId: string
   session: AgentSession
   settings: Settings
-  confirmedTakeover?: boolean
 }): Promise<OpenSessionOutcome> {
-  const { cliKind, sessionId, session, settings, confirmedTakeover = false } = params
+  const { cliKind, sessionId, session, settings } = params
 
   if (
     session.sessionId === sessionId &&
@@ -52,6 +47,7 @@ export async function openSessionUrl(params: {
   }
 
   if (session.status === "connected" && session.cliKind === cliKind) {
+    if (session.turnState !== "idle") return "busy"
     await session.listSessions(true)
     if (session.sessionsCache.error !== null) return "error"
 
@@ -76,73 +72,30 @@ export async function openSessionUrl(params: {
   const agents = await listAgents()
   const pick = pickSessionHost(agents, cliKind, sessionId)
 
-  if (pick.kind === "none") return "not-found"
+  if (pick.kind === "none") return openSessionCold({ cliKind, sessionId, session, settings })
 
   const agent = pick.agent
-
-  const ownedId =
-    typeof sessionStorage !== "undefined" ? sessionStorage.getItem(OWNED_AGENT_KEY) : null
-  if (
-    agent.attached === true &&
-    agent.attachedVia === "ws" &&
-    ownedId !== agent.id &&
-    !confirmedTakeover
-  ) {
-    return "needs-takeover"
-  }
 
   const transport = readSessionTransport({
     env: env.PUBLIC_SESSION_TRANSPORT,
     stored: settings.sessionTransport,
   })
 
-  const attachSessionId = pick.kind === "exact" ? sessionId : agent.acpSessionId
-  if (!attachSessionId) return "not-found"
-
   try {
-    if (transport === "http") {
-      await session.attachRemoteToLiveAgent({
-        agentId: agent.id,
-        cwd: agent.cwd,
-        cliKind: agent.cliKind,
-        ...sessionAttachExtras(agent),
-      })
-    } else {
-      await session.attachToLiveAgent({
-        agentId: agent.id,
-        sessionId: attachSessionId,
-        cwd: agent.cwd,
-        cliKind: agent.cliKind,
-        ...sessionAttachExtras(agent),
-      })
-    }
+    await session.attachRemoteToLiveAgent({
+      agentId: agent.id,
+      cwd: agent.cwd,
+      cliKind: agent.cliKind,
+      transport,
+      ...sessionAttachExtras(agent),
+    })
   } catch (e) {
     session.error = formatAcpError(e)
     return "error"
   }
 
+  if (session.status === "disconnected" && session.sessionId === sessionId) return "connected"
   if (connectionFailed(session)) return "error"
-
-  if (pick.kind === "warm") {
-    await session.listSessions(true)
-    if (session.sessionsCache.error !== null) return "error"
-
-    const info = session.sessionsCache.sessions.find((s) => s.sessionId === sessionId)
-    if (!info) return "not-found"
-
-    try {
-      await session.switchSession({
-        sessionId,
-        cwd: info.cwd,
-        cliKind,
-        title: info.title,
-      })
-    } catch {
-      return "error"
-    }
-
-    if (connectionFailed(session)) return "error"
-  }
 
   return "connected"
 }

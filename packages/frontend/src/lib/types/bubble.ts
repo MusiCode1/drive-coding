@@ -16,6 +16,7 @@
  * `subFrames`); מה שאסור הוא להוסיף אותם אד-הוק כתחליף לחשיבה על המודל.
  */
 
+import type { ToolOutput } from "@drive-coding/core/session"
 export type Segment = {
   id: string
   text: string
@@ -94,6 +95,7 @@ export type MessageBubble = BubbleBase & {
 export type ThoughtBubble = BubbleBase & {
   kind: "thought"
   segments: ThoughtSegment[]
+  contentPlaceholders?: MessageBubble["contentPlaceholders"]
 }
 
 export type ToolContentText = { type: "text"; text: string }
@@ -147,6 +149,7 @@ export type ToolCall = {
   kind?: string
   /** פלט גולמי שהוחזר על ידי הכלי (מתוך ACP rawOutput). */
   result?: unknown
+  output?: ToolOutput
   // ─── slice 16 (ACP content) ───
   content?: ToolContent[]
   locations?: ToolLocation[]

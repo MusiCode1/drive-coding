@@ -18,7 +18,16 @@
 
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import type { Patch } from "@drive-coding/core/session"
-import { applyPatch } from "@drive-coding/core/session"
+import {
+  applyPatch,
+  createInitialSessionState,
+  patchToSessionUpdates,
+  reduce,
+  snapshotPayload,
+  TOOL_OUTPUT_META_KEY,
+  type ToolOutputRules,
+  updateFrame,
+} from "@drive-coding/core/session"
 import type { AcpClient, AcpClientCallbacks } from "@drive-coding/provider/client"
 import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { BridgeCrashInfo } from "@drive-coding/provider/spawn"
@@ -169,6 +178,7 @@ async function setup(
   elicitationTimeoutMs = 5000,
   clientOverrides: Partial<AcpClient> = {},
   connCapabilities?: unknown,
+  toolOutputRules?: ToolOutputRules,
 ) {
   const { conn, _triggerLine, _triggerCrash } = makeMockConnection(connCapabilities)
   let capturedCallbacks: AcpClientCallbacks | undefined
@@ -178,6 +188,7 @@ async function setup(
   const host = await createSessionHostFromConnection(conn, {
     permissionTimeoutMs,
     elicitationTimeoutMs,
+    toolOutputRules,
     _createAcpClient: async (transport: AcpTransport, callbacks: AcpClientCallbacks) => {
       capturedTransport = transport
       capturedCallbacks = callbacks
@@ -227,6 +238,47 @@ describe("createSessionHostFromConnection", () => {
   })
 
   describe("state updates via onUpdate", () => {
+    it("streams canonical tool output and produces the same output in the snapshot", async () => {
+      const { host, callbacks } = await setup(undefined, undefined, {}, undefined, {
+        fields: {
+          text: [{ from: "meta", key: "terminal_output_delta", path: ["data"] }],
+          exitCode: [{ from: "meta", key: "terminal_exit", path: ["exit_code"] }],
+        },
+        metaKeys: {
+          terminal_info: "replace",
+          terminal_output_delta: "append",
+          terminal_exit: "replace",
+        },
+      })
+      const toolCallId = "exec-fixture"
+      const update = { sessionUpdate: "tool_call_update", toolCallId }
+      const raw = [
+        { sessionUpdate: "tool_call", toolCallId, kind: "execute", _meta: { terminal_info: {} } },
+        { ...update, _meta: { terminal_output_delta: { data: "one\n" } } },
+        { ...update, _meta: { terminal_output_delta: { data: "two\n" } } },
+        { ...update, status: "failed", _meta: { terminal_exit: { exit_code: 3 } } },
+      ]
+      try {
+        const wire = []
+        for (const frame of raw) {
+          callbacks.onUpdate(makeSessionNotification(frame))
+          wire.push(...patchToSessionUpdates(host.state, await readOnePatch(host.patches)))
+        }
+        expect(wire[1]?._meta).toMatchObject({ [TOOL_OUTPUT_META_KEY]: { set: { text: "one\n" } } })
+        expect(wire[2]?._meta).toMatchObject({ [TOOL_OUTPUT_META_KEY]: { append: { text: "two\n" } } })
+        expect(JSON.stringify(wire)).not.toContain("terminal_output_delta")
+        const output = { text: "one\ntwo\n", exitCode: 3 }
+        expect(host.state.messages[0]).toMatchObject({ toolCall: { output } })
+        const snapshot = snapshotPayload(host.state).updates.reduce(
+          (state, frame) => reduce(state, frame).state,
+          createInitialSessionState({ sessionId: "s1" }),
+        )
+        expect(snapshot.messages[0]).toMatchObject({ toolCall: { output } })
+      } finally {
+        await host.dispose()
+      }
+    })
+
     it("session_info_update → title changes in host.state", async () => {
       const { host, conn, callbacks } = await setup()
 
@@ -1046,6 +1098,16 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
     })
   }
 
+  function endTurnIdle(callbacks: AcpClientCallbacks, sessionId: string): void {
+    callbacks.onUpdate?.(
+      notif(sessionId, {
+        sessionUpdate: "state_update",
+        state: "idle",
+        stopReason: "end_turn",
+      }),
+    )
+  }
+
   function permParams(sessionId: string): Parameters<
     NonNullable<AcpClientCallbacks["onRequestPermission"]>
   >[0] {
@@ -1093,6 +1155,8 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
     callbacks.onUpdate(chunkOf("s1", "old history"))
     expect(host.state.messages).toHaveLength(1)
     await readOnePatch(host.patches) // drain the seeded add-message
+    endTurnIdle(callbacks, "s1")
+    await drainBuffered(host.patches)
 
     const dLoad = deferred<{ sessionId: string }>()
     ;(mockClient.loadSession as ReturnType<typeof vi.fn>).mockImplementation(() => dLoad.promise)
@@ -1117,10 +1181,11 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
       op: "update-session",
       changes: { turnState: "idle", lastTurnError: null },
     })
-    expect(host.state.messages).toHaveLength(1)
+    expect(host.state.messages).toMatchObject([{ segments: [{ text: "new history" }] }])
+    expect(await drainBuffered(host.patches)).toEqual([])
   })
 
-  it("newSession warm: reset clears messages; success clears title; failure restores sessionId", async () => {
+  it("newSession warm: reset clears messages; success clears title; failure restores sessionId and transcript", async () => {
     const { host, mockClient, callbacks } = await setup()
     await host.newSession({ cwd: "/a" }) // cold → s1 (no reset patches)
 
@@ -1138,16 +1203,25 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
     expect(host.state.messages).toEqual([])
     expect(host.state.title).toBe("")
 
-    // Failure path: restore previous sessionId
+    callbacks.onUpdate(chunkOf("s-new", "retained history"))
+    const before = host.state
+    expect(before.messages).toHaveLength(1)
+    await drainBuffered(host.patches)
+
+    // Failure path: restore previous sessionId and transcript.
     ;(mockClient.newSession as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       new Error("cli newSession failed"),
     )
     await expect(host.newSession({ cwd: "/a" })).rejects.toThrow("cli newSession failed")
     expect(host.state.sessionId).toBe("s-new")
+    expect(host.state.messages).toEqual(before.messages)
+    const emitted = await drainBuffered(host.patches)
+    expect(emitted.map((patch) => patch.op)).toEqual(["reset", "reset", "update-session"])
+    expect(emitted[1]).toMatchObject({ messages: before.messages })
     expect(host.state.turnState).toBe("idle")
   })
 
-  it("turnSeq++: a turn active at switch time that ends afterwards does NOT land applyTurnEnd/lastTurnError on the new session", async () => {
+  it("turnSeq++: a turn active at newSession time that ends afterwards does NOT land applyTurnEnd/lastTurnError on the new session", async () => {
     const { host, conn, mockClient } = await setup()
     await host.newSession({ cwd: "/a" })
 
@@ -1156,11 +1230,11 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
     const promptPromise = host.prompt("s1", "in-flight turn")
     expect(host.state.turnState).toBe("waiting")
 
-    const dLoad = deferred<{ sessionId: string }>()
-    ;(mockClient.loadSession as ReturnType<typeof vi.fn>).mockImplementation(() => dLoad.promise)
-    const switchPromise = host.loadSession({ cwd: "/b", sessionId: "s2" })
+    const dNew = deferred<{ sessionId: string }>()
+    ;(mockClient.newSession as ReturnType<typeof vi.fn>).mockImplementation(() => dNew.promise)
+    const switchPromise = host.newSession({ cwd: "/b" })
 
-    dLoad.resolve({ sessionId: "s2" })
+    dNew.resolve({ sessionId: "s-new" })
     await switchPromise
     expect(host.state.turnState).toBe("idle") // from the success patch
 
@@ -1171,6 +1245,31 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
     expect(host.state.version).toBe(versionAfterSwitch) // no applyTurnEnd landed
     expect(host.state.turnState).toBe("idle")
     expect(host.state.lastTurnError).toBeNull() // the old turn's error did not land
+  })
+
+  it("rejects loading a different session during a turn without changing state or calling the client", async () => {
+    const { host, mockClient, callbacks } = await setup()
+    await host.newSession({ cwd: "/a" })
+    const pending = deferred<void>()
+    mockClient.prompt = vi.fn().mockReturnValue(pending.promise)
+    const prompt = host.prompt("s1", "in-flight turn")
+    callbacks.onUpdate(chunkOf("s1", "response started"))
+    const before = host.state
+    expect(before.turnState).toBe("responding")
+    await drainBuffered(host.patches)
+
+    try {
+      await expect(host.loadSession({ cwd: "/b", sessionId: "s2" })).rejects.toMatchObject({
+        name: "SessionBusyError",
+      })
+      expect(mockClient.loadSession).not.toHaveBeenCalled()
+      expect(host.state).toBe(before)
+      expect(await drainBuffered(host.patches)).toEqual([])
+    } finally {
+      pending.resolve(undefined)
+      await prompt
+    }
+    expect(host.state.turnState).toBe("idle")
   })
 
   it("sessionId filter: old-session updates during the await are dropped; new-session replay enters", async () => {
@@ -1319,8 +1418,16 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
   })
 
   it("failure: sessionId rolls back, a SECOND reset is emitted, versions stay monotonic (watermark simulation), and the error is rethrown", async () => {
-    const { host, conn, mockClient, callbacks } = await setup()
+    const { host, mockClient, callbacks } = await setup()
     await host.newSession({ cwd: "/a" }) // A = "s1"
+    callbacks.onUpdate(chunkOf("s1", "retained history"))
+    callbacks.onUpdate(notif("s1", { sessionUpdate: "plan", entries: [] }))
+    await drainBuffered(host.patches)
+    endTurnIdle(callbacks, "s1")
+    await drainBuffered(host.patches)
+    const before = host.state
+    expect(before.messages).toHaveLength(1)
+    expect(before.carried).toHaveLength(1)
 
     const loadError = Object.assign(new Error("session not found"), { code: -32000 })
     ;(mockClient.loadSession as ReturnType<typeof vi.fn>).mockRejectedValue(loadError)
@@ -1333,9 +1440,12 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
 
     await expect(switchPromise).rejects.toBe(loadError) // the error is rethrown
 
-    // sessionId rolled back; state emptied + idle (second reset + idle patch)
+    // Restore the snapshot and discard the partial replay.
     expect(host.state.sessionId).toBe("s1")
-    expect(host.state.messages).toEqual([])
+    expect(host.state.messages).toEqual(before.messages)
+    expect(host.state.carried).toEqual(before.carried)
+    expect(host.state.nextMessageSeq).toBe(before.nextMessageSeq)
+    expect(host.state.nextSegmentSeq).toBe(before.nextSegmentSeq)
     expect(host.state.turnState).toBe("idle")
 
     // Monotonicity — watermark simulation: NO emitted patch may sit at/below the
@@ -1353,6 +1463,62 @@ describe("createSessionHostFromConnection — remote-session-mgmt C2: loadSessio
       "add-message",
       "reset",
       "update-session",
+    ])
+    expect(emitted[2]).toMatchObject({ messages: before.messages, carried: before.carried })
+  })
+
+  it("failed load preserves a transcript of 336 messages", async () => {
+    const { host, mockClient, callbacks } = await setup()
+    await host.newSession({ cwd: "/a" })
+    for (let i = 0; i < 336; i++) {
+      callbacks.onUpdate(
+        notif("s1", {
+          sessionUpdate: "agent_message",
+          messageId: `message-${i}`,
+          content: [{ type: "text", text: `history ${i}` }],
+        }),
+      )
+    }
+    const before = host.state.messages
+    expect(before).toHaveLength(336)
+    endTurnIdle(callbacks, "s1")
+    await drainBuffered(host.patches)
+    mockClient.loadSession = vi.fn().mockRejectedValue(new Error("load failed"))
+
+    await expect(host.loadSession({ cwd: "/b", sessionId: "s2" })).rejects.toThrow("load failed")
+
+    expect(host.state.messages).toEqual(before)
+  })
+
+  it("rejects any session load during a turn without changing state or invalidating the turn", async () => {
+    const { host, mockClient, callbacks } = await setup()
+    await host.newSession({ cwd: "/a" })
+    const pending = deferred<void>()
+    mockClient.prompt = vi.fn().mockReturnValue(pending.promise)
+    const prompt = host.prompt("s1", "in-flight turn")
+    callbacks.onUpdate(chunkOf("s1", "response started"))
+    const before = host.state
+    expect(before.turnState).toBe("responding")
+    await drainBuffered(host.patches)
+
+    try {
+      await expect(host.loadSession({ cwd: "/a", sessionId: "s1" })).rejects.toMatchObject({
+        name: "SessionBusyError",
+      })
+      expect(mockClient.loadSession).not.toHaveBeenCalled()
+      expect(host.state).toBe(before)
+      expect(await drainBuffered(host.patches)).toEqual([])
+    } finally {
+      pending.resolve(undefined)
+      await prompt
+    }
+    // Completion takes effect only if turnSeq was left intact.
+    expect(host.state.turnState).toBe("idle")
+    expect(await drainBuffered(host.patches)).toEqual([
+      expect.objectContaining({
+        op: "update-session",
+        changes: expect.objectContaining({ turnState: "idle" }),
+      }),
     ])
   })
 
@@ -1685,10 +1851,62 @@ describe("setConfigOption (http-state-gaps C1)", () => {
 // ─── slice http-state-gaps C2: loadSession מותנה זהות סשן ───────────────────
 
 describe("loadSession (http-state-gaps C2)", () => {
+  it("publishes complete modes from new and loaded sessions", async () => {
+    const { host, mockClient } = await setup()
+    const availableModes = [
+      { id: "default", name: "Default" },
+      { id: "other", name: "Other" },
+    ]
+    for (const sessionId of ["new", "loaded"]) {
+      const modes = { currentModeId: sessionId === "new" ? "default" : "other", availableModes }
+      if (sessionId === "new") {
+        vi.mocked(mockClient.newSession).mockResolvedValueOnce({ sessionId, modes })
+        await host.newSession({ cwd: "/project" })
+      } else {
+        vi.mocked(mockClient.loadSession).mockResolvedValueOnce({ modes })
+        await host.loadSession({ cwd: "/project", sessionId })
+      }
+      expect(host.state.modes).toEqual(modes)
+      let found = false
+      for (let i = 0; i < 3 && !found; i++) {
+        const patch = await readOnePatch(host.patches)
+        const frame = updateFrame(host.state, patch)
+        if (frame?.data.includes("current_mode_update")) {
+          expect(frame.data).toContain('"_drive/availableModes"')
+          found = true
+        }
+      }
+      expect(found).toBe(true)
+    }
+    await host.dispose()
+  })
+
   // DoD #7: אותו sessionId → הקיים מנצח
   it("same session reload: existing configOptions survive (existing wins)", async () => {
-    const existingOptions = [{ id: "mode", type: "select" as const, name: "Mode", currentValue: "auto", options: [{ id: "auto", name: "auto" }, { id: "manual", name: "manual" }] }]
-    const staleOptions = [{ id: "mode", type: "select" as const, name: "Mode", currentValue: "manual", options: [{ id: "auto", name: "auto" }, { id: "manual", name: "manual" }] }]
+    const existingOptions = [
+      {
+        id: "mode",
+        type: "select" as const,
+        name: "Mode",
+        currentValue: "auto",
+        options: [
+          { id: "auto", name: "auto" },
+          { id: "manual", name: "manual" },
+        ],
+      },
+    ]
+    const staleOptions = [
+      {
+        id: "mode",
+        type: "select" as const,
+        name: "Mode",
+        currentValue: "manual",
+        options: [
+          { id: "auto", name: "auto" },
+          { id: "manual", name: "manual" },
+        ],
+      },
+    ]
     const { host, conn, mockClient } = await setup()
     // First: newSession sets up the session with configOptions
     mockClient.newSession = vi.fn().mockResolvedValue({
@@ -1703,6 +1921,7 @@ describe("loadSession (http-state-gaps C2)", () => {
       configOptions: staleOptions,
     })
     await host.loadSession({ cwd: "/test", sessionId: "session-A" })
+    expect(mockClient.loadSession).toHaveBeenCalledOnce()
 
     // Existing (auto) survives — load returned stale (manual) but same session
     expect(host.state.configOptions.find((o) => o.id === "mode")?.currentValue).toBe("auto")

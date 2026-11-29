@@ -1,165 +1,204 @@
-/**
- * agent-session.auth-methods.test.svelte.ts — integration tests ללכידת authMethods
- * (client.authMethods → session.authMethods $state), per slice auth-guidance §3 Commit 1.
- *
- * דפוס: agent-session.capabilities.test.svelte.ts (מוק createAcpClient עם mockClient).
- *
- * Tests:
- *   1. session.authMethods === [] לפני חיבור
- *   2. attach() עם client.authMethods לא-ריק → session.authMethods נלכד (roundtrip)
- *   3. attach() עם client.authMethods === [] (claude-like) → session.authMethods === []
- *   4. loadSession() לוכד authMethods באותו אופן
- *   5. attach שני (reconnect לCLI אחר) מנקה authMethods ישן לפני הלכידה החדשה
- */
+// @vitest-environment jsdom
 
-import type { AcpClient } from "@drive-coding/provider/client"
-import { beforeEach, describe, expect, it, vi } from "vitest"
-
-// ─── Module-level mocks ───────────────────────────────────────────────────────
-
-/** authMethods שיוחזרו מ-createAcpClient המדומה בקריאה הבאה — נקבע פר-טסט. */
-let mockAuthMethods: AcpClient["authMethods"] = []
-
-function makeMockClient(): AcpClient {
-  return {
-    conn: {} as AcpClient["conn"],
-    capabilities: {} as AcpClient["capabilities"],
-    authMethods: mockAuthMethods,
-    newSession: vi.fn().mockResolvedValue({ sessionId: "session-auth-test" }),
-    loadSession: vi.fn().mockResolvedValue({}),
-    listSessions: vi.fn().mockResolvedValue({ sessions: [] }),
-    prompt: vi.fn().mockResolvedValue(undefined),
-    cancel: vi.fn().mockResolvedValue(undefined),
-    close: vi.fn(),
-    setSessionConfigOption: vi.fn(),
-    setSessionMode: vi.fn(),
-    setSessionModel: vi.fn(),
-    extMethod: vi.fn().mockResolvedValue({ ok: true }),
-  } as unknown as AcpClient
-}
-
-vi.mock("@drive-coding/provider/client", async (importActual) => {
-  const actual = await importActual<typeof import("@drive-coding/provider/client")>()
-  return {
-    ...actual,
-    createAcpClient: vi.fn(() => Promise.resolve(makeMockClient())),
-  }
-})
-
-vi.mock("@drive-coding/acp-wire/browser", () => ({
-  WsAcpTransport: vi.fn(function mockWsTransport() {
-    return {
-      onClose: vi.fn(),
-      waitForOpen: vi.fn().mockResolvedValue(undefined),
-      close: vi.fn(),
-      closeAndWait: vi.fn().mockResolvedValue(undefined),
-    }
-  }),
-}))
-
-vi.mock("$lib/adapters/agents-api", () => ({
-  createAgent: vi.fn().mockResolvedValue({ agentId: "agent-auth-test" }),
-  deleteAgent: vi.fn().mockResolvedValue(undefined),
-  notifySessionAttached: vi.fn().mockResolvedValue(undefined),
-  listAgents: vi.fn().mockResolvedValue([]),
-}))
-
-vi.mock("$lib/adapters/sessions", () => ({
-  normalizeSessionInfo: vi.fn((x: unknown) => x),
-}))
-
-vi.mock("$lib/adapters/ext", () => ({
-  createExtClient: vi.fn(() => ({
-    setThinkingTokens: vi.fn().mockResolvedValue(undefined),
-  })),
-}))
-
-vi.stubGlobal("location", { protocol: "http:", host: "localhost:5173", search: "" })
-vi.stubGlobal("crypto", { randomUUID: () => "test-uuid" })
-
-// ─── Import after mocks ───────────────────────────────────────────────────────
+import {
+  closeCodeForStatus,
+  createInitialSessionState,
+  encodeWsFrame,
+  serializeFrame,
+} from "@drive-coding/core/session"
+import { flushSync, mount, unmount } from "svelte"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { deleteAgent } from "$lib/adapters/agents-api"
+import AuthGuidance from "$lib/components/AuthGuidance.svelte"
+import { fakeSessionSockets } from "$lib/session/__contract__/fake-session-socket"
+import type { SessionTransport } from "$lib/session/session-transport"
+import { historyTailResponse, metaSnapshotFrame } from "./__fixtures__/meta-history-fetch"
+import { MockSessionView } from "./__fixtures__/mock-session-view.svelte"
 import { AgentSession } from "./agent-session.svelte"
 
-// ─── Tests ────────────────────────────────────────────────────────────────────
+vi.mock("$lib/adapters/agents-api", () => ({
+  createAgent: vi.fn().mockResolvedValue({ agentId: "new-agent" }),
+  deleteAgent: vi.fn().mockResolvedValue(undefined),
+  releaseConnection: vi.fn().mockResolvedValue(undefined),
+}))
 
-describe("AgentSession — authMethods capture (slice auth-guidance)", () => {
-  let session: AgentSession
+vi.mock("$lib/context", () => ({
+  getI18n: () => ({ t: (key: string) => key }),
+  getCliAvailability: () => ({ details: {} }),
+}))
 
-  beforeEach(() => {
-    mockAuthMethods = []
-    session = new AgentSession()
+const methods = [
+  { id: "login", name: "Sign in", description: "Open the provider login" },
+  { id: "terminal", name: "Terminal login", type: "terminal", description: "Run provider login" },
+  {
+    id: "env",
+    name: "API token",
+    type: "env_var",
+    vars: [{ name: "PROVIDER_TOKEN" }],
+    link: "https://example.com/login",
+  },
+]
+const authRequired = {
+  kind: "auth_required",
+  error: "Provider needs authentication",
+  authMethods: methods,
+}
+
+async function attachWithError(
+  transport: SessionTransport,
+  raw: string | undefined,
+  { live = false, status = 401 }: { live?: boolean; status?: number } = {},
+) {
+  const sockets = fakeSessionSockets()
+  const fetch = vi.fn(
+    async () => new Response(raw, { status, headers: { "content-type": "application/json" } }),
+  )
+  vi.stubGlobal("fetch", fetch)
+  vi.stubGlobal("WebSocket", sockets.WebSocket)
+  const session = new AgentSession()
+  const input = { cwd: "/project", cliKind: "codex", transport }
+  const attaching = live
+    ? session.attachRemoteToLiveAgent({ ...input, agentId: "live-agent" })
+    : session.attachRemote(input)
+  if (transport === "ws") {
+    await vi.waitFor(() => expect(sockets.instances).toHaveLength(1))
+    const socket = sockets.latest()
+    socket.connect()
+    if (raw !== undefined) socket.receive(encodeWsFrame({ event: "error", data: raw }))
+    socket.close(closeCodeForStatus(status))
+  }
+  await attaching
+  expect(session.status).toBe("error")
+  // C4 parallel tail GET: one WS socket or one events stream, plus /history.
+  expect(sockets.instances.length + fetch.mock.calls.length).toBe(2)
+  return session
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+describe.each(["http", "ws"] as const)("%s authentication guidance", (transport) => {
+  it.each([false, true])("renders all advertised methods (live agent: %s)", async (live) => {
+    const session = await attachWithError(transport, JSON.stringify(authRequired), { live })
+    expect(session.error).toBe(authRequired.error)
+    expect(session.authMethods).toEqual(methods)
+    if (live) expect(deleteAgent).not.toHaveBeenCalled()
+    else expect(deleteAgent).toHaveBeenCalledWith("new-agent")
+
+    const target = document.createElement("div")
+    const component = mount(AuthGuidance, {
+      target,
+      props: { cliKind: session.cliKind, authMethods: session.authMethods },
+    })
+    try {
+      flushSync()
+      const panel = target.querySelector('[role="region"]')
+      expect(panel?.querySelectorAll("li")).toHaveLength(3)
+      expect(panel?.textContent).toContain("Open the provider login")
+      expect(panel?.textContent).toContain("Run provider login")
+      expect(panel?.textContent).toContain("PROVIDER_TOKEN")
+      expect(panel?.querySelector("a")?.getAttribute("href")).toBe("https://example.com/login")
+    } finally {
+      await unmount(component)
+    }
   })
 
-  it("1. session.authMethods === [] before attach", () => {
-    expect(session.authMethods).toEqual([])
+  it("clears guidance when a subsequent attach succeeds", async () => {
+    const session = await attachWithError(transport, JSON.stringify(authRequired))
+    expect(session.authMethods).toEqual(methods)
+    const open = createInitialSessionState({ sessionId: "authenticated" })
+    const frame = metaSnapshotFrame(open)
+    const sockets = fakeSessionSockets()
+    vi.stubGlobal("WebSocket", sockets.WebSocket)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, init?: RequestInit) => {
+        const path = new URL(String(url), "http://be.local").pathname
+        if (path.endsWith("/history")) {
+          return Response.json(historyTailResponse(open, { history: "omit" }), { status: 200 })
+        }
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(serializeFrame(frame)))
+              init?.signal?.addEventListener("abort", () => controller.close(), { once: true })
+            },
+          }),
+        )
+      }),
+    )
+    const attaching = session.attachRemoteToLiveAgent({
+      agentId: "authenticated-agent",
+      cwd: "/project",
+      cliKind: "claude",
+      transport,
+    })
+    if (transport === "ws") {
+      const socket = sockets.latest()
+      socket.connect()
+      socket.receive(encodeWsFrame(frame))
+    }
+    try {
+      await attaching
+      expect(session.status).toBe("connected")
+      expect(session.error).toBeNull()
+      expect(session.authMethods).toEqual([])
+    } finally {
+      session.detach()
+    }
   })
 
-  it("2. attach() with non-empty client.authMethods → session.authMethods captures them (gemini-like)", async () => {
-    mockAuthMethods = [
-      { id: "oauth-personal", name: "Log in with Google" },
-      {
-        id: "gemini-api-key",
-        name: "Gemini API Key",
-        type: "env_var",
-        vars: [{ name: "GEMINI_API_KEY" }],
-      },
-    ] as AcpClient["authMethods"]
-
-    await session.attach({ cwd: "/some/cwd", cliKind: "gemini" })
-
-    expect(session.authMethods).toEqual(mockAuthMethods)
-  })
-
-  it("3. attach() with empty client.authMethods (claude-like) → session.authMethods === []", async () => {
-    mockAuthMethods = []
-
-    await session.attach({ cwd: "/some/cwd", cliKind: "claude" })
-
-    expect(session.authMethods).toEqual([])
-  })
-
-  it("4. loadSession() captures authMethods the same way", async () => {
-    mockAuthMethods = [
-      { id: "opencode-login", name: "opencode login", type: "terminal" },
-    ] as AcpClient["authMethods"]
-
-    await session.loadSession({ sessionId: "s1", cwd: "/some/cwd", cliKind: "opencode" })
-
-    expect(session.authMethods).toEqual(mockAuthMethods)
-  })
-
-  it("5. a second attach() clears the previous authMethods before capturing the new ones", async () => {
-    mockAuthMethods = [{ id: "cursor_login", name: "Cursor" }] as AcpClient["authMethods"]
-    await session.attach({ cwd: "/some/cwd", cliKind: "gemini" })
-    expect(session.authMethods).toEqual(mockAuthMethods)
-
-    session.detach()
-    mockAuthMethods = []
-    await session.attach({ cwd: "/some/cwd", cliKind: "claude" })
-
+  it.each([
+    ["missing body", undefined, 401],
+    ["malformed JSON", "{", 401],
+    ["unstructured body", "null", 401],
+    ["unrelated 401", JSON.stringify({ authMethods: methods }), 401],
+    ["missing methods", JSON.stringify({ kind: "auth_required" }), 401],
+    ["non-array methods", JSON.stringify({ ...authRequired, authMethods: {} }), 401],
+    ["empty methods", JSON.stringify({ ...authRequired, authMethods: [] }), 401],
+    ["invalid method entry", JSON.stringify({ ...authRequired, authMethods: [{ id: 1 }] }), 401],
+    [
+      "invalid env method",
+      JSON.stringify({ ...authRequired, authMethods: [{ ...methods[2], vars: [{}] }] }),
+      401,
+    ],
+    [
+      "duplicate method IDs",
+      JSON.stringify({ ...authRequired, authMethods: [methods[0], methods[0]] }),
+      401,
+    ],
+    ["different status", JSON.stringify(authRequired), 403],
+  ] as const)("preserves the error and omits guidance for %s", async (_, raw, status) => {
+    const session = await attachWithError(transport, raw, { status })
+    expect(session.error).toBeTruthy()
     expect(session.authMethods).toEqual([])
   })
 })
 
-// ─── prompt catch: formatAcpError (claude "Authentication required", not raw "Internal error") ──
+it("has no authentication guidance before connecting", () => {
+  expect(new AgentSession().authMethods).toEqual([])
+})
 
-describe("AgentSession.sendPrompt — formatAcpError on the catch path (slice auth-guidance)", () => {
-  it("6. prompt rejecting with a JSON-RPC-shaped error surfaces data.details, not the generic message", async () => {
-    mockAuthMethods = []
-    const session = new AgentSession()
-    await session.attach({ cwd: "/some/cwd", cliKind: "claude" })
-
-    const { createAcpClient } = await import("@drive-coding/provider/client")
-    const mockClient = await (vi.mocked(createAcpClient).mock.results[
-      vi.mocked(createAcpClient).mock.results.length - 1
-    ]?.value as Promise<AcpClient>)
-    ;(mockClient.prompt as ReturnType<typeof vi.fn>).mockRejectedValueOnce({
-      message: "Internal error",
-      data: { details: "Authentication required" },
-    })
-
-    await session.sendPrompt("hello")
-
-    expect(session.error).toBe("prompt failed: Authentication required")
+it("surfaces the provider details when the prompt rejects", async () => {
+  const view = new MockSessionView()
+  view.connect("test-session")
+  view.promptMock.mockRejectedValueOnce({
+    code: -32603,
+    message: "Internal error",
+    data: { details: "Authentication required" },
   })
+  const session = new AgentSession({ view })
+  session._setStatusForTest("connected")
+  session._setSessionContextForTest({
+    sessionId: "test-session",
+    cwd: "/project",
+    cliKind: "claude",
+  })
+
+  await session.sendPrompt("hello")
+
+  expect(session.error).toContain("Authentication required")
+  expect(session.authMethods).toEqual([])
 })

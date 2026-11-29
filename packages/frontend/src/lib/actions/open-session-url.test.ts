@@ -5,12 +5,33 @@
 import type { AgentPublic } from "@drive-coding/core/schemas/agent"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SessionInfo } from "$lib/adapters/sessions"
+import { createRemoteView } from "$lib/session/create-session-view"
+import { MockSessionView } from "$lib/view-models/__fixtures__/mock-session-view.svelte"
+import { AgentSession } from "$lib/view-models/agent-session.svelte"
 import { openSessionUrl } from "./open-session-url.js"
 
 const listAgentsMock = vi.fn<() => Promise<AgentPublic[]>>()
+const openSessionColdMock =
+  vi.fn<
+    (params: {
+      cliKind: string
+      sessionId: string
+      session: unknown
+      settings: unknown
+    }) => Promise<string>
+  >()
 
 vi.mock("$lib/adapters/agents-api", () => ({
   listAgents: () => listAgentsMock(),
+}))
+
+vi.mock("./open-session-cold.js", () => ({
+  openSessionCold: (params: {
+    cliKind: string
+    sessionId: string
+    session: unknown
+    settings: unknown
+  }) => openSessionColdMock(params),
 }))
 
 vi.mock("$env/dynamic/public", () => ({
@@ -28,10 +49,10 @@ type MockSession = {
   sessionId: string | null
   agentId: string | null
   error: string | null
+  turnState: string
   sessionsCache: MockSessionsCache
   listSessions: ReturnType<typeof vi.fn>
   switchSession: ReturnType<typeof vi.fn>
-  attachToLiveAgent: ReturnType<typeof vi.fn>
   attachRemoteToLiveAgent: ReturnType<typeof vi.fn>
 }
 
@@ -56,27 +77,22 @@ function makeSession(overrides: Partial<MockSession> = {}): MockSession {
     sessionId: null,
     agentId: null,
     error: null,
+    turnState: "idle",
     sessionsCache: { sessions: [], error: null, ...cacheOverride },
     listSessions: vi.fn(async () => {}),
     switchSession: vi.fn(async () => {}),
-    attachToLiveAgent: vi.fn(async () => {}),
     attachRemoteToLiveAgent: vi.fn(async () => {}),
     ...rest,
   }
 }
 
-const stores = new Map<string, string>()
+vi.mock("$lib/session/create-session-view")
 
 beforeEach(() => {
-  stores.clear()
+  vi.mocked(createRemoteView).mockReset()
   listAgentsMock.mockReset()
-  vi.stubGlobal("location", { search: "" })
-  vi.stubGlobal("sessionStorage", {
-    getItem: vi.fn((k: string) => stores.get(k) ?? null),
-    setItem: vi.fn((k: string, v: string) => {
-      stores.set(k, v)
-    }),
-  })
+  openSessionColdMock.mockReset()
+  vi.stubGlobal("location", { search: "", protocol: "http:", host: "localhost" })
 })
 
 afterEach(() => {
@@ -115,6 +131,25 @@ describe("openSessionUrl", () => {
         settings: { sessionTransport: null } as never,
       }),
     ).toBe("connected")
+  })
+
+  it("returns busy when connected tab has active turn", async () => {
+    const session = makeSession({
+      status: "connected",
+      cliKind: "claude",
+      sessionId: "sess-a",
+      turnState: "responding",
+    })
+    expect(
+      await openSessionUrl({
+        cliKind: "claude",
+        sessionId: "sess-b",
+        session: session as never,
+        settings: { sessionTransport: null } as never,
+      }),
+    ).toBe("busy")
+    expect(session.listSessions).not.toHaveBeenCalled()
+    expect(session.switchSession).not.toHaveBeenCalled()
   })
 
   it("switches session when connected to same cliKind", async () => {
@@ -225,168 +260,38 @@ describe("openSessionUrl", () => {
     ).toBe("error")
   })
 
-  it("returns not-found when no host agent exists", async () => {
+  it("delegates to openSessionCold when pick is none", async () => {
     listAgentsMock.mockResolvedValue([])
+    openSessionColdMock.mockResolvedValue("not-found")
     const session = makeSession()
+    const settings = { sessionTransport: null } as never
     expect(
       await openSessionUrl({
         cliKind: "claude",
         sessionId: "sess-x",
         session: session as never,
-        settings: { sessionTransport: null } as never,
+        settings,
       }),
     ).toBe("not-found")
-  })
-
-  it("returns not-found for warm pick when target session missing from list", async () => {
-    listAgentsMock.mockResolvedValue([
-      makeAgent({
-        id: "00000000-0000-4000-8000-000000000001",
-        acpSessionId: "other-session",
-      }),
-    ])
-    const session = makeSession()
-    session.attachToLiveAgent.mockImplementation(async () => {
-      session.status = "connected"
-    })
-
-    expect(
-      await openSessionUrl({
-        cliKind: "claude",
-        sessionId: "sess-target",
-        session: session as never,
-        settings: { sessionTransport: null } as never,
-      }),
-    ).toBe("not-found")
-    expect(session.attachToLiveAgent).toHaveBeenCalled()
-    expect(session.listSessions).toHaveBeenCalledWith(true)
-  })
-
-  it("warm pick attaches then switchSession to target", async () => {
-    listAgentsMock.mockResolvedValue([
-      makeAgent({
-        id: "00000000-0000-4000-8000-000000000012",
-        acpSessionId: "other-session",
-      }),
-    ])
-    const session = makeSession({
-      sessionsCache: {
-        sessions: [{ sessionId: "sess-target", cwd: "/other", title: "T", updatedAt: "" }],
-        error: null,
-      },
-    })
-    session.attachToLiveAgent.mockImplementation(async () => {
-      session.status = "connected"
-    })
-    session.switchSession.mockImplementation(async () => {
-      session.sessionId = "sess-target"
-    })
-
-    expect(
-      await openSessionUrl({
-        cliKind: "claude",
-        sessionId: "sess-target",
-        session: session as never,
-        settings: { sessionTransport: null } as never,
-      }),
-    ).toBe("connected")
-    expect(session.attachToLiveAgent).toHaveBeenCalledWith({
-      agentId: "00000000-0000-4000-8000-000000000012",
-      sessionId: "other-session",
-      cwd: "/tmp",
+    expect(openSessionColdMock).toHaveBeenCalledWith({
       cliKind: "claude",
-    })
-    expect(session.switchSession).toHaveBeenCalledWith({
-      sessionId: "sess-target",
-      cwd: "/other",
-      cliKind: "claude",
-      title: "T",
+      sessionId: "sess-x",
+      session,
+      settings,
     })
   })
 
-  it("returns needs-takeover when ws-attached agent and not owned by tab", async () => {
-    listAgentsMock.mockResolvedValue([
-      makeAgent({
-        id: "00000000-0000-4000-8000-000000000002",
-        attached: true,
-        attachedVia: "ws",
-        acpSessionId: "sess-target",
-      }),
-    ])
-    const session = makeSession()
-    expect(
-      await openSessionUrl({
-        cliKind: "claude",
-        sessionId: "sess-target",
-        session: session as never,
-        settings: { sessionTransport: null } as never,
-      }),
-    ).toBe("needs-takeover")
-  })
-
-  it("skips takeover prompt when tab owns the agent", async () => {
-    listAgentsMock.mockResolvedValue([
-      makeAgent({
-        id: "00000000-0000-4000-8000-000000000003",
-        attached: true,
-        acpSessionId: "sess-target",
-      }),
-    ])
-    stores.set("dc.ownedAgentId", "00000000-0000-4000-8000-000000000003")
-    const session = makeSession()
-    session.attachToLiveAgent.mockImplementation(async () => {
-      session.status = "connected"
-      session.agentId = "00000000-0000-4000-8000-000000000003"
-    })
-
-    expect(
-      await openSessionUrl({
-        cliKind: "claude",
-        sessionId: "sess-target",
-        session: session as never,
-        settings: { sessionTransport: null } as never,
-      }),
-    ).toBe("connected")
-    expect(session.attachToLiveAgent).toHaveBeenCalled()
-  })
-
-  it("cold attach via ws on exact match", async () => {
+  it("joins a WebSocket-attached agent without confirmation", async () => {
     const agent = makeAgent({
-      id: "00000000-0000-4000-8000-000000000004",
-      acpSessionId: "sess-target",
-    })
-    listAgentsMock.mockResolvedValue([agent])
-    const session = makeSession()
-    session.attachToLiveAgent.mockImplementation(async () => {
-      session.status = "connected"
-    })
-
-    expect(
-      await openSessionUrl({
-        cliKind: "claude",
-        sessionId: "sess-target",
-        session: session as never,
-        settings: { sessionTransport: null } as never,
-      }),
-    ).toBe("connected")
-    expect(session.attachToLiveAgent).toHaveBeenCalledWith({
-      agentId: agent.id,
-      sessionId: "sess-target",
-      cwd: agent.cwd,
-      cliKind: agent.cliKind,
-    })
-  })
-
-  it("cold attach via http when transport is http", async () => {
-    stores.set("sessionTransport", "http")
-    const agent = makeAgent({
-      id: "00000000-0000-4000-8000-000000000005",
-      acpSessionId: "sess-target",
+      id: "00000000-0000-4000-8000-000000000002",
+      attached: true,
+      attachedVia: "ws",
     })
     listAgentsMock.mockResolvedValue([agent])
     const session = makeSession()
     session.attachRemoteToLiveAgent.mockImplementation(async () => {
       session.status = "connected"
+      session.agentId = agent.id
     })
 
     expect(
@@ -394,11 +299,42 @@ describe("openSessionUrl", () => {
         cliKind: "claude",
         sessionId: "sess-target",
         session: session as never,
-        settings: { sessionTransport: "http" } as never,
+        settings: { sessionTransport: "ws" } as never,
       }),
     ).toBe("connected")
-    expect(session.attachRemoteToLiveAgent).toHaveBeenCalled()
-    expect(session.attachToLiveAgent).not.toHaveBeenCalled()
+    expect(session.attachRemoteToLiveAgent).toHaveBeenCalledExactlyOnceWith({
+      agentId: agent.id,
+      cwd: agent.cwd,
+      cliKind: agent.cliKind,
+      transport: "ws",
+    })
+  })
+
+  it.each(["ws", "http"] as const)("attaches to the matched agent via %s", async (transport) => {
+    const agent = makeAgent({
+      id: "00000000-0000-4000-8000-000000000004",
+      acpSessionId: "sess-target",
+    })
+    listAgentsMock.mockResolvedValue([agent])
+    const view = new MockSessionView()
+    view.connect("sess-target")
+    vi.mocked(createRemoteView).mockResolvedValue(
+      view as unknown as Awaited<ReturnType<typeof createRemoteView>>,
+    )
+    const session = new AgentSession()
+
+    expect(
+      await openSessionUrl({
+        cliKind: "claude",
+        sessionId: "sess-target",
+        session,
+        settings: { sessionTransport: transport } as never,
+      }),
+    ).toBe("connected")
+    expect(createRemoteView).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: agent.id, transport }),
+    )
+    expect(session.sessionId).toBe("sess-target")
   })
 
   it("joins http-attached agent without takeover prompt", async () => {
@@ -434,7 +370,7 @@ describe("openSessionUrl", () => {
       }),
     ])
     const session = makeSession()
-    session.attachToLiveAgent.mockImplementation(async () => {
+    session.attachRemoteToLiveAgent.mockImplementation(async () => {
       session.status = "error"
       session.error = "reconnect failed"
     })

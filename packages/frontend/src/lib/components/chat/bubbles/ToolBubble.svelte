@@ -1,24 +1,17 @@
 <script lang="ts">
 /**
- * ToolBubble — כלי, עיצוב מחדש (C2).
- *
- * self-end + max-w-[78%] (לא stretch). avatar tool.
- * status dot: ירוק=completed, כתום-פועם=in_progress.
- * drill-down: summary (narration) → <details> עם args+result (native details — לפי §9 Q4).
- * שמירת content/locations מ-slice 16.
- *
- * מוקאפ: 280-291.
- *
- * ─── redesign-5 (C2) ───
+ * Tool call bubble. The summary row opens args, content, and canonical output.
  */
-import type { ToolBubble, ToolCall } from "$lib/types/bubble"
-import { getContentViewer, getI18n, getSettings, getChatScroll } from "$lib/context"
-import { prettyJson, formatLocation } from "$lib/util/tool-format"
-import { normalizeToolCall } from "$lib/util/tool-call-view"
+
 import Maximize2Icon from "@lucide/svelte/icons/maximize-2"
-import ToolKindIcon from "./ToolKindIcon.svelte"
-import { settingBackedOpen } from "./setting-backed-open.svelte"
 import { onMount } from "svelte"
+import { getChatScroll, getContentViewer, getI18n, getSettings } from "$lib/context"
+import type { ToolBubble } from "$lib/types/bubble"
+import { normalizeToolCall } from "$lib/util/tool-call-view"
+import { formatLocation, prettyJson } from "$lib/util/tool-format"
+import { pinTruncatedEnd } from "./pin-truncated-end"
+import { settingBackedOpen } from "./setting-backed-open.svelte"
+import ToolKindIcon from "./ToolKindIcon.svelte"
 
 let { bubble }: { bubble: ToolBubble } = $props()
 const t = getI18n().t
@@ -28,23 +21,23 @@ const viewer = getContentViewer()
 
 const tc = $derived(bubble.toolCall)
 const view = $derived(normalizeToolCall(tc, { narration: tc.narration }))
-const hasContent = $derived(view.richContent.length > 0)
+const hasContent = $derived(view.richContent.some((c) => c.type !== "terminal")) // bugs/86
 const outputView = $derived(view.output)
 const showNormalizedOutput = $derived(!hasContent && outputView.kind !== "empty")
-const showRawOutput = $derived(
-  tc.result !== undefined && outputView.kind !== "json",
-)
+const showRawOutput = $derived(tc.result !== undefined && outputView.kind !== "json")
 
 const open = settingBackedOpen(() => settings.showTools)
 
-// ─── toggle-intent (slice chat-virtualization, Commit 3 / fix) ───
-// chatScroll נקרא ב-component init (חוקי) — לא בתוך ה-callback.
-// guard ל-init-fire: <details bind:open=$state> תחת CSR מתזמן toggle event ב-mount.
-// rAF אחרי mount מסנן את ה-fire הראשון (task-from-mount קודם ל-rAF).
 const chatScroll = getChatScroll()
 let ready = false
-onMount(() => requestAnimationFrame(() => { ready = true }))
-const onUserToggle = () => { if (ready) chatScroll.noteUserIntent?.() }
+onMount(() =>
+  requestAnimationFrame(() => {
+    ready = true
+  }),
+)
+const onUserToggle = () => {
+  if (ready) chatScroll.noteUserIntent?.()
+}
 
 /** Wrap plain tool text as a markdown fence so the expand viewer stays a code block. */
 function asFencedCode(text: string): string {
@@ -72,7 +65,7 @@ function asFencedCode(text: string): string {
         <!-- summary row from normalized view -->
         <div class="flex-1 min-w-0" style="color:var(--fg-dim)">
           {#if view.summary}
-            <div class="truncate" dir="auto">{view.summary}</div>
+            <div class="line-clamp-2" dir="auto">{view.summary}</div>
           {:else}
             <div class="opacity-40 italic">{t("chat.tool.loading_narration")}</div>
           {/if}
@@ -179,16 +172,19 @@ function asFencedCode(text: string): string {
 
         <!-- normalized rawOutput when content is empty (tool-render-fidelity) -->
         {#if showNormalizedOutput}
+          {#if "truncated" in outputView && outputView.truncated}
+            <div class="output-truncated" role="status" dir="auto">{t("chat.tool.output.truncatedHead")}</div>
+          {/if}
           {#if outputView.kind === "terminal"}
             <div>
               <div class="section-label">{t("chat.tool.result")}</div>
               {#if outputView.stdout}
-                <pre>{outputView.stdout}</pre>
+                <pre use:pinTruncatedEnd={open.value && outputView.truncated === true}>{outputView.stdout}</pre>
               {/if}
               {#if outputView.stderr}
                 <div class="stderr-block">
                   <div class="section-label">{t("chat.tool.output.stderr")}</div>
-                  <pre class="stderr-pre">{outputView.stderr}</pre>
+                  <pre class="stderr-pre" use:pinTruncatedEnd={open.value && outputView.truncated === true}>{outputView.stderr}</pre>
                 </div>
               {/if}
               <span
@@ -203,7 +199,7 @@ function asFencedCode(text: string): string {
             <div>
               <div class="section-label">{t("chat.tool.result")}</div>
               <div class="tool-text-wrapper">
-                <pre dir="ltr">{outputView.text}</pre>
+                <pre dir="ltr" use:pinTruncatedEnd={open.value && outputView.truncated === true}>{outputView.text}</pre>
                 <button
                   class="tool-expand-btn"
                   onclick={() => viewer.show({ kind: "markdown", text: asFencedCode(outputView.text) })}
@@ -213,6 +209,7 @@ function asFencedCode(text: string): string {
                   <Maximize2Icon size={11} strokeWidth={2} />
                 </button>
               </div>
+              {#if outputView.exitCode !== undefined}<span class="exit-chip" class:exit-ok={outputView.exitCode === 0} class:exit-fail={outputView.exitCode !== 0}>{t("chat.tool.output.exitCode")}: {outputView.exitCode}</span>{/if}
             </div>
           {:else if outputView.kind === "error"}
             <div class="error-block" role="alert">{outputView.message}</div>
@@ -304,6 +301,20 @@ function asFencedCode(text: string): string {
   }
   .exit-ok { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
   .exit-fail { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+
+  .output-truncated {
+    margin-block-end: 0.45rem;
+    padding-block: 0.35rem;
+    padding-inline: 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-elev);
+    color: var(--fg);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: start;
+  }
 
   .error-block {
     font-size: 0.78rem;

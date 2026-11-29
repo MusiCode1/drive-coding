@@ -18,10 +18,30 @@
  * התיאור הנכון של הפער, לא כיסוי עליו.
  */
 
-import type { Patch, SessionMessage, SessionState } from "./types"
+import { selectRange, utf8Length } from "./history-range"
+import { TOOL_OUTPUT_META_KEY, type ToolOutputDelta } from "./tool-output"
+import type {
+  MessageContentChunk,
+  Patch,
+  SessionMessage,
+  SessionModes,
+  SessionState,
+} from "./types"
+import { AVAILABLE_MODES_META } from "./types"
 
 /** פריים כפי שהוא נוסע על החוט. `unknown` בשדות — הצרכן הוא `reduce`. */
 export type WireSessionUpdate = Record<string, unknown> & { sessionUpdate: string }
+
+/** ACP v1 carries the current mode; drive-coding adds the list from session/new or session/load. */
+export function currentModeUpdate(modes: NonNullable<SessionModes>) {
+  return {
+    sessionUpdate: "current_mode_update" as const,
+    currentModeId: modes.currentModeId,
+    ...(modes.availableModes.length > 0
+      ? { _meta: { [AVAILABLE_MODES_META]: modes.availableModes } }
+      : {}),
+  }
+}
 
 /**
  * ‏v2 דורש `messageId` על כל chunk והודעה; אצלנו הוא יכול להיות `null`
@@ -43,6 +63,17 @@ const midOf = (m: SessionMessage): string => m.messageId ?? m.id
  */
 const midMeta = (m: SessionMessage): Record<string, unknown> | undefined =>
   m.messageId === null ? { "_drive/messageId": null } : undefined
+
+/** Wire hint: stable message slot from synthetic id `m_<n>`. Not stored on the message. */
+export const SEQ_META_KEY = "_drive/seq" as const
+
+const MSG_ID_SEQ = /^m_(\d+)$/
+
+export function seqMeta(m: { id: string }): Record<string, unknown> | undefined {
+  const match = MSG_ID_SEQ.exec(m.id)
+  if (!match) return undefined
+  return { [SEQ_META_KEY]: Number(match[1]) }
+}
 
 /**
  * ‏`SessionMessage.timestamp` נוסע כשדה-מטא על פריים ההודעה השלמה.
@@ -69,6 +100,10 @@ function mergeMeta(
   return Object.keys(merged).length > 0 ? merged : undefined
 }
 
+function toolOutputMeta(delta: ToolOutputDelta | undefined): Record<string, unknown> | undefined {
+  return delta === undefined ? undefined : { [TOOL_OUTPUT_META_KEY]: delta }
+}
+
 const CHUNK_KIND = {
   user: "user_message_chunk",
   thought: "agent_thought_chunk",
@@ -81,10 +116,38 @@ const WHOLE_KIND = {
   assistant: "agent_message",
 } as const
 
+function messageContentToUpdate(
+  message: Exclude<SessionMessage, { role: "tool" }>,
+  chunk: MessageContentChunk,
+): WireSessionUpdate {
+  const meta = mergeMeta(message.meta, midMeta(message), seqMeta(message))
+  const content =
+    "dataBase64" in chunk
+      ? { type: "image", mimeType: chunk.mimeType, data: chunk.dataBase64 }
+      : {
+          type: chunk.kind,
+          ...(chunk.label !== undefined ? { name: chunk.label } : {}),
+          ...(chunk.uri !== undefined ? { uri: chunk.uri } : {}),
+          ...(chunk.mimeType !== undefined ? { mimeType: chunk.mimeType } : {}),
+        }
+  return {
+    sessionUpdate: CHUNK_KIND[message.role],
+    messageId: midOf(message),
+    content,
+    ...(meta !== undefined ? { _meta: meta } : {}),
+  }
+}
+
 /** הודעה שלמה → update יחיד. כלי מקבל `tool_call_update` (ב-v2 הוא גם היוצר). */
 function messageToUpdate(m: SessionMessage): WireSessionUpdate {
   if (m.role === "tool") {
     const tc = m.toolCall
+    let meta = m.meta
+    if (tc.output !== undefined) {
+      const { truncated, ...set } = tc.output
+      meta = mergeMeta(meta, toolOutputMeta({ set, ...(truncated ? { truncated } : {}) }))
+    }
+    const _meta = mergeMeta(meta, seqMeta(m))
     return {
       sessionUpdate: "tool_call_update",
       toolCallId: tc.toolCallId,
@@ -95,7 +158,7 @@ function messageToUpdate(m: SessionMessage): WireSessionUpdate {
       ...(tc.result !== undefined ? { rawOutput: tc.result } : {}),
       ...(tc.content !== undefined ? { content: tc.content } : {}),
       ...(tc.locations !== undefined ? { locations: tc.locations } : {}),
-      ...(m.meta !== undefined ? { _meta: m.meta } : {}),
+      ...(_meta !== undefined ? { _meta: _meta } : {}),
     }
   }
   const content: unknown[] = []
@@ -104,13 +167,25 @@ function messageToUpdate(m: SessionMessage): WireSessionUpdate {
   for (const a of m.attachments ?? []) {
     content.push({ type: "image", mimeType: a.mimeType, data: a.dataBase64 })
   }
-  const _meta = mergeMeta(m.meta, midMeta(m), tsMeta(m))
+  const _meta = mergeMeta(m.meta, midMeta(m), tsMeta(m), seqMeta(m))
   return {
     sessionUpdate: WHOLE_KIND[m.role],
     messageId: midOf(m),
     content,
     ...(_meta !== undefined ? { _meta } : {}),
   }
+}
+
+function messageUpdates(
+  message: SessionMessage,
+  contentChunk?: MessageContentChunk,
+): WireSessionUpdate[] {
+  if (message.role === "tool") return [messageToUpdate(message)]
+  if (contentChunk !== undefined) return [messageContentToUpdate(message, contentChunk)]
+  return [
+    messageToUpdate(message),
+    ...(message.contentPlaceholders?.map((chunk) => messageContentToUpdate(message, chunk)) ?? []),
+  ]
 }
 
 /** ה-changes שיש להם בית קנוני, כל אחד ל-update משלו. */
@@ -127,13 +202,10 @@ function changesToUpdates(changes: Record<string, unknown>): WireSessionUpdate[]
     out.push({ sessionUpdate: "config_option_update", configOptions: changes.configOptions })
   }
   if ("modes" in changes) {
-    // ⚠️ `current_mode_update` הוא קנוני ב-v1 ו-v2 **הסיר** אותו: שם ה-modes
-    // הם config-options. אצלנו הם עדיין שדה נפרד ב-SessionState, שמוזן מהחוט
-    // של הספק. פליטת השם ה-v1 היא התיאור הכן של המצב — לא `_drive/`, כי זה
-    // לא המצאה שלנו, וגם לא העמדת-פנים שזה v2.
-    const modes = changes.modes as { currentModeId?: unknown } | null
-    if (modes && typeof modes.currentModeId === "string") {
-      out.push({ sessionUpdate: "current_mode_update", currentModeId: modes.currentModeId })
+    // ACP v2 uses config options. The v1 update remains the compatibility frame.
+    const modes = changes.modes as SessionModes
+    if (modes && typeof modes.currentModeId === "string" && Array.isArray(modes.availableModes)) {
+      out.push(currentModeUpdate(modes))
     }
   }
   if ("contextUsage" in changes) {
@@ -144,7 +216,9 @@ function changesToUpdates(changes: Record<string, unknown>): WireSessionUpdate[]
           ? undefined
           : typeof u.cost === "number"
             ? { amount: u.cost }
-            : u.cost && typeof u.cost === "object" && typeof (u.cost as { amount?: unknown }).amount === "number"
+            : u.cost &&
+                typeof u.cost === "object" &&
+                typeof (u.cost as { amount?: unknown }).amount === "number"
               ? {
                   amount: (u.cost as { amount: number }).amount,
                   ...((u.cost as { currency?: unknown }).currency !== undefined &&
@@ -217,12 +291,12 @@ export function patchToSessionUpdates(state: SessionState, patch: Patch): WireSe
 
     case "add-message":
     case "set-message":
-      return [messageToUpdate(patch.message)]
+      return messageUpdates(patch.message, patch.contentChunk)
 
     case "append-segment": {
       const target = state.messages.find((m) => m.id === patch.targetId)
       if (!target || target.role === "tool") return []
-      const chunkMeta = mergeMeta(target.meta, patch.meta, midMeta(target))
+      const chunkMeta = mergeMeta(target.meta, patch.meta, midMeta(target), seqMeta(target))
       return [
         {
           sessionUpdate: CHUNK_KIND[target.role],
@@ -237,7 +311,12 @@ export function patchToSessionUpdates(state: SessionState, patch: Patch): WireSe
       const target = state.messages.find((m) => m.id === patch.targetId)
       if (!target || target.role !== "tool") return []
       const tc = patch.toolCall
-      const outMeta = mergeMeta(target.meta, patch.meta)
+      const outMeta = mergeMeta(
+        target.meta,
+        patch.meta,
+        toolOutputMeta(patch.outputDelta),
+        seqMeta(target),
+      )
       return [
         {
           sessionUpdate: "tool_call_update",
@@ -270,8 +349,11 @@ export function patchToSessionUpdates(state: SessionState, patch: Patch): WireSe
 
     // ‏`reset` הוא החלפת-הסשן, ואין לו מקבילה: ‏ACP פותר את זה בחיבור חדש.
     // אצלנו הזרם שורד את ההחלפה, ולכן היא חייבת לנסוע בו.
-    case "reset":
-      return [{ sessionUpdate: "_drive/reset" }]
+    case "reset": {
+      const reset: WireSessionUpdate = { sessionUpdate: "_drive/reset" }
+      if (!patch.messages.length && !patch.carried?.length) return [reset]
+      return [reset, ...stateToSessionUpdates(state)]
+    }
 
     default:
       // ⚠️ ה-switch ממצה את הטיפוס, ולכן זו שורה שאינה אמורה לרוץ — אבל
@@ -326,6 +408,15 @@ export type StateToSessionUpdatesOptions = {
    * **לפני** ומתרגם ל-400), אבל הצורה מקובעת כאן כדי שלא תתפרש אחרת.
    */
   fromMessage?: string
+  range?: { tail: true; maxBytes: number } | { before: number; maxBytes: number }
+  /** Precomputed slice when `snapshotPayload` already ran `selectRange`. */
+  messageSlice?: { start: number; end: number }
+  /** Opening `meta` frame: session tail only (no messages). */
+  history?: "omit"
+}
+
+export function messageWireByteSize(m: SessionMessage): number {
+  return utf8Length(JSON.stringify(messageToUpdate(m)))
 }
 
 export function stateToSessionUpdates(
@@ -341,7 +432,17 @@ export function stateToSessionUpdates(
   const cutting = opts?.fromMessage !== undefined && opts.fromMessage !== ""
   const cutIndex = cutting ? findMessageIndex(state, opts.fromMessage as string) : 0
   if (cutting && cutIndex === -1) return []
-  const visible = cutting ? state.messages.slice(cutIndex) : state.messages
+  let visible = cutting ? state.messages.slice(cutIndex) : state.messages
+
+  if (opts?.history === "omit") {
+    visible = []
+  } else if (opts?.messageSlice) {
+    visible = visible.slice(opts.messageSlice.start, opts.messageSlice.end)
+  } else if (opts?.range) {
+    const sized = selectRange({ ...state, messages: visible }, opts.range, messageWireByteSize)
+    if (!sized.ok) return []
+    visible = visible.slice(sized.start, sized.end)
+  }
 
   // ─── slice carried-snapshot C3: שזירת ה-carried במיקומם ───
   //
@@ -352,77 +453,105 @@ export function stateToSessionUpdates(
   // האינווריאנט שמחזיק את זה: סדר-המערך מתלכד עם סדר ה-`after`, כי רענון
   // הוא מחיקה + דחיפה לסוף (`recordCarried`). ⇒ מעבר יחיד לפי סדר המערך
   // בתוך כל עוגן מספיק, וה-`carried` המשוחזר יוצא זהה.
-  const carried = state.carried ?? []
+  const isOmit = opts?.history === "omit"
+  const isBeforePage = !isOmit && opts?.range !== undefined && "before" in opts.range
+  const isTailPage =
+    !isOmit &&
+    !isBeforePage &&
+    (opts?.messageSlice !== undefined || (opts?.range !== undefined && "tail" in opts.range))
 
-  // ─── slice history-cursor C0: מי מה-`carried` **יורד** בחיתוך ───
-  //
-  // 🔴 שלושת הענפים של §4.1.2, ובסדר הזה:
-  //   (א) `after === null`  ⇒ יורד. ‏`null` לעולם אינו ברשימת-ההודעות, ולכן
-  //       מבחן-"קיים ברשימה המלאה" לבדו היה מחזיר אותו כשייר — הפוך מהכלל.
-  //   (ב) עוגן שקיים ברשימה המלאה אך נחתך ⇒ יורד, **ואינו שייר**.
-  //   (ג) עוגן שאינו קיים כלל ⇒ שייר (מסלול-מת, נשמר להתנהגות).
-  //
-  // 🔴 **ההשוואה חייבת להיות מול רשימת-ההודעות המלאה.** לולאת-השיירים למטה
-  // פולטת כל `carried` שעוגנו "אינו קיים"; היא מסלול-מת היום (`reset` מנקה),
-  // אבל תחת חיתוך כל עוגן שנחתך נראה לה לא-קיים — וכל ה-`carried` הישן היה
-  // חוזר דרך הדלת האחורית. לכן `allIds` נבנה מ-`state.messages` ולא מ-`visible`.
-  const allIds = cutting ? new Set(state.messages.map((m) => m.id)) : undefined
-  const keptIds = cutting ? new Set(visible.map((m) => m.id)) : undefined
-  const isCutAway = (after: string | null): boolean => {
-    if (!cutting) return false
-    if (after === null) return true
-    return allIds!.has(after) && !keptIds!.has(after)
-  }
+  if (!isOmit && !isBeforePage) {
+    const carried = state.carried ?? []
 
-  const emitted = new Set<number>()
-  const emitCarriedAfter = (anchor: string | null): void => {
-    for (let i = 0; i < carried.length; i++) {
+    // ─── slice history-cursor C0: מי מה-`carried` **יורד** בחיתוך ───
+    //
+    // 🔴 שלושת הענפים של §4.1.2, ובסדר הזה:
+    //   (א) `after === null`  ⇒ יורד. ‏`null` לעולם אינו ברשימת-ההודעות, ולכן
+    //       מבחן-"קיים ברשימה המלאה" לבדו היה מחזיר אותו כשייר — הפוך מהכלל.
+    //   (ב) עוגן שקיים ברשימה המלאה אך נחתך ⇒ יורד, **ואינו שייר**.
+    //   (ג) עוגן שאינו קיים כלל ⇒ שייר (מסלול-מת, נשמר להתנהגות).
+    //
+    // 🔴 **ההשוואה חייבת להיות מול רשימת-ההודעות המלאה.** לולאת-השיירים למטה
+    // פולטת כל `carried` שעוגנו "אינו קיים"; היא מסלול-מת היום (`reset` מנקה),
+    // אבל תחת חיתוך כל עוגן שנחתך נראה לה לא-קיים — וכל ה-`carried` הישן היה
+    // חוזר דרך הדלת האחורית. לכן `allIds` נבנה מ-`state.messages` ולא מ-`visible`.
+    const allIds = cutting ? new Set(state.messages.map((m) => m.id)) : undefined
+    const keptIds = cutting ? new Set(visible.map((m) => m.id)) : undefined
+    const isCutAway = (after: string | null): boolean => {
+      if (!cutting) return false
+      if (after === null) return true
+      return allIds!.has(after) && !keptIds!.has(after)
+    }
+
+    const emitted = new Set<number>()
+    const pushCarriedIndex = (i: number): void => {
+      if (emitted.has(i)) return
       const e = carried[i]
-      if (e === undefined || emitted.has(i) || e.after !== anchor) continue
+      if (e === undefined) return
       emitted.add(i)
       if (typeof e.update === "object" && e.update !== null) {
         out.push(e.update as WireSessionUpdate)
       }
     }
-  }
 
-  // עוגנים שנחתכו מסומנים כ"כבר נפלטו" — כך הם אינם נשזרים, וגם אינם
-  // נאספים בלולאת-השיירים. סימון אחד, שני מסלולים.
-  for (let i = 0; i < carried.length; i++) {
-    const e = carried[i]
-    if (e !== undefined && isCutAway(e.after)) emitted.add(i)
-  }
+    const emitCarriedAfter = (anchor: string | null): void => {
+      for (let i = 0; i < carried.length; i++) {
+        const e = carried[i]
+        if (e === undefined || emitted.has(i) || e.after !== anchor) continue
+        pushCarriedIndex(i)
+      }
+    }
 
-  emitCarriedAfter(null)
-  for (const m of visible) {
-    out.push(messageToUpdate(m))
-    emitCarriedAfter(m.id)
-  }
+    for (let i = 0; i < carried.length; i++) {
+      const e = carried[i]
+      if (e !== undefined && isCutAway(e.after)) emitted.add(i)
+    }
 
-  // עוגן שאינו קיים ברשימת-ההודעות. לא אמור לקרות — `reset` מנקה את
-  // ה-buffer יחד עם ההודעות — אבל להשמיט בשקט זה בדיוק הכשל שהסלייס סוגר.
-  for (let i = 0; i < carried.length; i++) {
-    const e = carried[i]
-    if (e === undefined || emitted.has(i)) continue
-    if (typeof e.update === "object" && e.update !== null) {
-      out.push(e.update as WireSessionUpdate)
+    const visibleIds = new Set(visible.map((m) => m.id))
+
+    if (isTailPage) {
+      for (let i = 0; i < carried.length; i++) {
+        const e = carried[i]
+        if (e === undefined || emitted.has(i)) continue
+        const after = e.after
+        if (after === null || !visibleIds.has(after)) pushCarriedIndex(i)
+      }
+      for (const m of visible) {
+        out.push(...messageUpdates(m))
+        emitCarriedAfter(m.id)
+      }
+    } else {
+      emitCarriedAfter(null)
+      for (const m of visible) {
+        out.push(...messageUpdates(m))
+        emitCarriedAfter(m.id)
+      }
+      for (let i = 0; i < carried.length; i++) {
+        if (!emitted.has(i)) pushCarriedIndex(i)
+      }
+    }
+  } else if (isBeforePage) {
+    for (const m of visible) {
+      out.push(...messageUpdates(m))
     }
   }
 
-  out.push(
-    ...changesToUpdates({
-      title: state.title,
-      commands: state.commands,
-      configOptions: state.configOptions,
-      modes: state.modes,
-      contextUsage: state.contextUsage,
-      turnState: state.turnState,
-      lastTurnError: state.lastTurnError,
-      status: state.status,
-      pending: state.pending,
-      capabilities: state.capabilities,
-      quota: state.quota,
-    }),
-  )
+  if (!isBeforePage) {
+    out.push(
+      ...changesToUpdates({
+        title: state.title,
+        commands: state.commands,
+        configOptions: state.configOptions,
+        modes: state.modes,
+        contextUsage: state.contextUsage,
+        turnState: state.turnState,
+        lastTurnError: state.lastTurnError,
+        status: state.status,
+        pending: state.pending,
+        capabilities: state.capabilities,
+        quota: state.quota,
+      }),
+    )
+  }
   return out
 }

@@ -10,19 +10,12 @@
  * from set size; `via` derives from row transports (ws wins over http).
  */
 
-import type { CliKind } from "@drive-coding/core"
 import { createLogger } from "@drive-coding/core/log"
-import { loadCliSpecsOverride } from "@drive-coding/provider/config"
-import type { ConnectOpts, ProviderConnection } from "@drive-coding/provider/connection"
-import {
-  connectCodexInProcess,
-  connectInProcess,
-  connectSpawn,
-  decodeWireLine,
-} from "@drive-coding/provider/connection"
+import { decodeWireLine, type ProviderConnection } from "@drive-coding/provider/connection"
 import type { SpawnBridgeInput } from "@drive-coding/provider/spawn"
 import { httpCacheInvalidateAll } from "../delivery/http-cache.js"
 import type { WireRecorder, WireSession } from "../delivery/wire-recorder.js"
+import type { SidecarConnectOpts } from "./connect-via-sidecar.js"
 import {
   connCharterAtConnect,
   consumeConnCharter,
@@ -32,7 +25,6 @@ import { deriveLastSeenAt, deriveVia, syncAttached } from "./connection-registry
 import { openProviderConnection } from "./open-connection.js"
 
 const wireLog = createLogger("backend.acp.wire")
-const cfgLog = createLogger("backend.acp.config")
 
 export type ConnectionVia = "ws" | "http"
 
@@ -59,7 +51,7 @@ export type ConnectionRegistry = {
   connect(
     agentId: string,
     cliKind: SpawnBridgeInput["cliKind"],
-    opts: ConnectOpts,
+    opts: SidecarConnectOpts,
   ): Promise<ProviderConnection>
 
   get(agentId: string): ProviderConnection | undefined
@@ -82,7 +74,6 @@ export type ConnectionRegistry = {
 
   isAttached(agentId: string): boolean
   getEpoch(agentId: string): number
-  isOwnedByWs(agentId: string): boolean
 
   getRuntimeInfo(agentId: string): {
     pid: number | null
@@ -97,22 +88,20 @@ export type ConnectionRegistry = {
   listHttpConnectionIds(
     agentId: string,
   ): Array<{ connectionId: string; lastSeenAt: number; stream?: ReadableStream<unknown> }>
+  listViewerRows(
+    agentId: string,
+  ): Array<{ connectionId: string; lastSeenAt: number; stream?: ReadableStream<unknown> }>
 
   close(agentId: string): Promise<void>
   onCrash(
     cb: (agentId: string, info: import("@drive-coding/provider/spawn").BridgeCrashInfo) => void,
   ): () => void
-
-  /** slice connection-set C1: injected from ws-agent — activeFeWs.has, not the set. */
-  setWsSocketChecker(checker: (agentId: string) => boolean): void
 }
 
 export function createConnectionRegistry(opts?: {
   wireRecorder?: WireRecorder
-  isWsSocketActive?: (agentId: string) => boolean
 }): ConnectionRegistry {
   const wireRecorder = opts?.wireRecorder
-  let wsSocketChecker = opts?.isWsSocketActive ?? (() => false)
   const map = new Map<string, ConnEntry>()
   const crashListeners = new Set<
     (agentId: string, info: import("@drive-coding/provider/spawn").BridgeCrashInfo) => void
@@ -134,10 +123,6 @@ export function createConnectionRegistry(opts?: {
   }
 
   return {
-    setWsSocketChecker(checker) {
-      wsSocketChecker = checker
-    },
-
     async connect(agentId, cliKind, connectOpts) {
       if (map.has(agentId)) {
         throw new Error(`connection-registry: agentId already live: ${agentId}`)
@@ -228,10 +213,11 @@ export function createConnectionRegistry(opts?: {
       const e = map.get(agentId)
       if (!e) return
 
-      const hadHttp = [...e.connections.values()].some((row) => row.via === "http")
+      const hadViewer = e.connections.size > 0
       const existing = e.connections.get(connectionId)
 
       if (existing) {
+        existing.via = via
         existing.lastSeenAt = Date.now()
         if (stream !== undefined) existing.stream = stream
       } else {
@@ -240,9 +226,8 @@ export function createConnectionRegistry(opts?: {
           lastSeenAt: Date.now(),
           ...(stream !== undefined ? { stream } : {}),
         })
-        if (via === "http" && !hadHttp) e.ownershipEpoch++
-        if (via === "ws") e.ownershipEpoch++
       }
+      if (!hadViewer) e.ownershipEpoch++
 
       syncAttached(e)
       httpCacheInvalidateAll()
@@ -288,10 +273,6 @@ export function createConnectionRegistry(opts?: {
       return map.get(agentId)?.ownershipEpoch ?? 0
     },
 
-    isOwnedByWs(agentId) {
-      return wsSocketChecker(agentId)
-    },
-
     getLastSeenAt(agentId) {
       const e = map.get(agentId)
       if (!e) return null
@@ -311,6 +292,12 @@ export function createConnectionRegistry(opts?: {
           out.push({ connectionId, lastSeenAt: row.lastSeenAt, stream: row.stream })
       }
       return out
+    },
+
+    listViewerRows(agentId) {
+      return [...(map.get(agentId)?.connections ?? [])].map(
+        ([connectionId, { lastSeenAt, stream }]) => ({ connectionId, lastSeenAt, stream }),
+      )
     },
 
     getRuntimeInfo(agentId) {

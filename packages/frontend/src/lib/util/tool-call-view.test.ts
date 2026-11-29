@@ -1,9 +1,11 @@
-import { describe, it, expect } from "vitest"
+import { describe, expect, it } from "vitest"
 import type { ToolCall } from "$lib/types/bubble"
 import { isHumanTitle, normalizeToolCall, pickSummary } from "./tool-call-view"
 import { formatToolInput } from "./tool-format"
 
-function makeToolCall(overrides: Partial<ToolCall> & Pick<ToolCall, "toolCallId" | "name">): ToolCall {
+function makeToolCall(
+  overrides: Partial<ToolCall> & Pick<ToolCall, "toolCallId" | "name">,
+): ToolCall {
   return {
     args: {},
     status: "completed",
@@ -182,5 +184,27 @@ describe("normalizeToolCall", () => {
     const view = normalizeToolCall(tc)
     expect(view.input.kind).toBe("empty")
     expect(view.hasDetails).toBe(false)
+  })
+
+  it("reads canonical tool output", () => {
+    const tc = makeToolCall({
+      toolCallId: "m1",
+      name: "shell",
+      output: { text: "done", exitCode: 0 },
+    })
+    const view = normalizeToolCall(tc)
+    expect(view.output).toEqual({ kind: "text", text: "done", exitCode: 0 })
+  })
+
+  it("preserves rich content alongside canonical output on the view model", () => {
+    const tc = makeToolCall({
+      toolCallId: "m2",
+      name: "shell",
+      output: { text: "body" },
+      content: [{ type: "text", text: "rich block" }],
+    })
+    const view = normalizeToolCall(tc)
+    expect(view.richContent).toHaveLength(1)
+    expect(view.output).toEqual({ kind: "text", text: "body" })
   })
 })

@@ -1,16 +1,24 @@
 /**
  * session-view.ts — SessionView port.
  *
- * ה-port מגדיר את ה-contract שה-VM צורך (C3) ו-LocalSessionView מממש (C2).
- * RemoteSessionView (S5) מממש אותו באמצעות HTTP+SSE ל-SessionHost בשרת (לא WS —
- * EventSource לא תומך ב-POST/headers, ולכן fetch+ReadableStream + reconnect ידני).
+ * The view model consumes this contract. RemoteSessionView connects to the server's
+ * SessionHost through either WebSocket or HTTP with SSE.
  *
  * ─── slice session-view-port C2 ───
  */
 
-import type { Patch, SessionState } from "@drive-coding/core/session"
+import type { Patch, SessionMessage, SessionState } from "@drive-coding/core/session"
 import type { PromptBlocks } from "@drive-coding/provider/client"
 import type { SessionInfo } from "$lib/adapters/sessions"
+
+export type ViewTerminal = { terminal: true; terminalError?: string }
+
+export type HistoryWindowState = {
+  firstSeq: number | null
+  lastSeq: number | null
+  hasMore: boolean
+  watermark: number
+}
 
 /** Single delivery unit from view to VM. Order guaranteed: same channel, same queue. */
 export type ViewEmission = {
@@ -18,16 +26,54 @@ export type ViewEmission = {
   patches: Patch[]
   /** Raw session/update as received from the wire. Empty on synthetic reset. */
   updates: unknown[]
+  /** The reader has stopped reconnecting and this session is no longer attached. */
+  terminal?: true
+  /** Crash reason fetched by the view after the session stream ends. */
+  terminalError?: string
+  activity?: true
+  historyState?: {
+    window: HistoryWindowState
+    error: string | null
+    reloading: boolean
+    loadingOlder: boolean
+    olderError: string | null
+  }
+} & (
+  | { history: "older"; messages: SessionMessage[] }
+  | { history?: "tail" | "reload" | "reset"; messages?: never }
+)
+
+export type HistoryController = {
+  readonly window: HistoryWindowState
+  readonly error: string | null
+  readonly reloading: boolean
+  readonly loadingOlder: boolean
+  readonly olderError: string | null
+  loadOlder(): Promise<void>
+  retry(): Promise<void>
+}
+
+export function readViewEmission(
+  session: { status: string; error: string | null },
+  emission: ViewEmission | undefined,
+): ViewEmission | undefined {
+  if (emission?.terminalError) session.error = emission.terminalError
+  if (emission?.terminal && session.status === "connected") session.status = "disconnected"
+  if (
+    emission &&
+    (emission.patches.length > 0 ||
+      emission.updates.length > 0 ||
+      emission.history !== undefined ||
+      emission.historyState !== undefined ||
+      emission.activity === true)
+  ) {
+    return emission
+  }
 }
 
 /**
  * SessionView — port עבור גישה למצב הסשן + methods לניהולו.
- *
- * שני מימושים:
- * - LocalSessionView (C2): עוטף AcpClient + WsAcpTransport — in-process.
- * - RemoteSessionView (S5): HTTP+SSE ל-SessionHost בשרת — out-of-process.
- *
- * ה-VM (C3) מקבל SessionView ב-DI ואינו יודע על המימוש.
+
  */
 export interface SessionView {
   /** מצב הסשן העכשווי — כולל כל שדות SessionState מ-C1 (status, turnState, pending, ...). */
@@ -101,4 +147,7 @@ export interface SessionView {
 
   /** סוגר את החיבור ומפנה משאבים. מבטל pending permission/elicitation כ-cancelled. */
   close(): Promise<void>
+
+  /** Tail/history window control (slice fast-session-open-1). */
+  readonly history: HistoryController
 }

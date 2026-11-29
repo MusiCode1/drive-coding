@@ -29,7 +29,7 @@ import { createLogger } from "@drive-coding/core/log"
 import { describeCrash } from "@drive-coding/provider/spawn"
 import type { ConnectionRegistry } from "../acp/connection-registry.js"
 import { buildAgentIdentityEnv } from "../agent-identity.js"
-import { clearGrantsFor } from "../agent-scope.js"
+import { clearGrantsFor, markClosing } from "../agent-scope.js"
 import { stopAgentUnit } from "../agents/agent-launcher.js"
 import { loopbackBaseUrl, type UrlConfig } from "../delivery/public-url.js"
 import { buildOpencodeConfigContent } from "../plugin-config.js"
@@ -89,8 +89,7 @@ export type AgentOrchestrator = {
   deleteAllAndKill(): Promise<CloseAllResult>
 
   /**
-   * מחזיר את פורט ה-bridge עבור מזהה סוכן נתון (עבור ניתוב ב-ws-agent).
-   * תמיד מחזיר 0 — in-process, אין WS-bridge אמיתי (נשמר לתאימות).
+   * Returns 0 for compatibility with callers that expect a bridge port.
    */
   getBridgePort(id: string): number | null
 
@@ -269,6 +268,7 @@ export function createAgentOrchestrator(deps: {
 
     async deleteAndKill(id: string): Promise<void> {
       log.info({ agentId: id }, "deleteAndKill")
+      markClosing(id)
       clearGrantsFor(id)
       // slice remote-warm-reconnect C2b: הסרת host מיד (לפני close) — אין חלון
       // שבו GET /events מחזיר host של סוכן שנמחק.
@@ -304,8 +304,6 @@ export function createAgentOrchestrator(deps: {
     },
 
     getBridgePort(_id: string): number | null {
-      // in-process pipe — אין WS-bridge אמיתי; תמיד 0.
-      // ws-agent משתמש ב-connectionRegistry.get() לבדיקת presence, לא ב-port.
       return 0
     },
   }

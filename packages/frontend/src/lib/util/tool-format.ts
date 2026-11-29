@@ -1,4 +1,5 @@
-import type { ToolContent, ToolLocation } from "$lib/types/bubble"
+import type { ToolOutput } from "@drive-coding/core/session"
+import type { ToolLocation } from "$lib/types/bubble"
 
 export type ToolInputView =
   | { kind: "command"; command: string; description?: string }
@@ -97,11 +98,61 @@ export function formatLocation(loc: ToolLocation): string {
 
 export type ToolOutputView =
   | { kind: "empty" }
-  | { kind: "text"; text: string }
-  | { kind: "terminal"; stdout: string; stderr: string; exitCode: number }
-  | { kind: "error"; message: string }
+  | { kind: "text"; text: string; exitCode?: number; truncated?: true }
+  | { kind: "terminal"; stdout: string; stderr: string; exitCode: number; truncated?: true }
+  | { kind: "error"; message: string; truncated?: true }
   | { kind: "stat"; stats: { key: string; value: string }[] }
   | { kind: "json"; json: string }
+
+/** Drop a leading partial line from capped output. No newline means show the stored tail. */
+export function visibleCappedText(text: string): string {
+  const breakAt = text.indexOf("\n")
+  return breakAt === -1 ? text : text.slice(breakAt + 1)
+}
+
+/** null, undefined, "" and false are an absent error, not a failure. */
+function isRealErrorValue(value: unknown): boolean {
+  return value !== null && value !== undefined && value !== "" && value !== false
+}
+
+function viewFromMappedScalars(raw: unknown, mapped: ToolOutput): ToolOutputView | undefined {
+  const truncation = mapped.truncated ? { truncated: mapped.truncated } : {}
+  const show = (text: string): string => (mapped.truncated ? visibleCappedText(text) : text)
+  if (
+    mapped.exitCode !== undefined &&
+    (mapped.stdout !== undefined || mapped.stderr !== undefined)
+  ) {
+    return {
+      kind: "terminal",
+      stdout: show(mapped.stdout ?? ""),
+      stderr: show(mapped.stderr ?? ""),
+      exitCode: mapped.exitCode,
+      ...truncation,
+    }
+  }
+
+  if (typeof mapped.error === "string" && isRealErrorValue(mapped.error)) {
+    return { kind: "error", message: show(mapped.error), ...truncation }
+  }
+
+  if (mapped.isError === true) {
+    const message =
+      mapped.text !== undefined && mapped.text.length > 0 ? mapped.text : prettyJson(raw)
+    return { kind: "error", message: show(message), ...truncation }
+  }
+
+  if (mapped.text !== undefined) {
+    const view: { kind: "text"; text: string; exitCode?: number; truncated?: true } = {
+      kind: "text",
+      text: show(mapped.text),
+      ...truncation,
+    }
+    if (mapped.exitCode !== undefined) view.exitCode = mapped.exitCode
+    return view
+  }
+
+  return undefined
+}
 
 function isFlatScalarObject(obj: Record<string, unknown>): boolean {
   const keys = Object.keys(obj)
@@ -127,7 +178,7 @@ function joinTextBlocks(content: unknown): string {
  * Maps raw tool output (ACP: intentionally untyped) to a display-ready view.
  * Pure. Never throws. Does not use i18n — the component translates.
  */
-export function normalizeToolOutput(rawOutput: unknown): ToolOutputView {
+export function normalizeToolOutputGeneric(rawOutput: unknown): ToolOutputView {
   if (rawOutput === undefined || rawOutput === null || rawOutput === "") {
     return { kind: "empty" }
   }
@@ -160,7 +211,7 @@ export function normalizeToolOutput(rawOutput: unknown): ToolOutputView {
     }
   }
 
-  if ("error" in obj && !Array.isArray(obj.content)) {
+  if ("error" in obj && !Array.isArray(obj.content) && isRealErrorValue(obj.error)) {
     const err = obj.error
     const message = typeof err === "string" ? err : prettyJson(err)
     return { kind: "error", message }
@@ -206,4 +257,9 @@ export function normalizeToolOutput(rawOutput: unknown): ToolOutputView {
   }
 
   return { kind: "json", json: prettyJson(rawOutput) }
+}
+
+export function normalizeToolOutput(rawOutput: unknown, output?: ToolOutput): ToolOutputView {
+  const canonical = output === undefined ? undefined : viewFromMappedScalars(rawOutput, output)
+  return canonical ?? normalizeToolOutputGeneric(rawOutput)
 }

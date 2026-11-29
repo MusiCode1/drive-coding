@@ -8,6 +8,7 @@ import { onConfigChange } from "@drive-coding/provider/config"
 import { serveStatic } from "@hono/node-server/serve-static"
 import type { Hono } from "hono"
 import { agentDocFiles } from "../agent-docs-runtime.js"
+import { checkNotifyOnDoneScope } from "../scope-write.js"
 import { isBinary } from "../binary.js"
 import { applyReloadEffects, reloadRuntimeConfig } from "../config/runtime-config.js"
 import { bootAgentEvents } from "../delivery/agent-events-boot.js"
@@ -33,6 +34,7 @@ import { registerHttpOptions } from "../delivery/http-options.js"
 import { registerProxyHttp } from "../delivery/http-proxy.js"
 import { registerReloadConfigHttp } from "../delivery/http-reload-config.js"
 import { registerHttpScopePolicy } from "../delivery/http-scope-policy.js"
+import { registerSessionLookupHttp } from "../delivery/http-session-lookup.js"
 import { registerTokenUsageHttp } from "../delivery/http-token-usage.js"
 import { registerTtsCapabilitiesHttp } from "../delivery/http-tts-capabilities.js"
 import { registerUsageHttp } from "../delivery/http-usage.js"
@@ -80,6 +82,11 @@ export async function buildApp(
     registry,
     orchestrator: orchestratorWithEvents,
     sessionHistoryStore,
+    checkNotifyOnDone: (token, subscriberAgentId) =>
+      checkNotifyOnDoneScope(token, subscriberAgentId, {
+        registry,
+        sessionRegistry: agentSessionRegistry,
+      }),
     bridgeManager: connectionRegistry,
     env,
   })
@@ -113,6 +120,7 @@ export async function buildApp(
 
   registerUsageHttp(app, { usageStore })
   registerTokenUsageHttp(app, { tokenUsageStore })
+  registerSessionLookupHttp(app, { sessionHistoryStore })
   registerCliUsageHttp(app, { sessionHistoryStore })
   registerCliAvailabilityHttp(app, env)
 

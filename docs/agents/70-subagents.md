@@ -11,13 +11,15 @@ surface: [http, mcp]
 stability: stable
 routes:
   - GET /api/agent-prompt
+  - DELETE /api/agents/:id/subscribe
   - DELETE /api/agents
 mcp_tools:
   - session_open
+  - agent_unsubscribe
   - notify_parent
   - session_surface
-docs_version: 1.10.1
-updated: 2026-11-18
+docs_version: 1.14.0
+updated: 2026-11-25
 ---
 
 # Subagents
@@ -51,29 +53,34 @@ and your session memory.
 
 ## notify_parent
 
-Registration lives in **`delivery/agent-events-mcp-tools.ts:99`** (not `mcp-write-tools.ts`).
+`registerAgentEventMcpTools` in `delivery/agent-events-mcp-tools.ts` registers this tool.
 
-**`notify_parent` appears in the MCP tool list only when the session has `parentAgentId`.** A root session will not see it — that is expected, not a bug (`agent-events-mcp-tools.ts:95-99`).
+**`notify_parent` appears in the MCP tool list only when the session has `parentAgentId`.**
 
-The tool prompts the parent's live session with your text (`agent-events-mcp-tools.ts:102-117`).
+The tool prompts the parent's live session with your text.
 When you are a known caller, that text is wrapped as **`drive-coding-msg` v1** with **`sender`**
 set to **your** agent id/name and **`body`** equal to the notify text — same shape as
 **session_send**. The parent should read **`sender`** as “which child spoke”, not as proof the
 user typed the message.
 
 HTTP alternative for event delivery: **`POST /api/agents/:id/subscribe`** (documented in `97-transports`).
+To stop receiving those events, call **`agent_unsubscribe { agentId: "<watched>" }`** with
+your identity header or **`DELETE /api/agents/:id/subscribe`** with
+`{ "subscriberAgentId": "<your agent id>" }`. The same calls stop registrations made through
+`notifyOnDone`.
 
-## Closing agents — no cascade
+## Closing agents
 
-**Closing a parent does not close its children.** Each child must be **`session_close`** / **`DELETE /api/agents/:id`** on its own id.
+`session_close` and `DELETE /api/agents/:id` close one agent. Children stay open.
 
-- **`DELETE /api/agents/:id`** → `deleteAndKill` removes **one** agent id (`http-agents.ts:148-154` → orchestrator).
-- **`DELETE /api/agents`** (no id) → **`deleteAllAndKill`** — fleet wipe, **not** a parent/child cascade (`http-agents.ts:145`).
+`DELETE /api/agents` returns a report with `closed` and `failed` arrays. A valid scoped
+token limits the operation to the caller and its descendants and adds
+`skipped: [{ id, reason: "scope" }]` for agents outside that subtree. With a master
+token or no token, it attempts to close every agent and omits `skipped`.
 
-| Route | Status | Anchor |
-|-------|--------|--------|
-| `DELETE /api/agents` | `200` JSON summary | `http-agents.ts:145` |
-| `DELETE /api/agents/:id` | `204` empty body | `http-agents.ts:154` |
-| `DELETE /api/agents/:id` | `404` when no agent with that id exists in the registry | `http-agents.ts:150-151` |
-
-Do not describe recursive or cascade deletion; it is not implemented in `deleteAndKill`.
+| Route | Status |
+|-------|--------|
+| `DELETE /api/agents` | `200` with per-agent results |
+| `DELETE /api/agents` | `403` with `scope-denied` for an invalid token |
+| `DELETE /api/agents/:id` | `204` after closing the agent |
+| `DELETE /api/agents/:id` | `404` when the agent is absent |

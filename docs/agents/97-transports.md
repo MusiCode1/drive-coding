@@ -1,11 +1,12 @@
 ---
 id: transports
 title: Transports — HTTP, SSE, MCP, WebSocket
-summary: When to use REST, agent events SSE, Streamable HTTP MCP, or browser WebSockets.
+summary: Choose REST, SSE, MCP, or WebSocket, and manage subscriptions to agent events.
 read_when:
   - You need server push for turn events but HTTP alone is stateless
   - You integrate via MCP Streamable HTTP at /api/mcp
-  - You wonder why /ws/agent is not in the OpenAPI spec
+  - You want to subscribe to an agent's events or stop receiving them
+  - You want to receive session events or send RPC calls over WebSocket
 tags: [transports]
 surface: [http, mcp]
 stability: stable
@@ -14,11 +15,13 @@ routes:
   - POST /api/mcp
   - DELETE /api/mcp
   - POST /api/agents/:id/subscribe
+  - DELETE /api/agents/:id/subscribe
   - DELETE /api/agents/:id/connection
 mcp_tools:
   - session_subscribe
-docs_version: 1.10.1
-updated: 2026-11-18
+  - agent_unsubscribe
+docs_version: 1.14.0
+updated: 2026-11-25
 ---
 
 # Transports
@@ -41,19 +44,37 @@ Plain request/response is the default agent surface. There is **no server→clie
 |--------|------|--------|
 | `404` | Unknown target agent | `agent-events-http.ts:18` |
 | `400` | Invalid JSON or body | `agent-events-http.ts:24`, `agent-events-http.ts:28` |
-| `204` | Subscribed | `agent-events-http.ts:33` |
+| `403` | Subscriber scope denied | `agent-events-http.ts` |
+| `204` | Subscribed | `agent-events-http.ts` |
 
 ### The same bus over MCP — `session_subscribe`
 
 `session_subscribe` `{ agent, subscriber?, includeLastAssistantText? }` registers `subscriber`
 (default: your `X-Drive-Coding-Agent`) for the target `agent`'s events and returns
 `{ ok: true, agent, subscriber }`. An unknown target, or no subscriber and no header, is an
-error. Repeating the call with the same options is a no-op; new options update the subscription.
+error. Scoped writes are checked against the effective subscriber as described in
+`60-identity-and-scopes`. Repeating the same options leaves the subscription unchanged.
+New options update it.
 
 Events arrive in the subscriber's own session as a system envelope (`45-render-contract`):
 `<event-kind>turn-ended</event-kind>` when a turn ends — not that the task is done — and
 `<event-kind>stall-suspected</event-kind>` when a turn looks stuck, a suspicion only. With
 `includeLastAssistantText`, turn-ended carries a truncated preview of the agent's last reply.
+
+### Stop receiving agent events
+
+Send **`DELETE /api/agents/:id/subscribe`** with JSON `{ "subscriberAgentId": "<uuid>" }`.
+The HTTP response is `204` for removal or an absent pair, `400` for an invalid body, or
+`403` when scope denies the request.
+
+Over MCP, call **`agent_unsubscribe`** with `{ agentId: "<watched>", subscriberAgentId: "<subscriber>" }`.
+Omit `subscriberAgentId` to use the caller identity header. Success returns
+`{ ok: true, agentId, subscriberAgentId }`. Invalid input, missing subscriber identity or denied scope
+returns a tool error.
+
+Both transports remove the same pair, including registrations made with `notifyOnDone`.
+A repeated removal succeeds even after either agent closes. New events for that pair stop
+after removal. An event already dispatched for delivery may still arrive.
 
 ## MCP Streamable HTTP — `/api/mcp`
 
@@ -65,15 +86,61 @@ One registration handles **`POST`**, **`GET`**, and **`DELETE`** on the same pat
 
 Prefer MCP for **`session_*`** tools when your CLI already speaks MCP; prefer HTTP RPC when mirroring the FE (`50-rpc`).
 
-## WebSocket (browser FE)
+## WebSocket — session channel
 
-**`/ws/agent/:id`** and **`/ws/echo`** exist for the drive-first PWA (`boot/ws.ts:96`, `boot/ws.ts:103`). They are **intentionally omitted** from `openapi.json` and from `routes:` here — coding agents on the same host should use HTTP/MCP, not impersonate the browser WS client.
+**`/ws/session/:id`** is the browser's only session WebSocket. Upgrade
+**`GET /ws/session/:id?connectionId=…&epoch=…&snapshot=full|meta`** to open a viewer.
+`connectionId`, `epoch`, and `snapshot` are optional (`snapshot` defaults to `full`).
+Provide a unique `connectionId` and reuse it for that viewer's HTTP presence and detach
+requests. Invalid `snapshot` closes with **4400** (same contract as SSE).
+
+- The server sends one JSON object `{event, id?, data}` per frame. The event
+  names and the contents of the `data` string match the SSE stream in
+  [Reading output](40-reading-output.md).
+- Send RPC and reply as JSON-RPC requests
+  `{jsonrpc:"2.0", id, method, params}`. Use a numeric `id` and method
+  `_drive/rpc` or `_drive/reply`. Put the full body of the corresponding
+  HTTP POST in `params`. The response is
+  `{jsonrpc:"2.0", id, result:{status, body}}`. With a scoped caller, pass
+  the scope header in the upgrade request.
+- **`POST /api/agents/:id/presence`** renews the viewer row. Send
+  `Acp-Connection-Id` with the viewer's ID. WS and SSE viewer rows use the same
+  `HTTP_OWNER_TTL_MS`.
+- Clients must send `$/ping` after opening the socket and at intervals
+  shorter than 60 seconds. Each ping requests a `$/pong` and renews socket
+  liveness only. The server checks every 20 seconds and terminates sockets
+  whose last ping is more than 60 seconds old. The client sees `1006` even if
+  it was still receiving session frames.
+- Send `$/detach` to release the viewer. Ping, pong, and detach are JSON-RPC
+  notifications.
+
+SSE and WebSocket viewers can share one session and viewing epoch. The first
+viewer after the group becomes empty starts a new epoch. If a supplied
+`epoch` is older than the server's epoch, the connection closes with `4409`
+before opening the session host.
+
+| Close code | Meaning |
+|---|---|
+| `1000` | Viewer released, expired, or stream ended |
+| `1006` | Abnormal closure, including server termination after missed pings |
+| `4401` | Agent authentication is required |
+| `4404` | Agent connection is missing |
+| `4409` | Stale epoch |
+| `4500` | Internal failure |
+
+An opening failure sends an `error` frame with the HTTP error body encoded
+in `data` before closing with `4000 + HTTP status`. The `taken-over` event is
+reserved for protocol compatibility. This server never emits it.
+
+**`/ws/echo`** carries browser configuration notifications.
 
 ## DELETE /api/agents/:id/connection
 
-Drops one viewer connection row; **does not** kill the agent or session host (`connection.ts:4-6`, `connection.ts:21-34`).
+Releases the selected viewer connection and ends its SSE or WebSocket stream. The
+agent, session host, and other viewers stay active (`boot/ws.ts`, `connection.ts`).
 
 | Status | When | Anchor |
 |--------|------|--------|
 | `404` | No connection registry for agent | `connection.ts:25` |
-| `204` | Removed (or no-op when connection id absent) | `connection.ts:34` |
+| `403` | Viewer detach denied by scope policy | `boot/ws.ts` |
+| `204` | Viewer released or connection id absent or unknown | `connection.ts` |

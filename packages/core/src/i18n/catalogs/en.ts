@@ -39,6 +39,12 @@ export const en: Catalog = {
   "chat.prompt.placeholder": "Type a prompt…",
   "chat.send": "Send",
   "chat.disconnect": "Disconnect",
+  "chat.history.edge.label": "Chat history",
+  "chat.history.loadOlder": "Show earlier messages",
+  "chat.history.loadingOlder": "Loading earlier messages…",
+  "chat.history.start": "Start of conversation",
+  "chat.history.error": "History failed to load",
+  "chat.history.retry": "Retry",
   "chat.audioToggle": "Audio",
 
   // ─── voice picker ─── (slice 9)
@@ -105,7 +111,7 @@ export const en: Catalog = {
   "settings.beUrl.invalid": "Invalid URL",
   "settings.beUrl.saved": "Saved ✓",
   "settings.scopePolicy.title": "Cross-agent approvals",
-  "settings.scopePolicy.message": "Send messages",
+  "settings.scopePolicy.message": "Send messages and cancel turns",
   "settings.scopePolicy.update": "Change another agent",
   "settings.scopePolicy.close": "Close another agent",
   "settings.scopePolicy.option.ask": "Ask",
@@ -156,9 +162,6 @@ export const en: Catalog = {
   "record.status.idle": "Tap to record",
   "record.send": "Send",
   "record.placeholder": "Type a prompt…",
-  "record.reconnect": "Reconnect",
-  "record.reconnecting": "Reconnecting…",
-  "record.reconnectAttempt": "attempt",
   "live.toggle.open": "Live conversation",
   "live.toggle.close": "Close live",
   // live-silence-cost
@@ -244,8 +247,6 @@ export const en: Catalog = {
   "connect.agents.killConfirm": "Sure?",
   "connect.agents.inUse": "Open in another tab",
   // ─── reconnect-ws-takeover Commit 2 ─── (panel takeover-affordance)
-  "connect.agents.takeOver": "Take over",
-  "connect.agents.takeOverConfirm": "Open elsewhere — take over?",
   "connect.agents.noSession": "No active session",
   // ─── agent-busy-indicator ─── (slice agent-busy-indicator)
   "connect.agents.working": "working…",
@@ -311,7 +312,7 @@ export const en: Catalog = {
   "session.fieldsEmpty": "No fields",
   // ─── scope-policy-per-caller ───
   "session.scopePolicy.title": "Approvals for this agent",
-  "session.scopePolicy.message": "Send messages",
+  "session.scopePolicy.message": "Send messages and cancel turns",
   "session.scopePolicy.update": "Change another agent",
   "session.scopePolicy.close": "Close another agent",
   "session.scopePolicy.option.inherit": "Inherit global",
@@ -329,12 +330,6 @@ export const en: Catalog = {
     "Applies to writes outside your agent subtree. Not a security boundary — visibility and predictable behavior.",
   "session.leaveRunning": "Leave — keep running",
   "session.closeSession": "Shut the process down completely",
-  "session.leaveWarning.title": "Agent will keep running",
-  "session.leaveWarning.body":
-    "The run will stall when a permission request arrives, because the browser is the ACP client. To prevent stalling: switch to bypass-permissions mode before leaving.",
-  "session.leaveWarning.confirm": "Leave anyway",
-  "session.leaveWarning.cancel": "Cancel",
-  "session.leaveWarning.dontShowAgain": "Don't show this message again",
   // ─── playbackControls ─── (slice B1-controls-ui)
   "playbackControls.stopRun": "Stop run",
   "playbackControls.stopRun.thinking": "Stop run",
@@ -476,7 +471,6 @@ export const en: Catalog = {
   "authGuidance.envVar.setLabel": "Set:",
   "authGuidance.envVar.linkLabel": "Get credentials",
   // ─── reconnect takeover ─── (slice reconnect-ws-takeover)
-  "session.openedElsewhere": "This session was opened elsewhere",
   // ─── reconnect-ws-takeover Commit 3 ─── (טבעת-חיבור פר-סשן, ActiveProcessesPanel)
   "connect.agents.connected": "Connected",
   "connect.agents.disconnected": "Disconnected",
@@ -508,11 +502,10 @@ export const en: Catalog = {
   "sessionUrl.notFound.body":
     "The session you requested is not available. It may have closed or the agent is not running.",
   "sessionUrl.notFound.back": "Back to home",
-  "sessionUrl.takeover.title": "Active connection",
-  "sessionUrl.takeover.body":
-    "This session is already connected from another device or tab. Connecting here will disconnect it.",
-  "sessionUrl.takeover.confirm": "Connect anyway",
-  "sessionUrl.takeover.cancel": "Cancel",
+  "sessionUrl.busy.title": "A turn is running",
+  "sessionUrl.busy.body":
+    "You can't switch sessions while the agent is working. Wait for the turn to finish, or stop it, then try again.",
+  "sessionUrl.busy.back": "Back to session",
   // ─── agent-patch-unify C4: finding 3 — newSession over remote is not supported yet ─── (message only, no navigation)
   // ─── sidebar-resize ───
   "sidebar.resizeHandle": "Drag to resize width",
@@ -524,6 +517,7 @@ export const en: Catalog = {
   "connect.cwd.combo.loadError": "Failed to load folders",
   // ─── tool output (tool-render-fidelity) ───
   "chat.tool.output.exitCode": "Exit code",
+  "chat.tool.output.truncatedHead": "Beginning of output truncated — showing the end",
   "chat.tool.output.stderr": "stderr",
   "chat.tool.output.empty": "No output",
   // ─── notifications ─── (slice notify-local)
@@ -626,6 +620,15 @@ export const en: Catalog = {
   "scopePrompt.title": "Write request to another session",
   "scopePrompt.caller": "Requester",
   "scopePrompt.target": "Target session",
+  "scopePrompt.watched": "Watched session",
+  "scopePrompt.watchedAgentPendingCreation": "The agent about to be created",
+  "scopePrompt.messageGrant": "Allows sending messages and canceling turns for this session",
+  "scopePrompt.subscribeGrant": "{caller} can subscribe {target} to events from any session",
+  "scopePrompt.allowAlways": "Always allow",
+  "scopePrompt.verb.subscribe": "Subscribe to events",
+  "scopePrompt.unsubscribeGrant": "{caller} can unsubscribe {target} from any agent's events",
+  "scopePrompt.verb.unsubscribe": "Unsubscribe from events",
+  "scopePrompt.verb.detach": "Detach viewer",
   "scopePrompt.action": "Action",
   "scopePrompt.verb.close": "Close session",
   "scopePrompt.verb.patch": "Update session details",

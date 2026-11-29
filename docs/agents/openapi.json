@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "drive-coding HTTP API",
-    "version": "1.10.1",
+    "version": "1.17.0",
     "description": "Documentable Hono routes on the drive-coding backend. Generated from code — run `bun scripts/gen-openapi.mjs` to refresh."
   },
   "paths": {
@@ -681,6 +681,16 @@
               }
             }
           },
+          "403": {
+            "description": "Subscriber scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Agent not found",
             "content": {
@@ -698,6 +708,55 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AgentSubscribeBody"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_api_agents_id_subscribe",
+        "summary": "DELETE /api/agents/:id/subscribe",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Subscription removed or already absent"
+          },
+          "400": {
+            "description": "Invalid JSON or unsubscribe body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Subscriber scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentUnsubscribeBody"
               }
             }
           }
@@ -763,6 +822,16 @@
               }
             }
           },
+          "403": {
+            "description": "notifyOnDone subscriber scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Agent spawn failed",
             "content": {
@@ -790,7 +859,57 @@
         "summary": "DELETE /api/agents",
         "responses": {
           "200": {
-            "description": "OK",
+            "description": "Bulk close results. Scoped tokens select the caller's subtree.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["closed", "failed"],
+                  "properties": {
+                    "closed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "failed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "error"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "error": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "description": "Agents outside the selected subtree. Present for scoped tokens.",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "reason"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "const": "scope"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Invalid scope token",
             "content": {
               "application/json": {
                 "schema": {
@@ -950,6 +1069,65 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "delete_api_recordings_id",
+        "summary": "DELETE /api/recordings/:id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Drive-Coding-Scope",
+            "in": "header",
+            "required": false,
+            "description": "The operator may omit the header, send a blank value, or send the master key.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Recording deleted or already absent"
+          },
+          "400": {
+            "description": "Invalid recording UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Recording deletion requires operator scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Could not delete recording",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/recordings": {
@@ -1048,6 +1226,61 @@
           },
           "500": {
             "description": "Cannot read directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/:cliKind/:sessionId": {
+      "get": {
+        "operationId": "get_api_sessions_cliKind_sessionId",
+        "summary": "GET /api/sessions/:cliKind/:sessionId",
+        "parameters": [
+          {
+            "name": "cliKind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session cwd and lastSeenAt from history store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cwd": {
+                      "type": "string"
+                    },
+                    "lastSeenAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["cwd", "lastSeenAt"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "unknown session",
             "content": {
               "application/json": {
                 "schema": {
@@ -1262,6 +1495,16 @@
               }
             }
           },
+          "401": {
+            "description": "Agent authentication required (auth_required, with authMethods)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Agent connection not found",
             "content": {
@@ -1272,12 +1515,21 @@
               }
             }
           },
-          "503": {
-            "description": "Host evict timeout (transient)",
+          "409": {
+            "description": "any session/load while a turn is active",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "const": "session_busy"
+                    }
+                  },
+                  "required": ["error", "code"]
                 }
               }
             }
@@ -1398,6 +1650,16 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Agent authentication required (auth_required, with authMethods)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -1418,7 +1680,17 @@
         ],
         "responses": {
           "204": {
-            "description": "Connection row removed"
+            "description": "Viewer connection released"
+          },
+          "403": {
+            "description": "Viewer detach scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "404": {
             "description": "No connection registry for agent"
@@ -1586,6 +1858,35 @@
           }
         },
         "required": ["subscriberAgentId"]
+      },
+      "AgentUnsubscribeBody": {
+        "type": "object",
+        "properties": {
+          "subscriberAgentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "a UUID",
+                "format": "uuid",
+                "pattern": "^[\\da-f]{8}-[\\da-f]{4}-[1-8][\\da-f]{3}-[89ab][\\da-f]{3}-[\\da-f]{12}$"
+              },
+              {
+                "const": "00000000-0000-0000-0000-000000000000",
+                "description": "a UUID",
+                "format": "uuid"
+              },
+              {
+                "const": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                "description": "a UUID",
+                "format": "uuid"
+              }
+            ],
+            "description": "a UUID",
+            "format": "uuid"
+          }
+        },
+        "required": ["subscriberAgentId"],
+        "additionalProperties": false
       },
       "RpcPromptParams": {
         "type": "object",

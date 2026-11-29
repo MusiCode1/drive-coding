@@ -13,7 +13,10 @@ import {
   NewSessionParams,
   PromptParams,
 } from "../packages/backend/src/session-host/http/rpc.ts"
-import { AgentSubscribeBody } from "../packages/core/src/schemas/agent-events.ts"
+import {
+  AgentSubscribeBody,
+  AgentUnsubscribeBody,
+} from "../packages/core/src/schemas/agent-events.ts"
 import {
   ScopePolicyPatchBodySchema,
   ScopePolicySnapshotSchema,
@@ -117,6 +120,7 @@ const components = {
     CreateAgentInputFull: arkToJsonSchema(CreateAgentInputFull, "CreateAgentInputFull"),
     PatchAgentInput: arkToJsonSchema(PatchAgentInput, "PatchAgentInput"),
     AgentSubscribeBody: arkToJsonSchema(AgentSubscribeBody, "AgentSubscribeBody"),
+    AgentUnsubscribeBody: arkToJsonSchema(AgentUnsubscribeBody, "AgentUnsubscribeBody"),
     RpcPromptParams: arkToJsonSchema(PromptParams, "PromptParams"),
     RpcCancelParams: arkToJsonSchema(CancelParams, "CancelParams"),
     RpcLoadSessionParams: arkToJsonSchema(LoadSessionParams, "LoadSessionParams"),
@@ -181,7 +185,44 @@ const SPECIAL = {
     responses: {
       ...jsonResponse("Created", "201"),
       400: jsonErrorResponse("Invalid create input"),
+      403: jsonErrorResponse("notifyOnDone subscriber scope denied"),
       500: jsonErrorResponse("Agent spawn failed"),
+    },
+  },
+  "delete /api/agents": {
+    responses: {
+      200: {
+        description: "Bulk close results. Scoped tokens select the caller's subtree.",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["closed", "failed"],
+              properties: {
+                closed: { type: "array", items: { type: "string" } },
+                failed: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["id", "error"],
+                    properties: { id: { type: "string" }, error: { type: "string" } },
+                  },
+                },
+                skipped: {
+                  type: "array",
+                  description: "Agents outside the selected subtree. Present for scoped tokens.",
+                  items: {
+                    type: "object",
+                    required: ["id", "reason"],
+                    properties: { id: { type: "string" }, reason: { const: "scope" } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      403: jsonErrorResponse("Invalid scope token"),
     },
   },
   "delete /api/agents/:id": {
@@ -198,7 +239,16 @@ const SPECIAL = {
     responses: {
       ...noContentResponse("Subscription registered"),
       400: jsonErrorResponse("Invalid JSON or subscribe body"),
+      403: jsonErrorResponse("Subscriber scope denied"),
       404: jsonErrorResponse("Agent not found"),
+    },
+  },
+  "delete /api/agents/:id/subscribe": {
+    requestBody: requestBodyFromSchema("#/components/schemas/AgentUnsubscribeBody"),
+    responses: {
+      ...noContentResponse("Subscription removed or already absent"),
+      400: jsonErrorResponse("Invalid JSON or unsubscribe body"),
+      403: jsonErrorResponse("Subscriber scope denied"),
     },
   },
   "post /api/agents/:id/rpc": {
@@ -227,8 +277,20 @@ const SPECIAL = {
         },
       },
       400: jsonErrorResponse("Invalid JSON, params, method, or waitMs"),
+      401: jsonErrorResponse("Agent authentication required (auth_required, with authMethods)"),
       404: jsonErrorResponse("Agent connection not found"),
-      503: jsonErrorResponse("Host evict timeout (transient)"),
+      409: {
+        description: "any session/load while a turn is active",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: { error: { type: "string" }, code: { const: "session_busy" } },
+              required: ["error", "code"],
+            },
+          },
+        },
+      },
     },
   },
   "post /api/agents/:id/reply": {
@@ -291,6 +353,26 @@ const SPECIAL = {
       400: jsonErrorResponse("cwd required"),
     },
   },
+  "get /api/sessions/:cliKind/:sessionId": {
+    responses: {
+      200: {
+        description: "Session cwd and lastSeenAt from history store",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                cwd: { type: "string" },
+                lastSeenAt: { type: "number" },
+              },
+              required: ["cwd", "lastSeenAt"],
+            },
+          },
+        },
+      },
+      404: jsonErrorResponse("unknown session"),
+    },
+  },
   "get /api/fs/file": {
     responses: {
       200: {
@@ -327,6 +409,25 @@ const SPECIAL = {
       404: jsonErrorResponse("Recording not found"),
     },
   },
+  "delete /api/recordings/:id": {
+    parameters: [
+      { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+      {
+        name: "X-Drive-Coding-Scope",
+        in: "header",
+        required: false,
+        description:
+          "The operator may omit the header, send a blank value, or send the master key.",
+        schema: { type: "string" },
+      },
+    ],
+    responses: {
+      ...noContentResponse("Recording deleted or already absent"),
+      400: jsonErrorResponse("Invalid recording UUID"),
+      403: jsonErrorResponse("Recording deletion requires operator scope"),
+      500: jsonErrorResponse("Could not delete recording"),
+    },
+  },
   "get /api/cli-logo/:cliId": {
     responses: {
       200: {
@@ -348,6 +449,7 @@ const SPECIAL = {
           },
         },
       },
+      401: jsonErrorResponse("Agent authentication required (auth_required, with authMethods)"),
     },
   },
   "post /api/recordings": {
@@ -379,7 +481,8 @@ const SPECIAL = {
   },
   "delete /api/agents/:id/connection": {
     responses: {
-      ...noContentResponse("Connection row removed"),
+      ...noContentResponse("Viewer connection released"),
+      403: jsonErrorResponse("Viewer detach scope denied"),
       404: { description: "No connection registry for agent" },
     },
   },
@@ -463,8 +566,9 @@ if (!docsVersion) {
 }
 
 const { paths, count } = buildPaths()
-if (count !== 41) {
-  console.error(`🔴 expected 41 documentable operations, got ${count}`)
+const expectedOperationCount = 44
+if (count !== expectedOperationCount) {
+  console.error(`🔴 expected ${expectedOperationCount} documentable operations, got ${count}`)
   process.exit(1)
 }
 
