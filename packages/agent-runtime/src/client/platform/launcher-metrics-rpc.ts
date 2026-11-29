@@ -1,4 +1,4 @@
-import { connect } from "node:net"
+import { Socket } from "node:net"
 import { PROCESS_DIAG_LIMITS } from "@drive-coding/core"
 import {
   encodeMetricsRequest,
@@ -21,17 +21,22 @@ export function callLauncherMetrics(
       resolve({ ok: false, error: "timeout" })
       return
     }
-    const socket = connect(socketPath)
+    const socket = new Socket()
+    let finished = false
     const chunks: Buffer[] = []
     let received = 0
     const timer = setTimeout(() => finish({ ok: false, error: "timeout" }), deadlineMs)
     function finish(result: MetricsResponse): void {
+      if (finished) return
+      finished = true
       clearTimeout(timer)
       socket.destroy()
       resolve(result)
     }
-    socket.once("error", () => finish({ ok: false, error: "unsupported" }))
-    socket.once("end", () => finish({ ok: false, error: "unsupported" }))
+    const disconnect = () => finish({ ok: false, error: "unsupported" })
+    // Bun may emit another error during cleanup of an unsuccessful dial.
+    socket.on("error", disconnect)
+    socket.once("close", disconnect)
     socket.once("connect", () => socket.write(encodeMetricsRequest(request)))
     socket.on("data", (chunk: Buffer) => {
       const newline = chunk.indexOf(10)
@@ -46,5 +51,10 @@ export function callLauncherMetrics(
         finish(parseMetricsResponse(Buffer.concat(chunks, received).toString("utf8"), received))
       }
     })
+    try {
+      socket.connect({ path: socketPath })
+    } catch {
+      disconnect()
+    }
   })
 }
