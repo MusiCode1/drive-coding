@@ -46,7 +46,6 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
     {:else}
       {#if block.unit}
         <span class="unit" title={t("processMetrics.unit")}><bdi>{block.unit}</bdi></span>
-        <span class="sep">·</span>
       {/if}
       {#if block.unitCpu}
         <span data-testid="agent-unit-cpu">
@@ -62,12 +61,11 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
         <span data-testid="agent-total-rss">
           Σ {t("processMetrics.rss")}: {summaryMetric(displayRssMetric(block.processTotalRss))}
         </span>
-        <span class="sep">·</span>
       {/if}
       {#if block.processes.length > 0}
         <button
           type="button"
-          class="toggle"
+          class="process-disclosure"
           data-testid="agent-process-toggle"
           aria-expanded={expanded}
           onclick={() => {
@@ -79,7 +77,6 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
         </button>
       {/if}
       {#if block.truncated}
-        <span class="sep">·</span>
         <span class="flag">{t("processMetrics.truncated")}</span>
       {/if}
     {/if}
@@ -100,8 +97,9 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
     width: 100%;
   }
 
-  .toggle {
-    display: inline;
+  .process-disclosure {
+    align-self: flex-start;
+    white-space: nowrap;
     padding: 0;
     margin: 0;
     border: none;
@@ -110,10 +108,6 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
     cursor: pointer;
     font-size: inherit;
     text-decoration: underline;
-  }
-
-  .sep {
-    opacity: 0.45;
   }
 
   .na,
