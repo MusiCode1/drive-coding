@@ -129,13 +129,15 @@ async function open() {
   })
   assert(agent && sessionId)
   const proof = JSON.parse(agents("cat", `/shared/acp/${agent}.fixture.json`))
-  assert.deepEqual(proof, {
+  const { processFixture, ...environmentProof } = proof
+  assert.deepEqual(environmentProof, {
     home: "/home/dc",
     uid: 1000,
     mcp: true,
     sentinel: true,
     controlIsolated: true,
   })
+  assert(Number.isSafeInteger(processFixture?.grandchildPid))
   assert.equal(be("stat", "-c", "%a", `/shared/acp/${agent}.sock`), "660")
   return { agent, sessionId }
 }
@@ -519,7 +521,9 @@ for (const [session, invocationId] of [
   const byPid = new Map(metric.processes.map((row) => [row.pid, row]))
   assert.equal(byPid.get(childPid)?.ppid, cliPid)
   assert.equal(byPid.get(grandchildPid)?.ppid, childPid)
-  assert((byPid.get(grandchildPid)?.rss.value ?? 0) > 0)
+  const rssKb = Number(agents("awk", "/^VmRSS:/{print $2}", `/proc/${grandchildPid}/status`))
+  assert(rssKb > 0)
+  assert(Math.abs(byPid.get(grandchildPid).rss.value - rssKb * 1024) <= 4 * 1024 * 1024)
   assert(!byPid.has(strayPid), "live same-UID process outside the unit must be excluded")
 }
 await eventually("process CPU sampled on a second interval", async () => {
@@ -547,8 +551,30 @@ assert.equal(secondState.sessionId, second.sessionId)
 agents("systemctl", "stop", "dc-launcher")
 await assert.rejects(() => open(), /remote launch failed|launcher/)
 assert.equal(invocation(second.agent), secondInvocation)
+const withoutLauncher = await eventually(
+  "fresh backend metrics while launcher is down",
+  async () => {
+    const snapshot = await processMetrics()
+    assert.equal(snapshot.launcherAvailable, false)
+    assert.equal(snapshot.backend.rss.status, "ok")
+    assert(snapshot.backendSampledAt > metricsBody.backendSampledAt)
+    assert.deepEqual(
+      snapshot.agents.map((agent) => agent.agentId),
+      [second.agent],
+    )
+    assert.equal(snapshot.agents[0].providerStatus, "unavailable")
+    return snapshot
+  },
+)
 agents("systemctl", "start", "dc-launcher")
 await eventually("launcher control socket after recovery", () => assert(control({ op: "ping" }).ok))
+await eventually("owned process metrics recover after launcher restart", async () => {
+  const snapshot = await processMetrics()
+  assert(snapshot.sampledAt > withoutLauncher.sampledAt)
+  assert.equal(snapshot.launcherAvailable, true)
+  assert.equal(snapshot.agents[0]?.providerStatus, "ok")
+  assert.equal(snapshot.agents[0]?.invocationId, secondInvocation)
+})
 const heldLock = holdHelperLock(second.agent)
 await eventually("systemd helper lock held", () => {
   agents("test", "-e", "/run/dc-agent-helper/acceptance-lock-held")
