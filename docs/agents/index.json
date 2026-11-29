@@ -1,5 +1,5 @@
 {
-  "docsVersion": "1.10.5",
+  "docsVersion": "1.10.6",
   "docs": [
     {
       "id": "orientation",
@@ -170,7 +170,7 @@
       "tags": ["render", "output", "ui"],
       "surface": ["http", "mcp"],
       "stability": "stable",
-      "docs_version": "1.10.0",
+      "docs_version": "1.10.6",
       "routes": [],
       "mcp_tools": [],
       "path": "docs/agents/45-render-contract.md",
@@ -205,7 +205,7 @@
       "tags": ["ui"],
       "surface": ["ui"],
       "stability": "transitional",
-      "docs_version": "1.10.0",
+      "docs_version": "1.10.6",
       "routes": [],
       "mcp_tools": [],
       "path": "docs/agents/46-ui-reference.md",
@@ -213,6 +213,7 @@
         "UI reference",
         "Connect (`/`)",
         "Deep link — new session (`/chat/<cliKind>/new?cwd=<path>`)",
+        "File viewer (`/view/file?uri=<encoded file URI>`)",
         "Chat (`/chat/<cliKind>/<sessionId>`)",
         "Settings (`/settings`)",
         "Usage (`/usage`)",
@@ -330,7 +331,7 @@
     {
       "id": "files",
       "title": "Files, projects, and recordings",
-      "summary": "Browse local paths, serve file bytes to the browser, and store short audio recordings.",
+      "summary": "Open local files in the standalone viewer, fetch file bytes, browse paths, and store audio recordings.",
       "read_when": [
         "You need a clickable file:// link the user can open in the chat UI",
         "You want to list project roots or browse a directory through the backend",
@@ -339,7 +340,7 @@
       "tags": ["files", "output"],
       "surface": ["http"],
       "stability": "stable",
-      "docs_version": "1.2.1",
+      "docs_version": "1.10.6",
       "routes": [
         "GET /api/fs/browse",
         "GET /api/fs/file",
@@ -353,7 +354,7 @@
       "path": "docs/agents/90-files-and-media.md",
       "headings": [
         "Files, projects, and recordings",
-        "File proxy links",
+        "File viewer links",
         "GET /api/fs/file",
         "GET /api/fs/browse",
         "Projects",

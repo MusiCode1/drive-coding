@@ -1,7 +1,7 @@
 ---
 id: files
 title: Files, projects, and recordings
-summary: Browse local paths, serve file bytes to the browser, and store short audio recordings.
+summary: Open local files in the standalone viewer, fetch file bytes, browse paths, and store audio recordings.
 read_when:
   - You need a clickable file:// link the user can open in the chat UI
   - You want to list project roots or browse a directory through the backend
@@ -17,19 +17,23 @@ routes:
   - GET /api/sessions/:cliKind/:sessionId
   - GET /api/recordings/:id
   - POST /api/recordings
-docs_version: 1.2.1
-updated: 2026-11-21
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # Files, projects, and recordings
 
 For **what the chat UI renders** from your markdown, see `45-render-contract`. This doc covers **how to obtain bytes and URLs** through the backend.
 
-## File proxy links
+## File viewer links
 
-`buildFsFileUrl(origin, absolutePath)` builds **`GET /api/fs/file?uri=…`** (`prompts/surface/runtime.ts:47-51`).
+Use **`{origin}/view/file?uri=…`** for links the user opens. Prefer **`PUBLIC_BASE_URL`**
+when it is set. Pass one complete local `file://` URI in the `uri` query parameter,
+encoded once for the query. The viewer fetches from the configured backend and
+applies its file type, size, and access limits.
 
-Use the user's **`PUBLIC_BASE_URL`** when present for links they click in a browser (`runtime.ts:121-122`).
+Use **`GET /api/fs/file?uri=…`** for file bytes and embedded media.
+`buildFsFileUrl(origin, absolutePath)` builds this URL.
 
 ## GET /api/fs/file
 

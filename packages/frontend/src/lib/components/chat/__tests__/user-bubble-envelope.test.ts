@@ -10,10 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { UserBubble } from "$lib/types/bubble"
 import * as clipboard from "$lib/util/clipboard"
 import EnvelopeHarness, {
-  clearViewerCalls,
   type EnvelopeHarnessState,
   envelopeHarnessControls,
-  getViewerCalls,
 } from "./user-bubble-envelope-harness.svelte"
 
 vi.mock("$env/dynamic/public", () => ({
@@ -221,6 +219,7 @@ describe("UserBubble envelope DOM", () => {
     })
     expect(root.querySelector("img")).not.toBeNull()
     expect(root.textContent).toContain("file.txt")
+    expect(root.querySelector<HTMLAnchorElement>("a.content-chip")?.target).toBe("_blank")
   })
 
   it("reacts when agents array changes after mount", () => {
@@ -337,8 +336,9 @@ describe("UserBubble envelope DOM", () => {
       bubble: userBubble([{ id: "s1", text: raw }]),
       agents: [],
     })
-    const links = root.querySelectorAll(".drive-msg-origin .file-link")
+    const links = root.querySelectorAll<HTMLAnchorElement>(".drive-msg-origin a.file-link")
     expect(links.length).toBe(2)
+    expect([...links].every((link) => link.pathname === "/view/file" && link.target === "_blank")).toBe(true)
     expect(root.textContent).toContain("./rel.md")
     expect([...links].map((l) => l.textContent)).toEqual(
       expect.arrayContaining(["/tmp/abs.md", "file:///etc/hosts"]),
@@ -360,7 +360,10 @@ describe("UserBubble envelope DOM", () => {
     const quote = root.querySelector(".drive-msg-quote")
     expect(quote?.querySelectorAll(".file-link").length).toBe(1)
     expect(quote?.textContent).toContain("./q.md")
-    expect(quote?.querySelector(".file-link")?.textContent).toBe("/var/q.md")
+    const link = quote?.querySelector<HTMLAnchorElement>("a.file-link")
+    expect(link?.textContent).toBe("/var/q.md")
+    expect(link?.pathname).toBe("/view/file")
+    expect(link?.target).toBe("_blank")
   })
 
   it("system context is collapsed plaintext with < and markdown chars", () => {
@@ -434,30 +437,50 @@ describe("UserBubble envelope DOM", () => {
     expect(strong?.textContent).toBe("bold")
   })
 
-  it("fileLinks cwd updates after mount for relative path in plain bubble", async () => {
-    clearViewerCalls()
+  it("updates the native link when the plain bubble cwd changes", () => {
     mountEnvelope({
       bubble: userBubble([{ id: "s1", text: "see ./notes.md here" }]),
       agents: [],
     })
     envelopeHarnessControls.setSessionCwd("/tmp/first")
     flushSync()
-    const btn = target?.querySelector<HTMLButtonElement>(".file-link")
-    expect(btn).not.toBeNull()
-    btn?.click()
-    await Promise.resolve()
-    expect(getViewerCalls().some((c) => c.kind === "file" && c.uri?.includes("/tmp/first"))).toBe(
-      true,
-    )
+    const link = target?.querySelector<HTMLAnchorElement>("a.file-link")
+    expect(link?.pathname).toBe("/view/file")
+    expect(new URLSearchParams(link?.search).get("uri")).toBe("file:///tmp/first/notes.md")
 
-    clearViewerCalls()
     envelopeHarnessControls.setSessionCwd("/tmp/second")
     flushSync()
-    btn?.click()
-    await Promise.resolve()
-    expect(getViewerCalls().some((c) => c.kind === "file" && c.uri?.includes("/tmp/second"))).toBe(
-      true,
-    )
+    expect(new URLSearchParams(link?.search).get("uri")).toBe("file:///tmp/second/notes.md")
+  })
+
+  it("preserves selected text across streaming chunks and renders the latest text on release", () => {
+    const root = mountEnvelope({
+      bubble: userBubble([{ id: "s1", text: "Read /tmp/a.md" }]),
+      agents: [],
+    })
+    const link = root.querySelector<HTMLAnchorElement>("a.file-link")
+    if (!link) throw new Error("expected file link")
+    const selection = document.getSelection()
+    if (!selection) throw new Error("expected Selection")
+    selection.selectAllChildren(link)
+    try {
+      const bubble = envelopeHarnessControls.getBubble()
+      bubble.segments.push({ id: "s2", text: " and /tmp/b.md" })
+      flushSync()
+      bubble.segments.push({ id: "s3", text: " and /tmp/c.md" })
+      flushSync()
+      expect(root.querySelector("a.file-link")).toBe(link)
+      expect(selection.toString()).toBe("/tmp/a.md")
+      expect(root.querySelectorAll("a.file-link")).toHaveLength(1)
+    } finally {
+      selection.removeAllRanges()
+      document.dispatchEvent(new Event("selectionchange"))
+      flushSync()
+    }
+
+    expect([...root.querySelectorAll("a.file-link")].map((a) => a.textContent)).toEqual([
+      "/tmp/a.md", "/tmp/b.md", "/tmp/c.md",
+    ])
   })
 
   it("copy button writes exact raw envelope for agent, system, and invalid", async () => {

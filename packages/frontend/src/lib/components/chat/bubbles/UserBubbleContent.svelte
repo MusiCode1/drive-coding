@@ -4,6 +4,7 @@
  */
 import PaperclipIcon from "@lucide/svelte/icons/paperclip"
 import { getContentViewer, getI18n } from "$lib/context"
+import { buildFileViewHref, localFileUri } from "$lib/util/file-view-url"
 import type { UserBubble } from "$lib/types/bubble"
 
 let { bubble }: { bubble: UserBubble } = $props()
@@ -35,17 +36,19 @@ const viewer = getContentViewer()
 {#if bubble.contentPlaceholders && bubble.contentPlaceholders.length > 0}
   <div class="flex flex-wrap gap-1.5 mb-1">
     {#each bubble.contentPlaceholders as ph, i (i)}
-      {#if ph.kind === "resource_link" && (ph.uri ?? ph.label)}
-        <button
-          type="button"
+      {@const uri = ph.kind === "resource_link" ? localFileUri(ph.uri ?? ph.label ?? "") : null}
+      {#if uri !== null}
+        <a
+          href={buildFileViewHref(uri)}
+          target="_blank"
+          rel="noopener noreferrer"
           class="content-chip"
           title={t("chat.content.attachedFile")}
           aria-label={t("chat.content.attachedFile")}
-          onclick={() => viewer.show({ kind: "file", uri: (ph.uri ?? ph.label) as string })}
         >
           <PaperclipIcon size={12} strokeWidth={2} />
           {ph.label}
-        </button>
+        </a>
       {:else if ph.kind === "resource_link"}
         <span
           class="content-chip"
@@ -89,7 +92,7 @@ const viewer = getContentViewer()
     white-space: nowrap;
   }
 
-  button.content-chip {
+  a.content-chip {
     font: inherit;
     cursor: pointer;
   }

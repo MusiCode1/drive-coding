@@ -10,8 +10,8 @@ tags: [ui]
 surface: [ui]
 stability: transitional
 routes: []
-docs_version: 1.10.0
-updated: 2026-11-18
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # UI reference
@@ -85,6 +85,12 @@ error on screen. The app does **not** silently fall back to a different CLI.
 **If the folder does not exist** the spawn fails and the user stays on this route with the
 backend's error text. That error currently names the CLI binary rather than the folder —
 a known rough edge, not a sign the link was malformed.
+
+## File viewer (`/view/file?uri=<encoded file URI>`)
+
+The viewer opens in its own tab when the user follows a local document link, a local
+attachment chip, or a plan's file action. It shows the filename, a preview, and
+**Download** or **Open original** where available. Refreshing the tab reloads the file.
 
 ## Chat (`/chat/<cliKind>/<sessionId>`)
 

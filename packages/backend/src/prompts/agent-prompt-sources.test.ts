@@ -87,6 +87,8 @@ describe("surface prompt — three delivery paths", () => {
     const httpBody = await (await app.request(`/api/agent-prompt?agent=${agent.id}`)).text()
 
     const mcpBody = await invokeSessionSurfaceMcp(agent)
+    expect(mcpBody).toContain("https://public.example.com/view/file?uri=")
+    expect(mcpBody).toContain("http://127.0.0.1:4371/api/fs/file?uri=")
 
     let connectAgentPrompt: string | undefined
     const connectionRegistry: ConnectionRegistry = {

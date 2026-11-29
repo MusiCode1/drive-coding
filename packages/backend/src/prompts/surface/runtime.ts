@@ -43,12 +43,20 @@ function envCell(value: string | undefined): string {
   return `\`${value}\``
 }
 
-/** Build a clickable `/api/fs/file` URL for an absolute local path. */
-export function buildFsFileUrl(origin: string, absolutePath: string): string {
-  const fileUri = absolutePath.startsWith("file:")
+function toFileUri(absolutePath: string): string {
+  return absolutePath.startsWith("file:")
     ? absolutePath
-    : `file://${absolutePath.startsWith("/") ? "" : "/"}${absolutePath}`
-  return `${stripTrailingSlash(origin)}/api/fs/file?uri=${encodeURIComponent(fileUri)}`
+    : `file://${encodeURI(absolutePath).replaceAll("?", "%3F").replaceAll("#", "%23")}`
+}
+
+/** Build the byte-serving URL for a local file. */
+export function buildFsFileUrl(origin: string, absolutePath: string): string {
+  return `${stripTrailingSlash(origin)}/api/fs/file?uri=${encodeURIComponent(toFileUri(absolutePath))}`
+}
+
+/** Build the standalone viewer URL for a local file. */
+function buildFileViewerUrl(origin: string, absolutePath: string): string {
+  return `${stripTrailingSlash(origin)}/view/file?${new URLSearchParams({ uri: toFileUri(absolutePath) })}`
 }
 
 /**
@@ -83,7 +91,7 @@ export function buildSurfaceRuntime(info: SurfaceRuntimeInfo): string {
     : undefined
   const linkOrigin = publicOrigin ?? base
   const examplePath = "/home/user/Projects/example/README.md"
-  const exampleLink = buildFsFileUrl(linkOrigin, examplePath)
+  const exampleLink = buildFileViewerUrl(linkOrigin, examplePath)
   const env = resolveSurfaceRuntimeEnv(info)
 
   const lines = [
@@ -123,7 +131,7 @@ export function buildSurfaceRuntime(info: SurfaceRuntimeInfo): string {
     "- If a row says *(unset)*, that key is not known here — do not invent it.",
     "",
     "When you want the user to **open a local file in the browser**, give a markdown",
-    "link through the file proxy — do not only dump a dead path. Example:",
+    "link to the standalone file viewer. Use the file proxy for bytes and embedded media.",
     "",
     `[README.md](${exampleLink})`,
     "",

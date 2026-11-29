@@ -1,28 +1,9 @@
 <script lang="ts">
-/**
- * MarkdownContent — קומפוננטת-מרקדאון משותפת לכל משטחי הבועות.
- *
- * prop text: string — טקסט גולמי (לא HTML). מועבר ל-renderMarkdown.
- * prop variant: "bubble" | "viewer" — bubble=ברירת-מחדל; viewer=כותרות גדולות יותר ל-fullscreen.
- *
- * אבטחה: קורא אך ורק ל-renderMarkdown (DOMPurify two-pass + KaTeX).
- *        ה-prop הוא text: string בלבד — אסור לקבל HTML גולמי.
- *
- * CSS: מאוחד מ-MessageBubble+UserBubble; עם שני תיקונים:
- *   req #1 — pre: white-space:pre (לא pre-wrap) + overflow-x:auto (גלילה אופקית)
- *   req #5 — ul/ol: list-style:disc/decimal outside (Tailwind preflight איפס)
- *
- * המנגנון: ה-:global של Svelte הוא unlayered → מנצח את preflight ב-@layer base.
- *
- * ─── slice/markdown-content-unify (Commit 0) ───
- * ─── slice/code-copy-button (Commit 1) — הוספת use:enhanceCodeBlocks ───
- * ─── slice fs-file-proxy (המשך) — prop fileLinks (opt-in) → use:enhanceFileLinks ───
- * ─── slice msg-media — prop imageCwd → renderMarkdown({ cwd }) ───
- * ─── slice/msg-diagrams (Commit 2) — prop onExpand (opt-in) → use:enhanceMermaid ───
- */
+/** Render sanitized Markdown for chat bubbles and file views. */
 import { renderMarkdown } from "$lib/util/markdown"
 import { getI18n, getSettings } from "$lib/context"
 import { enhanceCodeBlocks } from "./enhance-code-blocks"
+import { selectionAwareMarkdown } from "./selection-aware-markdown.svelte"
 import { enhanceFileLinks, type FileLinkParams } from "./enhance-file-links"
 import { enhanceMermaid } from "./enhance-mermaid"
 import { enhanceRemoteImages } from "./enhance-remote-images"
@@ -49,28 +30,30 @@ let {
 const t = getI18n().t
 // slice msg-media — מתג-הכיבוי של click-to-load. ברירת-מחדל false (בטוח).
 const settings = getSettings()
+
+const markdown = selectionAwareMarkdown(() => text)
 </script>
 
 <div
+  bind:this={markdown.node}
   class="md-content"
   class:viewer={variant === "viewer"}
   dir="auto"
-  use:enhanceCodeBlocks={{ text, labelCopy: t("bubble.copy"), labelCopied: t("bubble.copied") }}
+  use:enhanceCodeBlocks={{ text: markdown.text, labelCopy: t("bubble.copy"), labelCopied: t("bubble.copied") }}
   use:enhanceRemoteImages={{
-    text,
+    text: markdown.text,
     label: t("chat.content.loadRemoteImage"),
     autoLoad: settings.autoLoadRemoteImages,
   }}
   use:enhanceFileLinks={{
-    text,
+    text: markdown.text,
     cwd: fileLinks?.cwd ?? null,
-    onOpen: fileLinks?.onOpen ?? (() => {}),
     label: t("chat.content.attachedFile"),
     enabled: fileLinks !== undefined,
     absoluteOnly: fileLinks?.absoluteOnly ?? false,
   }}
-  use:enhanceMermaid={{ text, onExpand, expandLabel: t("contentViewer.expand") }}
->{@html renderMarkdown(text, { cwd: imageCwd })}</div>
+  use:enhanceMermaid={{ text: markdown.text, onExpand, expandLabel: t("contentViewer.expand") }}
+>{@html renderMarkdown(markdown.text, { cwd: imageCwd })}</div>
 
 <style>
   .md-content :global(p) { margin: 0.25em 0; }

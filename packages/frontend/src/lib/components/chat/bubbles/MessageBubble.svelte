@@ -13,6 +13,7 @@
  * ─── slice/markdown-content-unify (Commit 1) — CSS עבר ל-MarkdownContent ───
  * ─── slice/msg-diagrams (Commit 2) — onExpand ל-MarkdownContent → viewer.show({kind:"image"}) ───
  */
+import { buildFileViewHref, localFileUri } from "$lib/util/file-view-url"
 import type { MessageBubble } from "$lib/types/bubble"
 import { getBubblePlayer, getContentViewer, getI18n, getSession, getSpeaker } from "$lib/context"
 import { joinSegmentText } from "./bubble-rendering"
@@ -59,17 +60,19 @@ async function handleCopy() {
     {#if bubble.contentPlaceholders && bubble.contentPlaceholders.length > 0}
       <div class="flex flex-wrap gap-1.5 mb-1">
         {#each bubble.contentPlaceholders as ph, i (i)}
-          {#if ph.kind === "resource_link" && (ph.uri ?? ph.label)}
-            <button
-              type="button"
+          {@const uri = ph.kind === "resource_link" ? localFileUri(ph.uri ?? ph.label ?? "") : null}
+          {#if uri !== null}
+            <a
+              href={buildFileViewHref(uri)}
+              target="_blank"
+              rel="noopener noreferrer"
               class="content-chip"
               title={t("chat.content.attachedFile")}
               aria-label={t("chat.content.attachedFile")}
-              onclick={() => viewer.show({ kind: "file", uri: (ph.uri ?? ph.label) as string })}
             >
               <PaperclipIcon size={12} strokeWidth={2} />
               {ph.label}
-            </button>
+            </a>
           {:else if ph.kind === "resource_link"}
             <span
               class="content-chip"
@@ -96,7 +99,6 @@ async function handleCopy() {
         imageCwd={session.cwd}
         fileLinks={{
           cwd: session.cwd,
-          onOpen: (uri) => viewer.show({ kind: "file", uri }),
           absoluteOnly: true,
         }}
         onExpand={(svg) =>
@@ -243,7 +245,7 @@ async function handleCopy() {
     background: var(--bg-card);
     color: var(--fg-dim);
   }
-  button.content-chip {
+  a.content-chip {
     font: inherit;
     cursor: pointer;
   }

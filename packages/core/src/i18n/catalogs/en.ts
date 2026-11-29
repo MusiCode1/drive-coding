@@ -274,6 +274,16 @@ export const en: Catalog = {
   "contentViewer.close": "Close",
   // ─── fs-file-proxy — file viewer (Commit 1) ───
   "contentViewer.download": "Download/Open",
+  "fileView.invalid": "Enter a valid local file URI.",
+  "fileView.forbidden": "Access to this file is denied.",
+  "fileView.missing": "File not found.",
+  "fileView.tooLarge": "This file exceeds the size limit.",
+  "fileView.unsupported": "This file type is unsupported.",
+  "fileView.failed": "Could not load the file.",
+  "fileView.loading": "Loading file…",
+  "fileView.empty": "This file is empty.",
+  "fileView.open": "Open original",
+  "fileView.download": "Download",
   "plan.file.view": "View",
   // ─── TTS provider ─── (V4a-gemini-tts-pcm-playback)
   "settings.ttsProvider.label": "TTS provider",

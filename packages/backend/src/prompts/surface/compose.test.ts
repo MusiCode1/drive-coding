@@ -14,7 +14,7 @@ const runtime = {
   baseUrl: "http://127.0.0.1:4001",
   port: 4001,
   pid: 4242,
-  publicBaseUrl: "https://drive-coding-dev-vps.musicode.ovh",
+  publicBaseUrl: "https://public.example.com",
   agentId: "agent-abc",
   parentAgentId: "parent-xyz",
 }
@@ -22,13 +22,13 @@ const runtime = {
 describe("buildFsFileUrl", () => {
   it("encodes file:// absolute paths", () => {
     const url = buildFsFileUrl(
-      "https://drive-coding-dev-vps.musicode.ovh",
-      "/home/user/.cursor/plans/Architecture review plan-fe63ed36.plan.md",
+      "https://public.example.com",
+      "/tmp/example/Project plan.md",
     )
     expect(url).toBe(
-      "https://drive-coding-dev-vps.musicode.ovh/api/fs/file?uri=" +
+      "https://public.example.com/api/fs/file?uri=" +
         encodeURIComponent(
-          "file:///home/user/.cursor/plans/Architecture review plan-fe63ed36.plan.md",
+          "file:///tmp/example/Project%20plan.md",
         ),
     )
   })
@@ -47,8 +47,9 @@ describe("buildSurfaceRuntime", () => {
     expect(text).toContain("**Port:** 4001")
     expect(text).toContain("http://127.0.0.1:4001/api/mcp")
     expect(text).toContain("agent-abc")
-    expect(text).toContain("https://drive-coding-dev-vps.musicode.ovh")
-    expect(text).toContain("/api/fs/file?uri=")
+    expect(text).toContain("https://public.example.com")
+    expect(text).toContain("http://127.0.0.1:4001/api/fs/file?uri=")
+    expect(text).toContain("https://public.example.com/view/file?uri=file%3A%2F%2F%2Fhome%2Fuser%2FProjects%2Fexample%2FREADME.md")
   })
 
   it("renders an env table with known values", () => {
@@ -57,7 +58,7 @@ describe("buildSurfaceRuntime", () => {
     expect(text).toContain("| `DRIVE_CODING_BASE` | `http://127.0.0.1:4001` |")
     expect(text).toContain("| `DC_BASE` | `http://127.0.0.1:4001` |")
     expect(text).toContain("| `DRIVE_CODING_AGENT_ID` | `agent-abc` |")
-    expect(text).toContain("| `PUBLIC_BASE_URL` | `https://drive-coding-dev-vps.musicode.ovh` |")
+    expect(text).toContain("| `PUBLIC_BASE_URL` | `https://public.example.com` |")
     expect(text).toContain("| `DC_PARENT` | `parent-xyz` |")
     expect(text).toContain("Prefer **`DRIVE_CODING_BASE`**")
     expect(text).toContain("Prefer **`PUBLIC_BASE_URL`**")

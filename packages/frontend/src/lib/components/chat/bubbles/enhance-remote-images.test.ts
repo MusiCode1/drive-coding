@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ActionReturn } from "svelte/action"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import { enhanceFileLinks } from "./enhance-file-links"
 import { enhanceRemoteImages, type RemoteImageParams } from "./enhance-remote-images"
 
@@ -84,7 +84,6 @@ describe("enhanceRemoteImages", () => {
     enhanceFileLinks(node, {
       text: node.textContent ?? "",
       cwd: "/home/u/proj",
-      onOpen: vi.fn(),
       label: "file",
       enabled: true,
     })

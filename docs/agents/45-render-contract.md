@@ -9,8 +9,8 @@ read_when:
 tags: [render, output, ui]
 surface: [http, mcp]
 stability: stable
-docs_version: 1.10.0
-updated: 2026-11-18
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # Render contract
@@ -118,8 +118,14 @@ built by the markdown renderer become images.
 Clickable file link for the user (use **`PUBLIC_BASE_URL`** when the user opens it off-machine):
 
 ```markdown
-[label]({origin}/api/fs/file?uri=<encodeURIComponent(file:///absolute/path)>)
+[label]({origin}/view/file?uri=<encodeURIComponent(file:///absolute/path)>)
 ```
+
+The file viewer opens in a separate tab. Its URL can be opened directly or refreshed.
+It renders Markdown with relative images resolved from the document's directory, plain text,
+images, PDF with an open-original fallback, and audio with native playback. Historical
+document links to the file proxy on the app or configured backend origin open in the viewer
+when clicked in chat. The proxy continues to serve file bytes for embedded media.
 
 **Allowed extensions** (closed allowlist on the proxy — unknown → **415**, HTML **never** served):
 
@@ -137,10 +143,8 @@ Clickable file link for the user (use **`PUBLIC_BASE_URL`** when the user opens 
 | Audio, full GET without Range | **32 MB** (`MAX_AUDIO_FULL_BYTES`) |
 | Audio with HTTP Range | file cap **512 MB** (`MAX_AUDIO_FILE_BYTES`) |
 
-Audio opens in the content viewer with a native player when linked through the proxy.
-
 **Paths in prose** — absolute local paths may become clickable previews; relative paths are
-less reliable until confirmed — prefer an explicit `/api/fs/file` link or markdown image.
+less reliable until confirmed — prefer an explicit `/view/file` link or markdown image.
 
 ## Diagrams
 
@@ -160,11 +164,9 @@ Block tags (`p`, `li`, headings, …) get **`dir="auto"`** via a DOMPurify hook.
 
 ## resource_link / plan files
 
-When the ACP protocol emits a **`resource_link`** block, the UI shows a **chip** that opens
-the same content viewer as file links — convenient for plan artifacts the protocol surfaces.
-
-It is **not** a substitute for an explicit markdown link when you want the user to read a
-document you just wrote — prefer **`/api/fs/file`** or a markdown link you control.
+A local **`resource_link`** chip or a plan's file action opens the standalone viewer.
+Expanding a plan's embedded Markdown opens the in-chat dialog. To share a document
+explicitly, include a Markdown link to **`/view/file`**.
 
 ## Voice-conversation messages (`_meta["_drive/voice"]`)
 
@@ -191,6 +193,6 @@ They are restored with the session history like any other message.
 ## Quick checklist
 
 1. Screenshot → `![alt](./relative.png)` from session cwd.
-2. User opens a doc → markdown link through **`/api/fs/file?uri=…`** with allowed extension.
+2. User opens a doc → markdown link through **`/view/file?uri=…`** with allowed extension.
 3. Diagram → ` ```mermaid ` fence.
 4. Never rely on raw `<img>` or auto-loaded `https://` images.

@@ -13,7 +13,6 @@ import { env } from "$env/dynamic/public"
 import {
   getActiveAgents,
   getBubblePlayer,
-  getContentViewer,
   getI18n,
   getSession,
   getSettings,
@@ -34,7 +33,6 @@ let { bubble }: { bubble: UserBubble } = $props()
 const t = getI18n().t
 const bubblePlayer = getBubblePlayer()
 const speaker = getSpeaker()
-const viewer = getContentViewer()
 const session = getSession()
 const activeAgents = getActiveAgents()
 const settings = getSettings()
@@ -78,7 +76,6 @@ async function handleCopy() {
           imageCwd={session.cwd}
           fileLinks={{
             cwd: session.cwd,
-            onOpen: (uri) => viewer.show({ kind: "file", uri }),
           }}
         />
       {:else if view.kind === "invalid"}
@@ -92,7 +89,6 @@ async function handleCopy() {
           imageCwd={session.cwd}
           fileLinks={{
             cwd: session.cwd,
-            onOpen: (uri) => viewer.show({ kind: "file", uri }),
           }}
         />
       {:else}
@@ -103,7 +99,6 @@ async function handleCopy() {
           imageCwd={session.cwd}
           fileLinks={{
             cwd: session.cwd,
-            onOpen: (uri) => viewer.show({ kind: "file", uri }),
           }}
         />
       {/if}

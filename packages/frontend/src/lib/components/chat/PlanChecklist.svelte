@@ -15,6 +15,8 @@ import CircleDotIcon from "@lucide/svelte/icons/circle-dot"
 import FileTextIcon from "@lucide/svelte/icons/file-text"
 import { getContentViewer, getI18n, getSession } from "$lib/context"
 
+import { buildFileViewHref, localFileUri } from "$lib/util/file-view-url"
+
 const session = getSession()
 const t = getI18n().t
 const viewer = getContentViewer()
@@ -58,18 +60,16 @@ function openMarkdown(content: string): void {
           {t("plan.openMarkdown")}
         </button>
       {:else if item?.kind === "file"}
-        <!-- PlanFile: slice fs-file-proxy — כפתור "צפה" פותח ContentViewer (במקום placeholder) -->
+        {@const uri = localFileUri(item.uri)}
         <div class="plan-file" dir="auto">
           <FileTextIcon size={13} strokeWidth={2} />
           <span>{t("plan.file.label")}:</span>
           <span class="plan-file-uri" dir="ltr">{item.uri}</span>
-          <button
-            type="button"
-            class="plan-file-view-btn"
-            onclick={() => viewer.show({ kind: "file", uri: item.uri })}
-          >
-            {t("plan.file.view")}
-          </button>
+          {#if uri !== null}
+            <a class="plan-file-view-btn" href={buildFileViewHref(uri)} target="_blank" rel="noopener noreferrer">
+              {t("plan.file.view")}
+            </a>
+          {/if}
         </div>
       {/if}
     {/each}

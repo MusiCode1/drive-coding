@@ -269,6 +269,16 @@ export const he: Catalog = {
   "contentViewer.close": "סגור",
   // ─── fs-file-proxy — file viewer (Commit 1) ───
   "contentViewer.download": "הורד/פתח",
+  "fileView.invalid": "כתובת הקובץ המקומי אינה תקינה.",
+  "fileView.forbidden": "אין גישה לקובץ הזה.",
+  "fileView.missing": "הקובץ לא נמצא.",
+  "fileView.tooLarge": "הקובץ חורג ממגבלת הגודל.",
+  "fileView.unsupported": "סוג הקובץ הזה אינו נתמך.",
+  "fileView.failed": "טעינת הקובץ נכשלה.",
+  "fileView.loading": "הקובץ בטעינה…",
+  "fileView.empty": "הקובץ ריק.",
+  "fileView.open": "פתיחת המקור",
+  "fileView.download": "הורדה",
   "plan.file.view": "צפה",
   // ─── TTS provider ─── (V4a-gemini-tts-pcm-playback)
   "settings.ttsProvider.label": "ספק TTS",

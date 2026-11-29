@@ -5,7 +5,7 @@
  * §8ה: מה שנכתב לשער — מורץ. הפונקציה הטהורה נבדקת ב-file-path-links.test.ts;
  * כאן נבדק שהיא באמת מוזרקת ל-DOM ושהלחיצה מגיעה ל-callback.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import { enhanceFileLinks, type FileLinkParams } from "./enhance-file-links"
 
 const CWD = "/home/u/proj"
@@ -14,16 +14,14 @@ function mount(html: string, over: Partial<FileLinkParams> = {}) {
   const node = document.createElement("div")
   node.innerHTML = html
   document.body.append(node)
-  const onOpen = vi.fn()
   const params: FileLinkParams = {
     text: node.textContent ?? "",
     cwd: CWD,
-    onOpen,
     label: "file",
     ...over,
   }
   const handle = enhanceFileLinks(node, params)
-  return { node, onOpen, handle, params }
+  return { node, handle, params }
 }
 
 beforeEach(() => {
@@ -41,21 +39,11 @@ describe("enhanceFileLinks", () => {
     expect(node.textContent).toBe("ראה AGENTS.md בבקשה")
   })
 
-  it("לחיצה מעבירה את ה-URI ל-onOpen", () => {
-    const { node, onOpen } = mount("<p>/tmp/a.md</p>")
-    node.querySelector<HTMLElement>("[data-file-link]")?.click()
-    expect(onOpen).toHaveBeenCalledWith("file:///tmp/a.md")
-  })
-
-  it("update cwd only — לחיצה חוזרת פותרת מול cwd עדכני", () => {
-    const { node, onOpen, handle, params } = mount("<p>./notes.md</p>", { cwd: "/tmp/first" })
-    const btn = node.querySelector<HTMLElement>("[data-file-link]")
-    btn?.click()
-    expect(onOpen).toHaveBeenCalledWith("file:///tmp/first/notes.md")
-    onOpen.mockClear()
+  it("updates the native href when the cwd changes", () => {
+    const { node, handle, params } = mount("<p>./notes.md</p>", { cwd: "/tmp/first" })
+    const link = node.querySelector<HTMLAnchorElement>("a[data-file-link]")
     handle?.update?.({ ...params, cwd: "/tmp/second" })
-    btn?.click()
-    expect(onOpen).toHaveBeenCalledWith("file:///tmp/second/notes.md")
+    expect(link?.href).toContain(encodeURIComponent("file:///tmp/second/notes.md"))
   })
 
   it("אינו נוגע בבלוק-קוד", () => {
@@ -81,13 +69,6 @@ describe("enhanceFileLinks", () => {
     expect(node.querySelectorAll("[data-file-link]")).toHaveLength(2)
   })
 
-  it("destroy מסיר את מאזין-הלחיצה", () => {
-    const { node, onOpen, handle } = mount("<p>/tmp/a.md</p>")
-    handle?.destroy?.()
-    node.querySelector<HTMLElement>("[data-file-link]")?.click()
-    expect(onOpen).not.toHaveBeenCalled()
-  })
-
   it("enabled:false — absolute path is not linkified", () => {
     const { node } = mount("<p>/tmp/a.md</p>", { enabled: false })
     expect(node.querySelector("[data-file-link]")).toBeNull()
@@ -96,15 +77,14 @@ describe("enhanceFileLinks", () => {
   // ─── slice msg-media (‏תיקון-פריוויו 3): ‏בועת-הסוכן ───
   // §1 ‏של פקודת-המשימה: "‏כשהסוכן מזכיר מסמך — ‏לחיצה פותחת אותו מרונדר, ‏לא כנתיב מת".
   // ‏בצד הסוכן: ‏אבסולוטי בלבד — ‏יחסי ממתין ל-fs-stat (‏אימות-קיום).
-  it("agent bubble: נתיב אבסולוטי → קישור עם onOpen פעיל", () => {
-    const { node, onOpen } = mount("<p>ראה /home/u/proj/AGENTS.md בבקשה</p>", {
+  it("agent bubble: absolute paths have a native destination", () => {
+    const { node } = mount("<p>ראה /home/u/proj/AGENTS.md בבקשה</p>", {
       absoluteOnly: true,
     })
     const btn = node.querySelector<HTMLElement>("[data-file-link]")
     expect(btn).not.toBeNull()
     expect(btn?.dataset["fileLink"]).toBe("file:///home/u/proj/AGENTS.md")
-    btn?.click()
-    expect(onOpen).toHaveBeenCalledWith("file:///home/u/proj/AGENTS.md")
+    expect(btn?.getAttribute("href")).toContain(encodeURIComponent("file:///home/u/proj/AGENTS.md"))
   })
 
   it("agent bubble: file:/// מפורש → קישור", () => {
@@ -125,4 +105,25 @@ describe("enhanceFileLinks", () => {
     const btn = node.querySelector<HTMLElement>("[data-file-link]")
     expect(btn?.dataset["fileLink"]).toBe("file:///home/u/proj/AGENTS.md")
   })
+})
+
+it("upgrades old document anchors and leaves foreign links and media alone", () => {
+  const old = "/api/fs/file?uri=file%3A%2F%2F%2Ftmp%2Fa.md"
+  const { node } = mount(
+    `<a href="${old}">doc</a><a href="https://foreign.example${old}">foreign</a><a href="${old}"><img src="${old}"></a>`,
+  )
+  const [doc, foreign, media] = node.querySelectorAll("a")
+  expect(doc?.getAttribute("href")).toBe("/view/file?uri=file%3A%2F%2F%2Ftmp%2Fa.md")
+  expect(doc?.target).toBe("_blank")
+  expect(foreign?.getAttribute("href")).toBe(`https://foreign.example${old}`)
+  expect(media?.getAttribute("href")).toBe(old)
+  expect(media?.querySelector("img")?.getAttribute("src")).toBe(old)
+})
+
+it("provides native navigation for a detected file path", () => {
+  const { node } = mount("<p>/tmp/a.md</p>")
+  const link = node.querySelector<HTMLAnchorElement>("a[data-file-link]")
+  expect(link?.getAttribute("href")).toBe("/view/file?uri=file%3A%2F%2F%2Ftmp%2Fa.md")
+  expect(link?.target).toBe("_blank")
+  expect(link?.rel).toBe("noopener noreferrer")
 })

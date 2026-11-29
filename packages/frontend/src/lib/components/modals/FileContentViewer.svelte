@@ -1,98 +1,62 @@
 <script lang="ts">
-/** FileContentViewer — GET /api/fs/file; markdown / image / PDF / audio / download. */
-
 import MarkdownContent from "$lib/components/chat/bubbles/MarkdownContent.svelte"
 import { getI18n } from "$lib/context"
-import { isAudioFileUri } from "$lib/util/audio-file-uri"
-import { beUrl } from "$lib/util/be-url"
-import { baseContentType, isRenderableText } from "$lib/util/content-type"
-import { canRenderPdfInline } from "$lib/util/pdf-render-support"
-
-const t = getI18n().t
-
-/** Document directory for resolving relative images in opened .md files. */
-function imageCwdFromFileUri(uri: string): string {
-  const path = uri.replace(/^file:\/\//i, "")
-  const slash = path.lastIndexOf("/")
-  const dir = slash >= 0 ? path.slice(0, slash) : ""
-  return dir === "" ? "/" : dir
-}
+import { viewedFileDirectory, viewedFileName } from "$lib/util/file-view-content"
+import { buildFileProxyUrl, localFileUri } from "$lib/util/file-view-url"
+import { watchFileView, type ViewedFile } from "$lib/util/load-file-view"
 
 let { uri, title }: { uri: string; title?: string } = $props()
-
-let contentType = $state("")
-const baseType = $derived(baseContentType(contentType))
+const t = getI18n().t
+const localUri = $derived(localFileUri(uri))
+const source = $derived(localUri === null ? null : buildFileProxyUrl(localUri))
+const name = $derived(title ?? (localUri === null ? undefined : viewedFileName(localUri)))
+let file = $state<ViewedFile>()
 let blobUrl = $state("")
-let markdownText = $state("")
-let error = $state("")
+let audioError = $state(false)
 
 $effect(() => {
-  contentType = ""
+  file = undefined
   blobUrl = ""
-  markdownText = ""
-  error = ""
+  audioError = false
+  if (localUri === null || source === null) return
 
-  let cancelled = false
-  let localBlobUrl = ""
-
-  if (isAudioFileUri(uri)) return () => { cancelled = true }
-
-  fetch(beUrl(`/api/fs/file?uri=${encodeURIComponent(uri)}`))
-    .then(async (r) => {
-      const ct = r.headers.get("content-type") ?? ""
-      if (!r.ok) throw new Error(`${r.status} ${r.url}`)
-      if (isRenderableText(ct)) {
-        return { ct, kind: "text" as const, text: await r.text() }
-      }
-      return { ct, kind: "blob" as const, blob: await r.blob() }
-    })
-    .then((result) => {
-      if (cancelled) return
-      contentType = result.ct
-      if (result.kind === "text") {
-        markdownText = result.text
-      } else {
-        localBlobUrl = URL.createObjectURL(result.blob)
-        blobUrl = localBlobUrl
-      }
-    })
-    .catch((e) => {
-      if (!cancelled) error = String(e)
-    })
-
-  return () => {
-    cancelled = true
-    if (localBlobUrl) URL.revokeObjectURL(localBlobUrl)
-  }
+  return watchFileView(localUri, source, (result, objectUrl) => {
+    file = result
+    blobUrl = objectUrl
+  })
 })
 </script>
 
-{#if error}
-  <a href={uri} target="_blank" rel="noreferrer" class="text-link">
-    {t("contentViewer.download")} — {error}
-  </a>
-{:else if isAudioFileUri(uri)}
-  <audio
-    controls
-    preload="metadata"
-    src={beUrl(`/api/fs/file?uri=${encodeURIComponent(uri)}`)}
-    class="viewer-audio"
-  ></audio>
-{:else if baseType.startsWith("image/")}
-  <img src={blobUrl} class="viewer-image" alt={title ?? t("contentViewer.title")} />
-{:else if baseType === "application/pdf" && canRenderPdfInline()}
-  <iframe src={blobUrl} class="pdf-frame" title={title ?? t("contentViewer.title")}></iframe>
-{:else if baseType === "application/pdf"}
-  <!-- אין תמיכת iframe (למשל iOS Safari) → טאב חדש + קישור-הורדה, לא מסך-לבן -->
-  <a href={blobUrl} target="_blank" rel="noreferrer" class="text-link">
-    {t("contentViewer.download")}
-  </a>
-{:else if isRenderableText(contentType)}
-  <MarkdownContent text={markdownText} variant="viewer" imageCwd={imageCwdFromFileUri(uri)} />
-{:else if blobUrl}
-  <a href={blobUrl} download class="text-link">
-    {t("contentViewer.download")}
-  </a>
+{#if localUri === null || source === null}
+  <p role="alert">{t("fileView.invalid")}</p>
+{:else if !file}
+  <p role="status">{t("fileView.loading")}</p>
+{:else if file.kind === "error"}
+  <p role="alert">{t(file.message)}</p>
+{:else}
+  {#if file.kind === "empty"}
+    <p role="status">{t("fileView.empty")}</p>
+  {:else if file.kind === "audio"}
+    <audio controls preload="metadata" src={source} class="viewer-audio" onerror={() => { audioError = true }}></audio>
+    {#if audioError}<p role="alert">{t("fileView.failed")}</p>{/if}
+  {:else if file.kind === "image"}
+    <img src={blobUrl} class="viewer-image" alt={name ?? t("contentViewer.title")} />
+  {:else if file.kind === "pdf"}
+    <iframe src={blobUrl} class="pdf-frame" title={name ?? t("contentViewer.title")}></iframe>
+  {:else if file.kind === "markdown"}
+    <MarkdownContent text={file.text} variant="viewer" imageCwd={viewedFileDirectory(localUri)} />
+  {:else if file.kind === "text"}
+    <pre class="plain-text" dir="auto">{file.text}</pre>
+  {/if}
+
+  <div class="file-actions">
+    {#if file.kind === "audio" || file.kind === "pdf" || file.kind === "pdf-link"}
+      <a href={source} target="_blank" rel="noopener noreferrer" class="text-link">{t("fileView.open")}</a>
+    {/if}
+    {#if blobUrl}
+      <a href={blobUrl} download={name ?? ""} class="text-link">{t("fileView.download")}</a>
+    {/if}
+  </div>
 {/if}
 
 <style>
@@ -115,6 +79,18 @@ $effect(() => {
   .text-link {
     color: var(--accent, #4f8cff);
     text-decoration: underline;
+  }
+
+  .file-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-block: 1rem;
+  }
+
+  .plain-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .viewer-audio {

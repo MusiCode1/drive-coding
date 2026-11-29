@@ -1,16 +1,10 @@
-/**
- * enhance-file-links.ts — Svelte use:-action שהופך נתיבי-קבצים בטקסט מרונדר
- * לכפתורים לחיצים שפותחים את ה-ContentViewer.
- *
- * co-located ב-bubbles/ (presentation-DOM בלבד) — אותה תבנית כמו
- * `enhance-code-blocks.ts`, כולל event-delegation ששורד החלפת {@html}.
- *
- * 🔴 פועל **אחרי** ה-sanitize, ורק על טקסט. הוא אינו מזריק HTML מהמודל:
- * הוא מפצל צומתי-טקסט ובונה <button> בעצמו (createElement + textContent),
- * ולכן אינו מרחיב את משטח-ה-HTML של DOMPurify.
- *
- * ─── slice fs-file-proxy (המשך — הדק לחיץ להודעת-המשתמש) ───
- */
+/** Add native file viewer links to sanitized Markdown. */
+import {
+  buildFileViewHref,
+  fileLinkOrigins,
+  localFileUri,
+  readLocalFileFromProxyHref,
+} from "$lib/util/file-view-url"
 import type { Action } from "svelte/action"
 import { findFilePathMatches, resolveFileUri } from "$lib/util/file-path-links"
 
@@ -19,8 +13,6 @@ export type FileLinkParams = {
   text: string
   /** ה-cwd של הסשן, לפתרון נתיבים יחסיים. null → יחסיים לא מלונקקים */
   cwd: string | null
-  /** נקרא בלחיצה, עם ה-URI הפתור */
-  onOpen: (uri: string) => void
   /** aria-label/title לכפתור */
   label: string
   /**
@@ -56,8 +48,27 @@ function isAbsoluteToken(raw: string): boolean {
   return /^file:\/\//i.test(raw) || raw.startsWith("/")
 }
 
+function resolveViewUri(raw: string, cwd: string | null): string | null {
+  const resolved = resolveFileUri(raw, cwd)
+  if (resolved === null) return null
+  return localFileUri(/^file:\/\//i.test(raw) ? resolved : resolved.slice("file://".length))
+}
+
+function setFileLink(anchor: HTMLAnchorElement, uri: string): void {
+  anchor.href = buildFileViewHref(uri)
+  anchor.target = "_blank"
+  anchor.rel = "noopener noreferrer"
+}
+
 function enhance(node: HTMLElement, p: FileLinkParams): void {
   if (p.enabled === false) return
+  const origins = fileLinkOrigins(new URL(node.ownerDocument.URL))
+  for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    if (anchor.querySelector("img, audio, video, [data-remote-src]")) continue
+    const uri = readLocalFileFromProxyHref(anchor.getAttribute("href") ?? "", origins)
+    if (uri !== null) setFileLink(anchor, uri)
+  }
+
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
   const targets: Text[] = []
   let cur: Node | null = walker.nextNode()
@@ -73,7 +84,7 @@ function enhance(node: HTMLElement, p: FileLinkParams): void {
     const matches = findFilePathMatches(text).filter(
       (m) =>
         (p.absoluteOnly !== true || isAbsoluteToken(m.raw)) &&
-        resolveFileUri(m.raw, p.cwd) !== null,
+        resolveViewUri(m.raw, p.cwd) !== null,
     )
     if (matches.length === 0) continue
 
@@ -81,18 +92,18 @@ function enhance(node: HTMLElement, p: FileLinkParams): void {
     let cursor = 0
     for (const m of matches) {
       if (m.start > cursor) frag.append(text.slice(cursor, m.start))
-      const uri = resolveFileUri(m.raw, p.cwd)
+      const uri = resolveViewUri(m.raw, p.cwd)
       if (uri === null) {
         frag.append(m.raw)
       } else {
-        const btn = document.createElement("button")
-        btn.type = "button"
-        btn.className = "file-link"
-        btn.dataset["fileLink"] = uri
-        btn.title = p.label
-        btn.setAttribute("aria-label", p.label)
-        btn.textContent = m.raw
-        frag.append(btn)
+        const anchor = document.createElement("a")
+        setFileLink(anchor, uri)
+        anchor.className = "file-link"
+        anchor.dataset["fileLink"] = uri
+        anchor.title = p.label
+        anchor.setAttribute("aria-label", p.label)
+        anchor.textContent = m.raw
+        frag.append(anchor)
       }
       cursor = m.end
     }
@@ -102,30 +113,20 @@ function enhance(node: HTMLElement, p: FileLinkParams): void {
 }
 
 export const enhanceFileLinks: Action<HTMLElement, FileLinkParams> = (node, params) => {
-  let currentParams = params
-
-  function onClick(ev: MouseEvent) {
-    const target = ev.target
-    if (!(target instanceof Element)) return
-    const btn = target.closest<HTMLElement>("[data-file-link]")
-    if (btn === null) return
-    ev.preventDefault()
-    const raw = btn.textContent ?? ""
-    const uri = resolveFileUri(raw, currentParams.cwd) ?? btn.dataset["fileLink"]
-    if (uri === undefined) return
-    currentParams.onOpen(uri)
-  }
-
-  node.addEventListener("click", onClick)
-  enhance(node, currentParams)
+  enhance(node, params)
 
   return {
-    update(next: FileLinkParams) {
-      currentParams = next
+    update(next) {
+      for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[data-file-link]")) {
+        const uri = resolveViewUri(anchor.textContent ?? "", next.cwd)
+        if (uri === null || next.enabled === false) {
+          anchor.replaceWith(anchor.textContent ?? "")
+          continue
+        }
+        anchor.dataset["fileLink"] = uri
+        setFileLink(anchor, uri)
+      }
       enhance(node, next)
-    },
-    destroy() {
-      node.removeEventListener("click", onClick)
     },
   }
 }

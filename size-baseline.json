@@ -734,10 +734,10 @@
       "codeLines": 123
     },
     "packages/frontend/src/lib/components/modals/FileContentViewer.svelte": {
-      "metric": 66,
-      "impurity": 4,
+      "metric": 26,
+      "impurity": 1,
       "class": "mixed",
-      "codeLines": 106
+      "codeLines": 88
     },
     "packages/frontend/src/lib/components/modals/FolderPickerDialog.svelte": {
       "metric": 159,

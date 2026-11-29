@@ -287,6 +287,16 @@ export type MessageKey =
   | "contentViewer.close"
   // ─── fs-file-proxy — file viewer (Commit 1) ───
   | "contentViewer.download"
+  | "fileView.invalid"
+  | "fileView.forbidden"
+  | "fileView.missing"
+  | "fileView.tooLarge"
+  | "fileView.unsupported"
+  | "fileView.failed"
+  | "fileView.loading"
+  | "fileView.empty"
+  | "fileView.open"
+  | "fileView.download"
   | "plan.file.view"
   // ─── TTS provider ─── (V4a-gemini-tts-pcm-playback)
   | "settings.ttsProvider.label"
