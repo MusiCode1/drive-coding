@@ -1,7 +1,7 @@
-import { chmod, mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, open, readlink, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { browseDirectory } from "../src/browse.js"
 import { dcFilesRead, dcFilesReadStream, dcFilesStat } from "../src/client/dc-files-client.js"
 import {
@@ -12,6 +12,11 @@ import {
 import { isUnderResolvedRoots, resolveProjectRoots } from "../src/path.js"
 import { mapFsErrorToReadCode, prepareProjectFileRead, statProjectFile } from "../src/read.js"
 import { startDcFilesServer } from "../src/service/dc-files-server.js"
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>()
+  return { ...actual, readlink: vi.fn(actual.readlink) }
+})
 
 const temps: string[] = []
 
@@ -93,6 +98,27 @@ describe("symlink project root", () => {
     expect(res.entries.some((e) => e.name === "rel-link" && e.isDir === false)).toBe(true)
     expect(res.entries.some((e) => e.name === "outward")).toBe(false)
   })
+})
+
+it("rejects a verified file when its opened descriptor resolves to a different test file", async () => {
+  const { linkRoot, volume } = await mkFixture()
+  const request = {
+    path: join(linkRoot, "inside.txt"),
+    projectRoots: [linkRoot],
+    hasRangeHeader: false,
+    maxFullBytes: 1024,
+  }
+  const prepare = () => prepareProjectFileRead(request)
+  const sameFile = await prepare()
+  expect(sameFile.ok).toBe(true)
+  if (sameFile.ok) sameFile.closeStream()
+
+  const resolveFd = vi.mocked(readlink)
+  resolveFd.mockResolvedValueOnce(join(volume, "other-fixture.txt"))
+  const differentFile = await prepare()
+  expect(resolveFd).toHaveBeenLastCalledWith(expect.stringMatching(/^\/proc\/self\/fd\/[0-9]+$/))
+  if (differentFile.ok) differentFile.closeStream()
+  expect(differentFile).toEqual({ ok: false, code: "forbidden" })
 })
 
 describe("blocked service paths", () => {
