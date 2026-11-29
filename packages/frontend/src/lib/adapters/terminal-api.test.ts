@@ -25,10 +25,9 @@ describe("terminal-api", () => {
       state: "running",
       terminal: { id: "t1", machine: "srv", cwd: "/work" },
     })
-    expect(fetch).toHaveBeenCalledWith(
-      "http://be.test/api/agents/agent-1/terminal",
-      expect.objectContaining({ method: undefined }),
-    )
+    expect(fetch).toHaveBeenCalledWith("http://be.test/api/agents/agent-1/terminal", {
+      signal: undefined,
+    })
   })
 
   it("POST returns descriptor", async () => {

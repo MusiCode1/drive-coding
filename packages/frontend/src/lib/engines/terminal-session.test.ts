@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { _resetForTests, setBeUrlBase } from "$lib/util/be-url"
 import {
   createTerminalSessionEngine,
   TERMINAL_WS_AUTH_EXPIRED,
   TERMINAL_WS_BUSY,
+  TERMINAL_WS_BUSY_RETRY_MS,
   TERMINAL_WS_ENDED,
 } from "./terminal-session"
 
@@ -55,10 +56,25 @@ function mockSocket(url: string) {
   return ws
 }
 
+function fakeHost(): HTMLElement {
+  return { replaceChildren: vi.fn() } as unknown as HTMLElement
+}
+
 describe("terminal-session engine", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = vi.fn()
+        disconnect = vi.fn()
+      },
+    )
+  })
+
   afterEach(() => {
     _resetForTests()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it("retries on 4409 busy", async () => {
@@ -76,9 +92,9 @@ describe("terminal-session engine", () => {
         return s as unknown as WebSocket
       },
     })
-    const host = document.createElement("div")
+    const host = fakeHost()
     await engine.mount(host)
-    await vi.advanceTimersByTimeAsync(BUSY_RETRY_MS + 10)
+    await vi.advanceTimersByTimeAsync(TERMINAL_WS_BUSY_RETRY_MS + 10)
     expect(sockets.length).toBeGreaterThan(1)
     engine.disconnect()
   })
@@ -96,7 +112,7 @@ describe("terminal-session engine", () => {
         return s as unknown as WebSocket
       },
     })
-    await engine.mount(document.createElement("div"))
+    await engine.mount(fakeHost())
     await Promise.resolve()
     expect(onEnded).toHaveBeenCalled()
     engine.disconnect()
@@ -110,7 +126,7 @@ describe("terminal-session engine", () => {
         return s as unknown as WebSocket
       },
     })
-    await auth.mount(document.createElement("div"))
+    await auth.mount(fakeHost())
     await Promise.resolve()
     expect(onAuthExpired).toHaveBeenCalled()
     auth.disconnect()

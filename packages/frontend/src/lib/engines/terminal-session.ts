@@ -10,7 +10,7 @@ export const TERMINAL_WS_BUSY = 4409
 export const TERMINAL_WS_ENDED = 4410
 export const TERMINAL_WS_AUTH_EXPIRED = 4401
 
-const BUSY_RETRY_MS = 800
+export const TERMINAL_WS_BUSY_RETRY_MS = 800
 const MAX_BUSY_RETRIES = 30
 
 export type TerminalResize = { cols: number; rows: number }
@@ -74,7 +74,7 @@ export function createTerminalSessionEngine(deps: {
     busyRetries += 1
     setTimeout(() => {
       if (!stopped) connect()
-    }, BUSY_RETRY_MS)
+    }, TERMINAL_WS_BUSY_RETRY_MS)
   }
 
   function onWsMessage(ev: MessageEvent): void {
