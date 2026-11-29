@@ -1,5 +1,6 @@
-export const HISTORY_EDGE_HEIGHT = 56
+export const HISTORY_EDGE_HEIGHT = 36
 export const HISTORY_START_MARGIN = 80 + HISTORY_EDGE_HEIGHT
+export const HISTORY_LOADING_DELAY_MS = 250
 const TOP_LOAD_THRESHOLD_PX = 24
 
 export function observeHistoryEdge(node: HTMLElement, onVisible: () => void) {

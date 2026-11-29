@@ -4,6 +4,7 @@ import { flushSync, mount, unmount } from "svelte"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { HistoryState } from "$lib/view-models/history-state.svelte"
 import HistoryEdge from "./HistoryEdge.svelte"
+import { HISTORY_EDGE_HEIGHT, HISTORY_LOADING_DELAY_MS, HISTORY_START_MARGIN } from "./history-edge"
 
 vi.mock("$lib/context", () => ({
   getI18n: () => ({ t: (key: string) => key }),
@@ -12,6 +13,7 @@ vi.mock("$lib/context", () => ({
 afterEach(() => {
   vi.clearAllMocks()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 describe("HistoryEdge", () => {
@@ -59,6 +61,51 @@ describe("HistoryEdge", () => {
       expect(target.textContent).toContain("chat.history.retry")
       target.querySelector("button")?.click()
       expect(retry).toHaveBeenCalledOnce()
+    } finally {
+      unmount(app)
+    }
+  })
+
+  it("keeps fast loads quiet and announces only a sustained load", () => {
+    vi.useFakeTimers()
+    const history = new HistoryState()
+    history.window = { firstSeq: 3, lastSeq: 8, hasMore: true, watermark: 0 }
+    const target = document.createElement("div")
+    const app = mount(HistoryEdge, { target, props: { history, hasBubbles: true } })
+    try {
+      flushSync(() => {
+        history.loadingOlder = true
+      })
+      const status = target.querySelector('[role="status"]')
+      expect(status?.textContent.trim()).toBe("")
+      flushSync(() => {
+        vi.advanceTimersByTime(HISTORY_LOADING_DELAY_MS - 1)
+        history.loadingOlder = false
+      })
+      flushSync(() => vi.advanceTimersByTime(HISTORY_LOADING_DELAY_MS * 2))
+      expect(status?.textContent.trim()).toBe("")
+
+      flushSync(() => {
+        history.loadingOlder = true
+      })
+      flushSync(() => vi.advanceTimersByTime(HISTORY_LOADING_DELAY_MS - 1))
+      expect(status?.textContent.trim()).toBe("")
+      expect(target.querySelector("button")?.hidden).toBe(false)
+
+      flushSync(() => vi.advanceTimersByTime(1))
+      expect(status?.textContent).toContain("chat.history.loadingOlder")
+      expect(target.querySelector("button")?.hidden).toBe(true)
+
+      flushSync(() => {
+        history.loadingOlder = false
+        history.window.hasMore = false
+      })
+      expect(status?.textContent.trim()).toBe("")
+      expect(target.textContent).toContain("chat.history.start")
+      expect(target.querySelector<HTMLElement>('[role="region"]')?.style.height).toBe(
+        `${HISTORY_EDGE_HEIGHT}px`,
+      )
+      expect(HISTORY_START_MARGIN).toBe(80 + HISTORY_EDGE_HEIGHT)
     } finally {
       unmount(app)
     }
