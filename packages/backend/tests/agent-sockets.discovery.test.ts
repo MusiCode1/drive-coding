@@ -27,6 +27,7 @@ import {
   ensureDeploymentDir,
   snapshotPathIn,
 } from "@drive-coding/agent-runtime/sockets"
+import { getStateDir } from "../src/paths.js"
 
 const dirs: string[] = []
 const servers: Server[] = []
@@ -98,7 +99,7 @@ describe("deploymentDir", () => {
 
   it("falls back to the state dir when XDG_RUNTIME_DIR is absent or empty", () => {
     for (const env of [{}, { XDG_RUNTIME_DIR: "" }]) {
-      const dir = deploymentDir({ ...env, DC_DEPLOYMENT: "edge" }, 4000)
+      const dir = deploymentDir({ ...env, DC_DEPLOYMENT: "edge" }, 4000, getStateDir)
       expect(dir).not.toContain("/run/user")
       expect(dir.endsWith("deployments/edge")).toBe(true)
     }
