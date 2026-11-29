@@ -6,7 +6,7 @@ import {
   TERMINAL_WS_BUSY,
   TERMINAL_WS_BUSY_RETRY_MS,
   TERMINAL_WS_ENDED,
-} from "./terminal-session"
+} from "./session"
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {

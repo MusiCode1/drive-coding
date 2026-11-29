@@ -12,7 +12,7 @@ import {
 import {
   createTerminalSessionEngine,
   type TerminalSessionHandle,
-} from "$lib/engines/terminal-session"
+} from "$lib/engines/terminal/session"
 
 export type TerminalPagePhase =
   | "loading"

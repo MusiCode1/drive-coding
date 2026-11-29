@@ -7,7 +7,7 @@ vi.mock("$lib/adapters/terminal-api", () => ({
   deleteTerminalSession: vi.fn(),
 }))
 
-vi.mock("$lib/engines/terminal-session", () => ({
+vi.mock("$lib/engines/terminal/session", () => ({
   createTerminalSessionEngine: () => ({
     mount: vi.fn(),
     focus: vi.fn(),

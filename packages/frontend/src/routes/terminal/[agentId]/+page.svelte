@@ -5,6 +5,7 @@
 import { onDestroy } from "svelte"
 import { page } from "$app/state"
 import { env } from "$env/dynamic/public"
+import { safeChatBackHref } from "$lib/actions/terminal-nav"
 import TerminalScreen from "$lib/components/terminal/TerminalScreen.svelte"
 import { getI18n } from "$lib/context"
 import { TerminalPageVM } from "$lib/view-models/terminal-page.svelte"
@@ -16,7 +17,7 @@ const agentId = $derived(page.params.agentId ?? "")
 const autoOpen = $derived(page.url.searchParams.get("open") === "1")
 const backFromQuery = $derived(page.url.searchParams.get("back"))
 
-const backHref = $derived(backFromQuery?.startsWith("/") ? backFromQuery : "/chat")
+const backHref = $derived(safeChatBackHref(backFromQuery))
 
 let vm = $state<TerminalPageVM | null>(null)
 

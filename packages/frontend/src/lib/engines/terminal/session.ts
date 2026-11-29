@@ -1,5 +1,5 @@
 /**
- * terminal-session.ts — xterm + PTY WebSocket owner (slice standalone-terminal).
+ * engines/terminal/session.ts — xterm + PTY WebSocket owner (slice standalone-terminal).
  *
  * Server sends raw binary PTY bytes; client sends JSON input/resize/ack (flow control).
  */

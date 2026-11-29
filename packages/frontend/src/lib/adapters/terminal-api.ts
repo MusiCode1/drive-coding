@@ -15,6 +15,27 @@ export type AgentTerminalState =
   | { state: "ended" }
   | { state: "running"; terminal: TerminalDescriptor }
 
+/**
+ * GET without side effects — returns whether the terminal API is enabled for this agent.
+ * Fail-open silent: any error, 404, or disabled → false (menu stays hidden).
+ */
+export async function probeAgentTerminalEnabled(
+  agentId: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  try {
+    const res = await fetch(beUrl(`/api/agents/${encodeURIComponent(agentId)}/terminal`), {
+      signal,
+    })
+    if (res.status === 404) return false
+    if (!res.ok) return false
+    const body = (await res.json()) as { state?: string }
+    return body.state === "available" || body.state === "running" || body.state === "ended"
+  } catch {
+    return false
+  }
+}
+
 export async function getAgentTerminalState(
   agentId: string,
   signal?: AbortSignal,
