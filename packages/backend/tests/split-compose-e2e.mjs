@@ -1,10 +1,9 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
-import { execFile } from "node:child_process"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
@@ -169,8 +168,13 @@ assert.equal(agents("systemctl", "show", "-p", "User", "--value", "dc-launcher")
 assert.equal(control({ op: "launch", shell: "synthetic" }).ok, false)
 const missing = randomUUID()
 assert.equal(
-  control({ op: "launch", agentId: missing, cliKind: "cursor", cwd: selectedProject, intent: "attachOnly" })
-    .outcome,
+  control({
+    op: "launch",
+    agentId: missing,
+    cliKind: "cursor",
+    cwd: selectedProject,
+    intent: "attachOnly",
+  }).outcome,
   "gone",
 )
 
@@ -193,7 +197,12 @@ assert.equal(textFile.status, 200)
 assert.match(await textFile.text(), /Split project fixture/)
 const image = await readProjectFile(`${created}/sample.png`)
 assert.equal(image.status, 200)
-assert.equal(Buffer.from(await image.arrayBuffer()).subarray(1, 4).toString("ascii"), "PNG")
+assert.equal(
+  Buffer.from(await image.arrayBuffer())
+    .subarray(1, 4)
+    .toString("ascii"),
+  "PNG",
+)
 const audio = await readProjectFile(wav, { Range: "bytes=44-107" })
 assert.equal(audio.status, 206)
 assert.equal(audio.headers.get("Content-Range"), "bytes 44-107/64044")
@@ -205,7 +214,9 @@ assert.equal((await readProjectFile(`${created}/missing.md`)).status, 404)
 agents("chmod", "0600", markdown)
 assert.equal((await readProjectFile(markdown)).status, 403)
 agents("chmod", "0640", markdown)
-agents("ln", "-s", "/etc/passwd", `${created}/outside.md`)
+const outsideFixture = "/tmp/drive-coding-outside-project.md"
+agents("/bin/sh", "-c", 'echo synthetic-outside > "$1"; chmod 0644 "$1"', "--", outsideFixture)
+agents("ln", "-s", outsideFixture, `${created}/outside.md`)
 assert.equal((await readProjectFile(`${created}/outside.md`)).status, 403)
 assert.equal(
   agents(
@@ -248,13 +259,24 @@ async function checkRangeBackpressure() {
   }
   const usage = () => [rss(be, "1"), rss(agents, filesPid)]
   const fdCount = () =>
-    Number(agents("/bin/sh", "-c", 'find "$1" -mindepth 1 -maxdepth 1 | wc -l', "--", `/proc/${filesPid}/fd`))
+    Number(
+      agents(
+        "/bin/sh",
+        "-c",
+        'find "$1" -mindepth 1 -maxdepth 1 | wc -l',
+        "--",
+        `/proc/${filesPid}/fd`,
+      ),
+    )
 
   const warm = await readProjectFile(large, { Range: "bytes=0-63" })
   assert.equal(warm.status, 206)
   await warm.arrayBuffer()
   const initialDescriptors = fdCount()
-  for (const [count, limitKiB] of [[1, 24 * 1024], [8, 48 * 1024]]) {
+  for (const [count, limitKiB] of [
+    [1, 24 * 1024],
+    [8, 48 * 1024],
+  ]) {
     const initialUsage = usage()
     const replies = []
     try {
@@ -274,7 +296,10 @@ async function checkRangeBackpressure() {
         const sampled = usage()
         for (let j = 0; j < sampled.length; j++) {
           const delta = sampled[j] - initialUsage[j]
-          assert(delta <= limitKiB, `range RSS budget exceeded: process ${j}, ${count} streams, ${delta} KiB`)
+          assert(
+            delta <= limitKiB,
+            `range RSS budget exceeded: process ${j}, ${count} streams, ${delta} KiB`,
+          )
         }
       }
     } finally {

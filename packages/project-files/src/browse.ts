@@ -1,21 +1,19 @@
 import { lstat, readdir, realpath, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { isHiddenEntry } from "./noise.js"
 import {
-  isAbsolutePath,
-  isPathUnderRoot,
-  normalizeRealpath,
-  resolveProjectRoots,
-  isRealUnderResolvedRoots,
-  isUnderResolvedRoots,
-  type ResolvedProjectRoots,
-} from "./path.js"
-import {
+  isBlockedServicePath,
   MAX_BROWSE_ENTRIES,
   MAX_BROWSE_JSON_BYTES,
   MAX_ENTRY_NAME_BYTES,
-  isBlockedServicePath,
 } from "./limits.js"
+import { isHiddenEntry } from "./noise.js"
+import {
+  isAbsolutePath,
+  isUnderResolvedRoots,
+  normalizeRealpath,
+  type ResolvedProjectRoots,
+  resolveProjectRoots,
+} from "./path.js"
 import { mapFsErrorToReadCode } from "./read.js"
 
 export type BrowseEntry = { name: string; isDir: boolean }
@@ -93,8 +91,8 @@ export async function browseDirectory(opts: BrowseOpts): Promise<BrowseResult> {
           })),
         )
       )
-          .filter((x) => !x.hidden)
-          .map((x) => x.d)
+        .filter((x) => !x.hidden)
+        .map((x) => x.d)
 
   const entries: BrowseEntry[] = []
   for (const d of visibleDirents) {
@@ -111,7 +109,7 @@ export async function browseDirectory(opts: BrowseOpts): Promise<BrowseResult> {
         if (kind === "symlink") {
           const target = normalizeRealpath(await realpath(full))
           if (isBlockedServicePath(target, opts.blockedPaths)) continue
-          const internal = isRealUnderResolvedRoots(resolved, target)
+          const internal = isUnderResolvedRoots(resolved, join(normalized, d.name), target)
           if (!internal) continue
           const targetKind = await stat(target).then((s) =>
             s.isDirectory() ? "dir" : s.isFile() ? "file" : "special",

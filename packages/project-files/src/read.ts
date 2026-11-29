@@ -1,18 +1,14 @@
-import { access, lstat, open, realpath, stat } from "node:fs/promises"
 import { constants } from "node:fs"
+import { access, lstat, open, readlink, realpath, stat } from "node:fs/promises"
 import { resolve } from "node:path"
-import type { Readable } from "node:stream"
-import {
-  MAX_AUDIO_RANGE_FILE_BYTES,
-  READ_CHUNK_BYTES,
-  isBlockedServicePath,
-} from "./limits.js"
+import { Readable } from "node:stream"
+import { isBlockedServicePath, MAX_AUDIO_RANGE_FILE_BYTES, READ_CHUNK_BYTES } from "./limits.js"
 import {
   isPathUnderRoot,
-  normalizeRealpath,
-  resolveProjectRoots,
   isUnderResolvedRoots,
+  normalizeRealpath,
   type ResolvedProjectRoots,
+  resolveProjectRoots,
 } from "./path.js"
 
 export type ReadErrorCode =
@@ -98,13 +94,13 @@ async function openVerifiedFileRead(
 ): Promise<VerifiedOpen | ReadErrorCode> {
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
-    handle = await open(realPath, constants.O_RDONLY)
+    handle = await open(realPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const st = await handle.stat()
     if (!st.isFile()) {
       await handle.close()
       return "unsupported_type"
     }
-    const fdLink = normalizeRealpath(await realpath(`/proc/self/fd/${handle.fd}`))
+    const fdLink = normalizeRealpath(await readlink(`/proc/self/fd/${handle.fd}`))
     const expected = normalizeRealpath(realPath)
     if (fdLink !== expected) {
       await handle.close()
@@ -112,11 +108,14 @@ async function openVerifiedFileRead(
     }
     const fileSize = st.size
     let closed = false
-    const stream = handle.createReadStream({
-      start: readStart,
-      end: readStart + readLength - 1,
-      highWaterMark: READ_CHUNK_BYTES,
-    })
+    const stream =
+      readLength === 0
+        ? Readable.from([])
+        : handle.createReadStream({
+            start: readStart,
+            end: readStart + readLength - 1,
+            highWaterMark: READ_CHUNK_BYTES,
+          })
     const closeOnce = () => {
       if (closed) return
       closed = true

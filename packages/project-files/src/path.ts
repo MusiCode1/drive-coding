@@ -1,5 +1,5 @@
-import { relative, resolve } from "node:path"
 import { realpath } from "node:fs/promises"
+import { relative, resolve } from "node:path"
 
 export function isAbsolutePath(p: string): boolean {
   return p.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("\\\\")
@@ -36,25 +36,18 @@ export async function resolveProjectRoots(roots: readonly string[]): Promise<Res
   return { lexical, real }
 }
 
-/** Path allowed when lexical request is under a configured root, or real path under resolved root. */
+/** The request and resolved target must belong to the same configured root. */
 export function isUnderResolvedRoots(
   resolved: ResolvedProjectRoots,
   normalizedLexical: string,
   candidateReal: string,
 ): boolean {
-  if (resolved.lexical.some((root) => isPathUnderRoot(root, normalizedLexical))) {
-    return true
-  }
-  return isRealUnderResolvedRoots(resolved, candidateReal)
-}
-
-/** Symlink/target checks: resolved real path must stay inside a root (lexical or real). */
-export function isRealUnderResolvedRoots(
-  resolved: ResolvedProjectRoots,
-  candidateReal: string,
-): boolean {
-  if (resolved.real.some((root) => isPathUnderRoot(root, candidateReal))) {
-    return true
-  }
-  return resolved.lexical.some((root) => isPathUnderRoot(root, candidateReal))
+  return resolved.lexical.some((root, index) => {
+    const realRoot = resolved.real[index]
+    return (
+      realRoot !== undefined &&
+      isPathUnderRoot(root, normalizedLexical) &&
+      isPathUnderRoot(realRoot, candidateReal)
+    )
+  })
 }

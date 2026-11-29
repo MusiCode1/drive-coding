@@ -56,7 +56,10 @@ async function dispatchRequest(
     gate.activeOps--
   }
 
-  const teardownRead = (prep: { stream: import("node:stream").Readable; closeStream: () => void }) => {
+  const teardownRead = (prep: {
+    stream: import("node:stream").Readable
+    closeStream: () => void
+  }) => {
     prep.stream.removeAllListeners()
     prep.closeStream()
   }
@@ -138,6 +141,12 @@ async function dispatchRequest(
         return
       }
 
+      if (socket.destroyed) {
+        teardownRead(prep)
+        release()
+        return
+      }
+
       const is206 = hasRange
       const header = {
         status: is206 ? 206 : 200,
@@ -214,6 +223,8 @@ export async function startDcFilesServer(
   const gate: ConcurrencyGate = { activeOps: 0 }
 
   const server = createServer((socket) => {
+    socket.on("error", () => socket.destroy())
+    socket.on("timeout", () => socket.destroy())
     socket.setTimeout(CONNECT_TIMEOUT_MS)
     let buffer = Buffer.alloc(0)
 

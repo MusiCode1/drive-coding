@@ -1,14 +1,15 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { browseDirectory } from "../src/browse.js"
 import { dcFilesRead, dcFilesReadStream, dcFilesStat } from "../src/client/dc-files-client.js"
-import { DEFAULT_BLOCKED_SERVICE_PATHS, isBlockedServicePath, MAX_CONCURRENT_OPS } from "../src/limits.js"
 import {
-  isUnderResolvedRoots,
-  resolveProjectRoots,
-} from "../src/path.js"
+  DEFAULT_BLOCKED_SERVICE_PATHS,
+  isBlockedServicePath,
+  MAX_CONCURRENT_OPS,
+} from "../src/limits.js"
+import { isUnderResolvedRoots, resolveProjectRoots } from "../src/path.js"
 import { mapFsErrorToReadCode, prepareProjectFileRead, statProjectFile } from "../src/read.js"
 import { startDcFilesServer } from "../src/service/dc-files-server.js"
 
@@ -73,7 +74,7 @@ describe("symlink project root", () => {
     await writeFile(inner, "x")
     const relLink = join(volume, "rel-link")
     await symlink("inner.txt", relLink)
-  const extDir = await mkdtemp(join(tmpdir(), "pf-ext-"))
+    const extDir = await mkdtemp(join(tmpdir(), "pf-ext-"))
     temps.push(extDir)
     await writeFile(join(extDir, "secret.txt"), "nope")
     const outward = join(volume, "outward")
@@ -107,7 +108,11 @@ describe("blocked service paths", () => {
 
   it("rejects direct read when real path is blocked", async () => {
     const { linkRoot } = await mkFixture()
-    const denied = await statProjectFile("/run/dc-agent/ctl", [linkRoot], DEFAULT_BLOCKED_SERVICE_PATHS)
+    const denied = await statProjectFile(
+      "/run/dc-agent/ctl",
+      [linkRoot],
+      DEFAULT_BLOCKED_SERVICE_PATHS,
+    )
     expect(denied.ok).toBe(false)
     if (denied.ok) return
     expect(denied.code).toBe("forbidden")
@@ -183,14 +188,26 @@ describe("dc-files server stream lifecycle", () => {
 
   it("returns 503 on ninth concurrent op", async () => {
     const { socket, server, linkRoot } = await serverFixture()
-    const path = join(linkRoot, "inside.txt")
+    const path = join(linkRoot, "held.wav")
+    const file = await open(path, "w")
+    await file.truncate(64 * 1024 * 1024)
+    await file.close()
+    const held: ReadableStream<Uint8Array>[] = []
     try {
-      const results = await Promise.all(
-        Array.from({ length: MAX_CONCURRENT_OPS + 1 }, () => dcFilesStat(socket, path)),
-      )
-      expect(results.filter((r) => !r.ok).length).toBeGreaterThanOrEqual(1)
-      expect(results.some((r) => !r.ok && r.status === 503)).toBe(true)
+      for (let n = 0; n < MAX_CONCURRENT_OPS; n++) {
+        const response = await dcFilesReadStream(socket, {
+          path,
+          mode: "audio",
+          hasRange: true,
+          start: 0,
+          endInclusive: 64 * 1024 * 1024 - 1,
+        })
+        if (!response.ok) throw new Error(`failed to hold stream ${n}: ${response.status}`)
+        held.push(response.body)
+      }
+      expect(await dcFilesStat(socket, path)).toEqual({ ok: false, status: 503 })
     } finally {
+      await Promise.all(held.map((body) => body.cancel()))
       await server.close()
     }
   })
