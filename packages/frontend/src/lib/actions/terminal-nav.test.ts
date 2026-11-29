@@ -14,6 +14,7 @@ describe("safeChatBackHref", () => {
     expect(safeChatBackHref("//evil.example/chat")).toBe("/chat")
     expect(safeChatBackHref("javascript:alert(1)")).toBe("/chat")
     expect(safeChatBackHref("/terminal/agent-1")).toBe("/chat")
+    expect(safeChatBackHref("/chat-settings")).toBe("/chat")
     expect(safeChatBackHref("/chat/../settings")).toBe("/chat")
     expect(safeChatBackHref(null)).toBe("/chat")
   })

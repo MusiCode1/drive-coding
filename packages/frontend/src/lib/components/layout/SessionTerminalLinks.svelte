@@ -4,26 +4,20 @@
  */
 import ExternalLinkIcon from "@lucide/svelte/icons/external-link"
 import TerminalIcon from "@lucide/svelte/icons/terminal"
-import { chatBackPath, openTerminalInNewTab, terminalPageHref } from "$lib/actions/terminal-nav"
-import { getI18n, getSession, getSettings } from "$lib/context"
+import { page } from "$app/state"
+import { openTerminalInNewTab, terminalPageHref } from "$lib/actions/terminal-nav"
+import { getI18n, getSession } from "$lib/context"
 import { TerminalMenuGate } from "$lib/engines/terminal/menu-gate.svelte"
 
 const t = getI18n().t
 const session = getSession()
-const settings = getSettings()
 
 const gate = new TerminalMenuGate(
   () => session.agentId,
   () => session.status === "connected",
 )
 
-const backPath = $derived(
-  chatBackPath({
-    cliKind: session.cliKind,
-    sessionId: session.sessionId,
-    settings,
-  }),
-)
+const backPath = $derived(`${page.url.pathname}${page.url.search}`)
 
 function href(autoOpen: boolean) {
   const id = session.agentId

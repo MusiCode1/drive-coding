@@ -2,24 +2,6 @@
  * terminal-nav.ts — URLs and window navigation for the standalone terminal tab.
  */
 
-import { env } from "$env/dynamic/public"
-import { readSessionTransport } from "$lib/session/session-transport-read"
-import { sessionPathWithTransport } from "$lib/session/session-url"
-import type { Settings } from "$lib/view-models/settings.svelte"
-
-export function chatBackPath(opts: {
-  cliKind: string | null
-  sessionId: string | null
-  settings: Settings
-}): string {
-  const transport = readSessionTransport({
-    env: env.PUBLIC_SESSION_TRANSPORT,
-    stored: opts.settings.sessionTransport,
-  })
-  if (!opts.cliKind || !opts.sessionId) return "/chat"
-  return sessionPathWithTransport(opts.cliKind, opts.sessionId, transport)
-}
-
 /**
  * Allow only same-app chat back-links from the `back` query param.
  * Rejects external origins, protocol-relative URLs, and non-chat paths.
@@ -33,7 +15,7 @@ export function safeChatBackHref(raw: string | null | undefined, fallback = "/ch
   try {
     const url = new URL(trimmed, "http://local.invalid")
     const path = `${url.pathname}${url.search}`
-    if (!path.startsWith("/chat")) return fallback
+    if (url.pathname !== "/chat" && !url.pathname.startsWith("/chat/")) return fallback
     if (path.includes("..")) return fallback
     return path
   } catch {
