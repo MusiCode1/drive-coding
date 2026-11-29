@@ -1,6 +1,7 @@
 /**
  * Real tmux + Bun.Terminal path (Linux + harness deps only).
  */
+import { execFileSync } from "node:child_process"
 import { once } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { createServer } from "node:http"
@@ -143,11 +144,11 @@ describe.skipIf(!linuxBun)("real Bun PTY and tmux", () => {
 
       const busy = connect()
       expect((await once(busy, "close"))[0]).toBe(4409)
-      first.write("printf '%s%s\\n' FORE GROUND; sleep 30\r")
+      first.write(
+        "bash -c 'trap \"exit 130\" INT; printf \"%s%s\\n\" FORE GROUND; while :; do sleep 30; done'; printf '%s%s\\n' INTERRUPT ED\r",
+      )
       await first.waitFor("FOREGROUND")
       first.write("\u0003")
-      await first.waitFor("^C")
-      first.write("printf '%s%s\\n' INTERRUPT ED\r")
       await first.waitFor("INTERRUPTED")
 
       first.write("printf '%s%s\\n' WAIT ING; sleep 0.7; printf '%s%s\\n' STILL ALIVE\r")
@@ -163,12 +164,34 @@ describe.skipIf(!linuxBun)("real Bun PTY and tmux", () => {
       })
       await next.waitFor("STILLALIVE")
 
-      // A paused renderer must catch up on the same socket after a redraw.
+      // Allow each burst to be drawn before sending the next one. Wait for the
+      // display client to detach before releasing ACKs.
+      reconnected.send(JSON.stringify({ type: "resize", cols: 220, rows: 65 }))
+      next.write("for i in {1..8}; do stty size; sleep 0.15; done; printf '%s%s\\n' BURST READY\r")
+      await next.waitFor("BURSTREADY")
+      await next.waitFor("64 220")
+      const tmuxSession = terminal.tmuxAttachSession(result.id)
+      if (!tmuxSession) throw new Error("terminal session missing")
+      const displayClients = () =>
+        execFileSync(
+          "tmux",
+          [
+            "-S",
+            terminal.tmuxSocketPath(),
+            "list-clients",
+            "-t",
+            tmuxSession,
+            "-F",
+            "#{client_pid}",
+          ],
+          { encoding: "utf8" },
+        ).trim()
+      expect(displayClients()).not.toBe("")
       heldBytes = 0
       next.write(
-        "timeout 1 yes fixture-wide-terminal-output-for-the-slow-renderer; printf '%s%s\\n' BURST DONE\r",
+        "for i in {1..20}; do head -c 9000 /dev/urandom | base64 -w 220; sleep 0.12; done; printf '%s%s\\n' BURST DONE\r",
       )
-      await new Promise((resolve) => setTimeout(resolve, 1500))
+      await expect.poll(displayClients, { timeout: 6000, interval: 100 }).toBe("")
       const bytes = heldBytes
       heldBytes = undefined
       expect(bytes).toBeGreaterThan(0)
@@ -188,7 +211,7 @@ describe.skipIf(!linuxBun)("real Bun PTY and tmux", () => {
       terminal.shutdown()
       rmSync(root, { recursive: true, force: true })
     }
-  }, 12_000)
+  }, 18_000)
 })
 
 async function bearer(privateKey: Parameters<SignJWT["sign"]>[0], email: string): Promise<string> {
