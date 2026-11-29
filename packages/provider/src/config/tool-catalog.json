@@ -10,7 +10,15 @@
         "canonicalKind": "guardian_review"
       },
       {
-        "match": { "name": "web_search" },
+        "match": { "kind": "search", "titlePrefix": "Web search" },
+        "canonicalKind": "web_search"
+      },
+      {
+        "match": { "kind": "search", "titlePrefix": "Open page" },
+        "canonicalKind": "web_search"
+      },
+      {
+        "match": { "kind": "search", "titlePrefix": "Find in page" },
         "canonicalKind": "web_search"
       },
       {

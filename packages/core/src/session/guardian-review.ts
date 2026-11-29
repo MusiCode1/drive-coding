@@ -54,7 +54,13 @@ function normalizeReviewStatus(raw: unknown): GuardianReviewStatus | undefined {
   if (s === "denied" || s === "deny" || s === "rejected") return "denied"
   if (s === "aborted" || s === "abort" || s === "cancelled" || s === "canceled") return "aborted"
   if (s === "timedout" || s === "timed_out" || s === "timed out") return "timed_out"
-  if (s === "in_progress" || s === "in-progress" || s === "pending" || s === "reviewing") {
+  if (
+    s === "in_progress" ||
+    s === "in-progress" ||
+    s === "in progress" ||
+    s === "pending" ||
+    s === "reviewing"
+  ) {
     return "in_progress"
   }
   return undefined
@@ -70,14 +76,75 @@ function normalizeRiskLevel(raw: unknown): GuardianRiskLevel | undefined {
   return s
 }
 
+function formatGuardianAction(raw: unknown): string | undefined {
+  const str = nonEmptyString(raw)
+  if (str !== undefined) return str
+  if (!isRecord(raw) || typeof raw.type !== "string") return undefined
+  const src = raw.source === "unifiedExec" ? "exec" : raw.source === "shell" ? "shell" : undefined
+  if (raw.type === "command" && typeof raw.command === "string") {
+    return src ? `${src} ${raw.command}` : raw.command
+  }
+  if (raw.type === "execve") {
+    const argv = Array.isArray(raw.argv)
+      ? raw.argv.filter((a): a is string => typeof a === "string")
+      : []
+    const cmd =
+      argv.length > 0 ? argv.join(" ") : typeof raw.program === "string" ? raw.program : ""
+    if (cmd) return src ? `${src} ${cmd}` : cmd
+  }
+  if (raw.type === "writeStdin" && typeof raw.processId === "string") {
+    return `write stdin to process ${raw.processId}`
+  }
+  if (raw.type === "applyPatch" && Array.isArray(raw.files)) {
+    return raw.files.length === 1 && typeof raw.files[0] === "string"
+      ? `apply_patch touching ${raw.files[0]}`
+      : `apply_patch touching ${raw.files.length} files`
+  }
+  if (raw.type === "networkAccess") {
+    const label = nonEmptyString(raw.target) ?? nonEmptyString(raw.host)
+    if (label) return `network access to ${label}`
+  }
+  if (raw.type === "mcpToolCall" && typeof raw.toolName === "string") {
+    const label = nonEmptyString(raw.connectorName) ?? nonEmptyString(raw.server) ?? "mcp"
+    return `MCP ${raw.toolName} on ${label}`
+  }
+  if (raw.type === "requestPermissions") {
+    return nonEmptyString(raw.reason) ?? "request additional permissions"
+  }
+  return undefined
+}
+
 function extractFromRecord(rec: Record<string, unknown>): Partial<GuardianReviewData> {
-  const rawStatus = rec.reviewStatus ?? rec.review_status ?? rec.decision ?? rec.status
+  const rev = isRecord(rec.review) ? rec.review : rec
+  const rawStatus =
+    rev.reviewStatus ??
+    rev.review_status ??
+    rev.decision ??
+    rev.status ??
+    rec.reviewStatus ??
+    rec.review_status ??
+    rec.decision ??
+    rec.status
   const reviewStatus = normalizeReviewStatus(rawStatus)
-  const riskLevel = normalizeRiskLevel(rec.riskLevel ?? rec.risk_level ?? rec.risk)
-  const userAuthorization = nonEmptyString(
-    rec.userAuthorization ?? rec.user_authorization ?? rec.authorization,
+  const riskLevel = normalizeRiskLevel(
+    rev.riskLevel ?? rev.risk_level ?? rev.risk ?? rec.riskLevel ?? rec.risk_level ?? rec.risk,
   )
-  const rationale = nonEmptyString(rec.rationale ?? rec.reason ?? rec.explanation)
+  const userAuthorization = nonEmptyString(
+    rev.userAuthorization ??
+      rev.user_authorization ??
+      rev.authorization ??
+      rec.userAuthorization ??
+      rec.user_authorization ??
+      rec.authorization,
+  )
+  const rationale = nonEmptyString(
+    rev.rationale ??
+      rev.reason ??
+      rev.explanation ??
+      rec.rationale ??
+      rec.reason ??
+      rec.explanation,
+  )
   const action = rec.action !== undefined ? rec.action : undefined
 
   return {
@@ -184,7 +251,8 @@ export function parseGuardianReview(toolCall: GuardianToolInput): GuardianReview
   const userAuthorization =
     fromResult.userAuthorization ?? fromContent.userAuthorization ?? fromArgs.userAuthorization
   const rationale = fromResult.rationale ?? fromContent.rationale ?? fromArgs.rationale
-  const action = fromArgs.action ?? fromResult.action ?? fromContent.action
+  const rawAction = fromArgs.action ?? fromResult.action
+  const action = nonEmptyString(fromContent.action) ?? formatGuardianAction(rawAction) ?? rawAction
 
   return {
     reviewStatus,

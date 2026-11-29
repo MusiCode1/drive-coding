@@ -141,4 +141,60 @@ describe("parseGuardianReview", () => {
       action: "git push",
     })
   })
+
+  it("reads nested codex-acp review envelope, formats execve action, and handles In progress / timedOut", () => {
+    const inProgress = parseGuardianReview({
+      toolCallId: "guardian_assessment:review-1",
+      status: "in_progress",
+      args: {
+        reviewId: "review-1",
+        action: {
+          type: "execve",
+          program: "/bin/ls",
+          argv: ["/bin/ls", "-l"],
+          cwd: "/workspace",
+          source: "unifiedExec",
+        },
+        review: { status: "inProgress", riskLevel: "medium", userAuthorization: "unknown" },
+      },
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "text",
+            text: "Status: In progress\nRisk: medium\nAuthorization: unknown",
+          },
+        },
+      ],
+    })
+    expect(inProgress).toEqual({
+      reviewStatus: "in_progress",
+      riskLevel: "medium",
+      userAuthorization: "unknown",
+      action: "exec /bin/ls -l",
+    })
+
+    const timedOut = parseGuardianReview({
+      toolCallId: "guardian_assessment:review-2",
+      status: "failed",
+      args: null,
+      result: {
+        reviewId: "review-2",
+        action: { type: "command", command: "rm -rf build", source: "shell" },
+        review: {
+          status: "timedOut",
+          riskLevel: "high",
+          userAuthorization: "low",
+          rationale: "Timed out waiting for review.",
+        },
+      },
+    })
+    expect(timedOut).toEqual({
+      reviewStatus: "timed_out",
+      riskLevel: "high",
+      userAuthorization: "low",
+      rationale: "Timed out waiting for review.",
+      action: "shell rm -rf build",
+    })
+  })
 })

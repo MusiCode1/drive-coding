@@ -160,7 +160,7 @@ export function pickSummary(
     return { summary: title, summarySource: "title" }
   }
 
-  if (tc.canonicalKind === "web_search" || tc.kind === "search") {
+  if (tc.canonicalKind === "web_search") {
     const webSummary = extractWebSearchSummary(tc.args)
     if (webSummary) {
       return { summary: webSummary, summarySource: "input-extract" }

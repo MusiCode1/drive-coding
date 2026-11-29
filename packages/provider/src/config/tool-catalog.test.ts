@@ -1,4 +1,9 @@
-import { resolveCanonicalKind, unclassifiedTool } from "@drive-coding/core/session"
+import {
+  createInitialSessionState,
+  reduce,
+  resolveCanonicalKind,
+  unclassifiedTool,
+} from "@drive-coding/core/session"
 import { describe, expect, it } from "vitest"
 import { getDefaultToolCatalogsForTest, getToolCatalogRules } from "./tool-catalog.js"
 
@@ -11,13 +16,56 @@ describe("tool-catalog defaults", () => {
     expect(defaults.cursor?.verifiedAgainst.bridge).toBe("cursor-agent")
   })
 
-  it("maps codex tools including guardian_assessment, web_search, mcp, and standard kinds", () => {
+  it("maps codex tools including real webSearch wire frames, guardian_assessment, mcp, and standard kinds", () => {
     const rules = getToolCatalogRules("codex")
     expect(rules).toBeDefined()
     expect(
-      resolveCanonicalKind({ toolCallId: "guardian_assessment:1", kind: "other" }, rules),
+      resolveCanonicalKind({ toolCallId: "guardian_assessment:1", kind: "think" }, rules),
     ).toBe("guardian_review")
-    expect(resolveCanonicalKind({ toolCallId: "c1", name: "web_search" }, rules)).toBe("web_search")
+
+    const s0 = createInitialSessionState({ sessionId: "s1" })
+    const { state: s1 } = reduce(
+      s0,
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "web-1",
+        kind: "search",
+        title: "Web search: acp protocol",
+        rawInput: { type: "webSearch", id: "web-1", query: "acp protocol", action: null },
+        status: "in_progress",
+      },
+      { toolCatalog: rules },
+    )
+    const { state: s2 } = reduce(
+      s1,
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "web-2",
+        kind: "search",
+        title: "Open page: https://example.com/acp",
+        status: "completed",
+      },
+      { toolCatalog: rules },
+    )
+    const { state: s3 } = reduce(
+      s2,
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "local-search-1",
+        kind: "search",
+        title: "Search 'foo' in src/",
+        status: "completed",
+      },
+      { toolCatalog: rules },
+    )
+    expect(s3.messages[0]?.role === "tool" && s3.messages[0].toolCall.canonicalKind).toBe(
+      "web_search",
+    )
+    expect(s3.messages[1]?.role === "tool" && s3.messages[1].toolCall.canonicalKind).toBe(
+      "web_search",
+    )
+    expect(s3.messages[2]?.role === "tool" && s3.messages[2].toolCall.canonicalKind).toBe("search")
+
     expect(
       resolveCanonicalKind({ toolCallId: "c2", title: "Tool: github/list_issues" }, rules),
     ).toBe("mcp")
@@ -39,7 +87,7 @@ describe("tool-catalog defaults", () => {
 
   it("maps cursor tools and falls back fail-open to generic on unknown tools", () => {
     const rules = getToolCatalogRules("cursor")
-    expect(rules).toBeDefined()
+    if (!rules) throw new Error("expected cursor rules")
     expect(resolveCanonicalKind({ toolCallId: "c1", title: "run_terminal_cmd" }, rules)).toBe(
       "execute",
     )
@@ -48,7 +96,7 @@ describe("tool-catalog defaults", () => {
       "generic",
     )
     expect(
-      unclassifiedTool(rules!, {
+      unclassifiedTool(rules, {
         sessionUpdate: "tool_call",
         toolCallId: "c3",
         title: "unknown_custom_tool",

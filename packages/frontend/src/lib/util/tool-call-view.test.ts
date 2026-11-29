@@ -248,4 +248,16 @@ describe("web_search summary extraction", () => {
     const view = normalizeToolCall(tc)
     expect(view.summary).toBe("codex acp v2")
   })
+
+  it("keeps path in local kind: search tools instead of using web_search extractor", () => {
+    const tc = makeToolCall({
+      toolCallId: "local-search",
+      name: "search",
+      kind: "search",
+      canonicalKind: "search",
+      args: { query: "foo", path: "/repo/src/app.ts" },
+    })
+    const view = normalizeToolCall(tc)
+    expect(view.summary).toBe("foo app.ts")
+  })
 })
