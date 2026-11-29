@@ -34,6 +34,12 @@ import type { AgentSessionRegistry } from "../session-host/registry.js"
 import { wireTokenUsagePatches } from "../usage/token-usage-patch-wire.js"
 import type { TokenUsageStore } from "../usage/token-usage-store.js"
 import { createUsageStore, type UsageStore } from "../usage/usage-store.js"
+import {
+  createTerminalAccessVerifier,
+  type TerminalAccessDeps,
+  type TerminalAccessVerifier,
+} from "../terminal/access.js"
+import { createTerminalRegistry, type TerminalRegistry } from "../terminal/registry.js"
 import { wireRecorderDir } from "./config.js"
 import { bootDeadlineFromNow } from "./sqlite-bootstrap.js"
 
@@ -59,11 +65,18 @@ export type BootDeps = {
   tokenUsageStore: TokenUsageStore
   sessionHistoryStore: SessionHistoryStore
   memoryGuard: MemoryGuard
+  terminalRegistry: TerminalRegistry
+  terminalAccess: TerminalAccessVerifier
 }
 
 export type CreateDepsOpts = {
   /** Shared boot budget from `prepareBoot` — product path must pass this. */
   bootDeadlineAt?: number
+  /**
+   * Harness-only knobs for Access/JWKS verification. `bin/drive-coding.ts` passes
+   * nothing — no config key exists for a JWKS URL override.
+   */
+  terminalAccess?: TerminalAccessDeps
 }
 
 export async function createDeps(
@@ -134,6 +147,15 @@ export async function createDeps(
     thresholdBytes: (config.rssBudgetMb ?? configDefault("rssBudgetMb")) * 1024 * 1024,
   })
 
+  const terminalAccess = createTerminalAccessVerifier(config, opts?.terminalAccess)
+  const terminalRegistry = createTerminalRegistry({
+    config,
+    env,
+    registry,
+    access: terminalAccess,
+    fallbackPort: config.port ?? configDefault("port"),
+  })
+
   const disposables: Disposable[] = [
     { name: "memoryGuard", dispose: () => memoryGuard.stop() },
     { name: "httpSweep", dispose: () => agentSessionRegistry.stop() },
@@ -147,6 +169,7 @@ export async function createDeps(
     { name: "usageStore", dispose: () => usageStore.flushUsageOnShutdown() },
     { name: "sessionHistoryStore", dispose: () => sessionHistoryStore.close() },
     { name: "agentsStore", dispose: () => registry.flush() },
+    { name: "terminalRegistry", dispose: () => terminalRegistry.shutdown() },
   ]
 
   const deps: BootDeps = {
@@ -165,6 +188,8 @@ export async function createDeps(
     tokenUsageStore,
     sessionHistoryStore,
     memoryGuard,
+    terminalRegistry,
+    terminalAccess,
   }
 
   return { deps, disposables }

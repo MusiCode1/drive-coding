@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { safeUrlPathname } from "../delivery/url-safe.js"
 import { createAgentWsHandler } from "../delivery/ws-agent.js"
 import { createEchoWsHandler } from "../delivery/ws-echo.js"
+import { createTerminalWsHandler } from "../delivery/ws-terminal.js"
 import { SCOPE_DENIED_BODY, whenScopedWriteAllowed } from "../scope-write.js"
 import { registerConnectionRoute } from "../session-host/http/index.js"
 import type { PatchesBroadcaster } from "../session-host/patches-broadcaster.js"
@@ -21,6 +22,7 @@ const procLog = createLogger("backend.process")
 export type WsStack = {
   echoWss: WebSocketServer
   agentWss: WebSocketServer
+  terminalWss: WebSocketServer
   broadcastConfigChanged: (changed?: string[]) => void
   wireRoutes: (app: Hono, deps: BootDeps) => void
   attachUpgradeHandler: (httpServer: ServerType) => void
@@ -30,9 +32,13 @@ export type WsStack = {
 export function createWsStack(): WsStack {
   const echoWss = new WebSocketServer({ noServer: true })
   const agentWss = new WebSocketServer({ noServer: true })
+  const terminalWss = new WebSocketServer({ noServer: true })
 
   echoWss.on("error", (err) => procLog.warn({ src: "echoWss", err }, "wss error"))
   agentWss.on("error", (err) => procLog.warn({ src: "agentWss", err }, "wss error"))
+  terminalWss.on("error", (err) => procLog.warn({ src: "terminalWss", err }, "wss error"))
+
+  let terminalWs: ReturnType<typeof createTerminalWsHandler> | undefined
 
   function broadcastConfigChanged(changed: string[] = []): void {
     const payload: ServerMessage = { type: "config_changed", timestamp: Date.now(), changed }
@@ -53,6 +59,11 @@ export function createWsStack(): WsStack {
       connectionRegistry,
       sessionHostRegistry: agentSessionRegistry,
       evictionController,
+    })
+    terminalWs = createTerminalWsHandler({
+      terminal: deps.terminalRegistry,
+      access: deps.terminalAccess,
+      env: deps.env,
     })
     const onAgentConnect = agentWs.onConnect
     app.use("/api/agents/:id/connection", (c, next) => {
@@ -131,9 +142,29 @@ export function createWsStack(): WsStack {
         return
       }
 
+      const termMatch = pathname.match(/^\/ws\/terminal\/([^/]+)$/)
+      if (termMatch) {
+        terminalWss.handleUpgrade(req, socket, head, (ws) => {
+          const id = termMatch[1] ?? ""
+          if (!terminalWs) {
+            ws.close(1011, "terminal ws not ready")
+            return
+          }
+          void terminalWs.onUpgrade(req, ws, id)
+        })
+        return
+      }
+
       socket.destroy()
     })
   }
 
-  return { echoWss, agentWss, broadcastConfigChanged, wireRoutes, attachUpgradeHandler }
+  return {
+    echoWss,
+    agentWss,
+    terminalWss,
+    broadcastConfigChanged,
+    wireRoutes,
+    attachUpgradeHandler,
+  }
 }

@@ -37,6 +37,7 @@ import { registerSessionLookupHttp } from "../delivery/http-session-lookup.js"
 import { registerTokenUsageHttp } from "../delivery/http-token-usage.js"
 import { registerTtsCapabilitiesHttp } from "../delivery/http-tts-capabilities.js"
 import { registerUsageHttp } from "../delivery/http-usage.js"
+import { registerTerminalHttp } from "../delivery/http-terminal.js"
 import { ensureStateSubdir } from "../paths.js"
 import type { BootDeps } from "./deps.js"
 
@@ -117,6 +118,11 @@ export async function buildApp(
   registerSessionLookupHttp(app, { sessionHistoryStore })
   registerCliUsageHttp(app, { sessionHistoryStore })
   registerCliAvailabilityHttp(app, env)
+  registerTerminalHttp(app, {
+    terminal: deps.terminalRegistry,
+    access: deps.terminalAccess,
+    config,
+  })
 
   // Extended: the same event also re-resolves config.jsonc + secrets.json and
   // applies the values that are safe to change while the process is running.
