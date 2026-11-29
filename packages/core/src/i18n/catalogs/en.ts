@@ -40,7 +40,7 @@ export const en: Catalog = {
   "chat.send": "Send",
   "chat.disconnect": "Disconnect",
   "chat.history.edge.label": "Chat history",
-  "chat.history.loadOlder": "Load earlier messages",
+  "chat.history.loadOlder": "Show earlier messages",
   "chat.history.loadingOlder": "Loading earlier messages…",
   "chat.history.start": "Start of conversation",
   "chat.history.error": "History failed to load",

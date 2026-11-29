@@ -12,7 +12,7 @@
  * ─── slice chat-virtualization (Commit 1) ───
  * החלפת {#each} ב-<Virtualizer scrollRef={bridge.scrollEl}>.
  * gap-5 עבר ל-pb-5 פר-item (נמדד כחלק מגובה ה-item).
- * startMargin=80 תואם את ה-pt-20 (80px) של .chat-scroll.
+ * The virtualizer's start margin includes the scroll padding and history edge.
  * {#if chatScroll.scrollEl} מונע mount לפני שה-scrollEl קיים.
  */
 import { Virtualizer, type VirtualizerHandle } from "virtua/svelte"
