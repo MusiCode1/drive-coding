@@ -1,4 +1,4 @@
-import { connect, type Socket } from "node:net"
+import { Socket } from "node:net"
 import { CONNECT_TIMEOUT_MS, MAX_BROWSE_JSON_BYTES, MAX_JSON_BODY_BYTES } from "../limits.js"
 
 export type BrowseEntry = { name: string; isDir: boolean }
@@ -43,7 +43,7 @@ function readHeader(
       resolve({ ok: false, status: 503 })
       return
     }
-    const socket = connect({ path }, () => socket.write(`${JSON.stringify(request)}\n`))
+    const socket = new Socket()
     let pending = Buffer.alloc(0)
     let finished = false
     const finish = (value: { socket: Socket; header: Header; prefix: Buffer } | Failure) => {
@@ -79,6 +79,12 @@ function readHeader(
     socket.on("error", () => finish({ ok: false, status: 503 }))
     socket.once("close", () => finish({ ok: false, status: 503 }))
     signal?.addEventListener("abort", abort, { once: true })
+    socket.once("connect", () => socket.write(`${JSON.stringify(request)}\n`))
+    try {
+      socket.connect({ path })
+    } catch {
+      finish({ ok: false, status: 503 })
+    }
   })
 }
 
