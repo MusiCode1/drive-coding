@@ -1,34 +1,39 @@
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { describe, expect, it } from "vitest"
-import {
-  boundaryForbiddenPattern,
-  boundaryRelPaths,
-  scanBoundaryViolations,
-} from "./import-boundary-scan.js"
+import { expect, it } from "vitest"
+import { scanBoundaryViolations } from "./import-boundary-scan.js"
 
-const pkgSrcRoot = fileURLToPath(new URL("../src/", import.meta.url))
+const packageSource = fileURLToPath(new URL("../src/", import.meta.url))
 
-describe("agent-runtime import boundaries", () => {
-  it("client, sockets, and shared sidecar-agent-env never import provider or backend", () => {
-    expect(scanBoundaryViolations(pkgSrcRoot)).toEqual([])
-    expect(boundaryRelPaths(pkgSrcRoot)).toContain("sidecar-agent-env.ts")
-  })
+it("keeps all runtime sources independent of BE and confines provider imports to host", () => {
+  expect(scanBoundaryViolations(packageSource)).toEqual([])
+})
 
-  it("host may import provider — gate is not tautological", () => {
-    const hostSidecar = readFileSync(join(pkgSrcRoot, "host/sidecar-backend.ts"), "utf8")
-    expect(hostSidecar).toMatch(/@drive-coding\/provider/)
-  })
-
-  it("negative control: scanner catches a broken snippet", () => {
-    expect(
-      scanBoundaryViolations(pkgSrcRoot, ['import x from "@drive-coding/provider/spawn"']),
-    ).toEqual(['<snippet:import x from "@drive-coding/provider/sp>'])
-  })
-
-  it("negative control: pattern matches relative backend paths", () => {
-    expect(boundaryForbiddenPattern.test("packages/backend/src/paths.js")).toBe(true)
-    expect(boundaryForbiddenPattern.test("from '../../../backend/src/paths.js'")).toBe(true)
-  })
+it("detects backend imports from host and provider imports outside host", () => {
+  const temp = mkdtempSync(join(tmpdir(), "runtime-boundary-"))
+  const root = join(temp, "packages", "agent-runtime", "src")
+  try {
+    const files = {
+      "client/late.ts": 'void import("@drive-coding/provider/spawn")',
+      "host/access.ts": 'export { getStateDir } from "../../../backend/src/paths.js"',
+      "host/local.ts": 'import "@drive-coding/provider"',
+      "shared.ts": 'type Client = import("@drive-coding/provider/client").AcpClient',
+      "sockets/alias.ts": 'import "@drive-coding/backend"',
+    }
+    for (const [file, source] of Object.entries(files)) {
+      const path = join(root, file)
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, source)
+    }
+    expect(scanBoundaryViolations(root)).toEqual([
+      "client/late.ts: @drive-coding/provider/spawn",
+      "host/access.ts: ../../../backend/src/paths.js",
+      "shared.ts: @drive-coding/provider/client",
+      "sockets/alias.ts: @drive-coding/backend",
+    ])
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
 })

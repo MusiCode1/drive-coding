@@ -1,44 +1,53 @@
 import { readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import ts from "typescript"
 
-/** Layers that must stay free of provider and backend imports (including shared root files). */
-export const BOUNDARY_LAYERS = ["client", "sockets"] as const
-export const BOUNDARY_ROOT_FILES = ["sidecar-agent-env.ts"] as const
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) return sourceFiles(path)
+    return path.endsWith(".ts") && !path.endsWith(".test.ts") ? [path] : []
+  })
+}
 
-const forbidden =
-  /@drive-coding\/provider|packages\/backend|@drive-coding\/backend|\.\.\/.*\/backend\/|\.\.\/\.\.\/backend\//
+function importedModules(path: string): string[] {
+  const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest)
+  const imports: string[] = []
+  function visit(node: ts.Node): void {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+        imports.push(node.moduleSpecifier.text)
+      }
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const specifier = node.arguments[0]
+      if (specifier && ts.isStringLiteralLike(specifier)) imports.push(specifier.text)
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      if (ts.isStringLiteralLike(node.argument.literal)) imports.push(node.argument.literal.text)
+    }
+    node.forEachChild(visit)
+  }
+  source.forEachChild(visit)
+  return imports
+}
 
-function walkLayer(pkgSrcRoot: string, layer: string): string[] {
-  const dir = join(pkgSrcRoot, layer)
-  const out: string[] = []
-  for (const ent of readdirSync(dir, { withFileTypes: true })) {
-    const rel = `${layer}/${ent.name}`
-    if (ent.isDirectory()) {
-      out.push(...walkLayer(pkgSrcRoot, rel))
-    } else if (ent.name.endsWith(".ts") && !ent.name.endsWith(".test.ts")) {
-      out.push(rel)
+function targetsPackage(specifier: string, file: string, root: string, name: string): boolean {
+  const alias = `@drive-coding/${name}`
+  if (specifier === alias || specifier.startsWith(`${alias}/`)) return true
+  if (!specifier.startsWith(".") && !isAbsolute(specifier)) return false
+  const target = relative(resolve(root, "..", "..", name), resolve(dirname(file), specifier))
+  return target === "" || (!isAbsolute(target) && target !== ".." && !target.startsWith(`..${sep}`))
+}
+
+export function scanBoundaryViolations(root: string): string[] {
+  const violations: string[] = []
+  for (const file of sourceFiles(root).sort()) {
+    const path = relative(root, file).split(sep).join("/")
+    for (const specifier of importedModules(file)) {
+      const backend = targetsPackage(specifier, file, root, "backend")
+      const provider =
+        !path.startsWith("host/") && targetsPackage(specifier, file, root, "provider")
+      if (backend || provider) violations.push(`${path}: ${specifier}`)
     }
   }
-  return out
+  return violations
 }
-
-export function boundaryRelPaths(pkgSrcRoot: string): string[] {
-  return [
-    ...BOUNDARY_LAYERS.flatMap((layer) => walkLayer(pkgSrcRoot, layer)),
-    ...BOUNDARY_ROOT_FILES,
-  ]
-}
-
-export function scanBoundaryViolations(pkgSrcRoot: string, extraSnippets: string[] = []): string[] {
-  const offenders: string[] = []
-  for (const rel of boundaryRelPaths(pkgSrcRoot)) {
-    const text = readFileSync(join(pkgSrcRoot, rel), "utf8")
-    if (forbidden.test(text)) offenders.push(rel)
-  }
-  for (const snippet of extraSnippets) {
-    if (forbidden.test(snippet)) offenders.push(`<snippet:${snippet.slice(0, 40)}>`)
-  }
-  return offenders
-}
-
-export { forbidden as boundaryForbiddenPattern }
