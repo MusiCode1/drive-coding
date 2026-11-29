@@ -428,6 +428,20 @@ export type MessageKey =
   // ─── app-title ─── (slice app-title-build-env)
   | "appTitle.settings"
   | "appTitle.sessions"
+  | "appTitle.terminal"
+  // ─── standalone terminal ─── (slice standalone-terminal-frontend)
+  | "terminal.menu.section"
+  | "terminal.menu.openTab"
+  | "terminal.menu.openHere"
+  | "terminal.page.backToChat"
+  | "terminal.page.loading"
+  | "terminal.page.available"
+  | "terminal.page.ended"
+  | "terminal.page.openShell"
+  | "terminal.page.end"
+  | "terminal.page.error"
+  | "terminal.page.authExpired"
+  | "terminal.page.retry"
   // ─── slash commands ─── (slice-slash-commands)
   | "slash.commandsList"
   // ─── session budget meter ─── (slice session-budget-meter)
