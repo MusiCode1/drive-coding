@@ -33,6 +33,7 @@ import type {
   Patch,
   SessionListQuery,
   SessionState,
+  ToolCatalogRules,
   ToolOutputRules,
 } from "@drive-coding/core/session"
 import {
@@ -252,6 +253,7 @@ export async function createSessionHost(deps: SessionHostDeps): Promise<SessionH
 
 export type SessionHostFromConnOptions = {
   toolOutputRules?: ToolOutputRules
+  toolCatalogRules?: ToolCatalogRules
   /** ACP initialize timeout (passed to createAcpClient). */
   initTimeoutMs?: number
   /** requestPermission timeout; null = none. Default: PERMISSION_TIMEOUT_MS env. */
@@ -400,14 +402,10 @@ export async function createSessionHostFromConnection(
     initTimeoutMs,
     permissionTimeoutMs = defaultRequestTimeouts().permission,
     elicitationTimeoutMs = defaultRequestTimeouts().elicitation,
-    permissionPolicy,
     closeOnTurnEnd,
     onScheduleCloseOnTurnEnd,
-    onTurnEnded,
     warmReattach,
     _createAcpClient = createAcpClient,
-    transformPromptForAcp,
-    toolOutputRules,
   } = opts
 
   // Internal mutable state (same pattern as createSessionHost)
@@ -417,7 +415,6 @@ export async function createSessionHostFromConnection(
   // slice handoff-foundations C1: disposed flag — once set, all I/O is rejected.
   let disposed = false
 
-  /** מיישם {state,patches} על currentState + פולט — עוזר-IO מקומי. */
   function emit(r: { state: SessionState; patches: Patch[] }): void {
     currentState = r.state
     emitPatches(r.patches)
@@ -427,7 +424,8 @@ export async function createSessionHostFromConnection(
     isDisposed: () => disposed,
     getState: () => currentState,
     emit,
-    toolOutputRules,
+    toolOutputRules: opts.toolOutputRules,
+    toolCatalogRules: opts.toolCatalogRules,
   })
 
   // ── C3: turn boundaries ─────────────────────────────────────────────────
@@ -436,7 +434,7 @@ export async function createSessionHostFromConnection(
     emit,
     closeOnTurnEnd,
     onScheduleCloseOnTurnEnd,
-    onTurnEnded,
+    onTurnEnded: opts.onTurnEnded,
     disposed: () => disposed,
   })
   const {
@@ -545,7 +543,7 @@ export async function createSessionHostFromConnection(
       return { outcome: { outcome: "cancelled" } }
     }
     // slice session-create-contract C1: third guard — policy auto-resolve before pending.
-    const autoResponse = resolvePermissionPolicy(permissionPolicy, params)
+    const autoResponse = resolvePermissionPolicy(opts.permissionPolicy, params)
     if (autoResponse !== null) {
       return autoResponse
     }
@@ -688,7 +686,7 @@ export async function createSessionHostFromConnection(
     stampTurnStart,
     emitTurnEnd,
     maybeScheduleCloseOnTurnEnd,
-    transformPromptForAcp,
+    transformPromptForAcp: opts.transformPromptForAcp,
     startQuotaFetch,
   })
   const switchActions = createSessionHostSwitchActions({

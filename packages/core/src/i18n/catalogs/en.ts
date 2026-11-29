@@ -694,4 +694,22 @@ export const en: Catalog = {
     "You are a voice assistant talking to the user. The agent does all the real work. Delegate every request that needs facts about files, code, the computer or the task. While a delegation is pending you may only say that you are checking. Never state numbers, file contents or results before the agent's answer has arrived. When it arrives, convey it faithfully and briefly, without changing numbers or names. If you are told the agent is waiting for approval, tell the user right away.",
   "agentVoice.permissionSpeech":
     "The agent is waiting for your approval, which can't be given by voice. Approve or deny on screen:",
+  // guardian-review
+  "chat.tool.guardian.title": "Guardian Review",
+  "chat.tool.guardian.status.inProgress": "Reviewing",
+  "chat.tool.guardian.status.approved": "Approved",
+  "chat.tool.guardian.status.denied": "Denied",
+  "chat.tool.guardian.status.aborted": "Aborted",
+  "chat.tool.guardian.status.timedOut": "Timed out",
+  "chat.tool.guardian.risk": "Risk level",
+  "chat.tool.guardian.risk.low": "Low",
+  "chat.tool.guardian.risk.medium": "Medium",
+  "chat.tool.guardian.risk.high": "High",
+  "chat.tool.guardian.authorization": "User authorization",
+  "chat.tool.guardian.authorization.low": "Low",
+  "chat.tool.guardian.authorization.medium": "Medium",
+  "chat.tool.guardian.authorization.high": "High",
+  "chat.tool.guardian.authorization.unknown": "Unknown",
+  "chat.tool.guardian.action": "Reviewed action",
+  "chat.tool.guardian.rationale": "Rationale",
 }

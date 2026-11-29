@@ -17,6 +17,7 @@ import type {
   SessionConfigOption,
 } from "@agentclientprotocol/sdk"
 import type { QuotaSnapshot } from "@drive-coding/provider/extensions"
+import type { CanonicalToolKind } from "./canonical-tool"
 import type { ToolOutput, ToolOutputDelta, ToolOutputField } from "./tool-output"
 
 // ─── Re-exports from ACP SDK (used in SessionState fields) ───
@@ -95,6 +96,7 @@ export type SessionToolCall = {
   /** שם הכלי: kind ?? title ?? "tool" */
   name: string
   kind?: string
+  canonicalKind?: CanonicalToolKind
   args: unknown
   status: "pending" | "in_progress" | "completed" | "failed"
   title?: string

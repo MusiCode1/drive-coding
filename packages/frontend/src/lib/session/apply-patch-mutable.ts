@@ -49,6 +49,9 @@ export function sessionMsgToBubble(msg: SessionMessage, mappers: PatchMappers): 
         toolCallId: msg.toolCall.toolCallId,
         name: msg.toolCall.name,
         kind: msg.toolCall.kind,
+        ...(msg.toolCall.canonicalKind !== undefined && {
+          canonicalKind: msg.toolCall.canonicalKind,
+        }),
         args: msg.toolCall.args,
         status: msg.toolCall.status,
         title: msg.toolCall.title,
@@ -137,6 +140,9 @@ export function applyPatchMutable(
           ...(patch.toolCall.result !== undefined && { result: patch.toolCall.result }),
           ...(patch.toolCall.output !== undefined && { output: patch.toolCall.output }),
           ...(patch.toolCall.kind !== undefined && { kind: patch.toolCall.kind }),
+          ...(patch.toolCall.canonicalKind !== undefined && {
+            canonicalKind: patch.toolCall.canonicalKind,
+          }),
           ...(patch.toolCall.title !== undefined && { title: patch.toolCall.title }),
           ...(patch.toolCall.content !== undefined && {
             content:

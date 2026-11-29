@@ -682,4 +682,22 @@ export const he: Catalog = {
   "agentVoice.instructions":
     "אתה עוזר קולי שמדבר עם המשתמש בעברית. הסוכן עושה את כל העבודה האמיתית. העבר אליו כל בקשה שדורשת עובדות על קבצים, קוד, המחשב או המשימה. כל עוד העברה ממתינה, מותר לך רק לומר שאתה בודק. לעולם אל תמסור מספרים, תוכן קבצים או תוצאות לפני שהתשובה של הסוכן הגיעה. כשהתשובה מגיעה, מסור אותה בנאמנות ובקצרה, בלי לשנות מספרים או שמות. אם נאמר לך שהסוכן מחכה לאישור, אמור זאת למשתמש מיד.",
   "agentVoice.permissionSpeech": "הסוכן מחכה לאישור שלך ואי אפשר לאשר בקול. אשר או דחה במסך:",
+  // guardian-review
+  "chat.tool.guardian.title": "סקירת Guardian",
+  "chat.tool.guardian.status.inProgress": "בבדיקה",
+  "chat.tool.guardian.status.approved": "אושר",
+  "chat.tool.guardian.status.denied": "נדחה",
+  "chat.tool.guardian.status.aborted": "בוטל",
+  "chat.tool.guardian.status.timedOut": "פג תוקף",
+  "chat.tool.guardian.risk": "רמת סיכון",
+  "chat.tool.guardian.risk.low": "נמוכה",
+  "chat.tool.guardian.risk.medium": "בינונית",
+  "chat.tool.guardian.risk.high": "גבוהה",
+  "chat.tool.guardian.authorization": "הרשאת משתמש",
+  "chat.tool.guardian.authorization.low": "נמוכה",
+  "chat.tool.guardian.authorization.medium": "בינונית",
+  "chat.tool.guardian.authorization.high": "גבוהה",
+  "chat.tool.guardian.authorization.unknown": "לא ידועה",
+  "chat.tool.guardian.action": "פעולה נבדקת",
+  "chat.tool.guardian.rationale": "נימוק",
 }

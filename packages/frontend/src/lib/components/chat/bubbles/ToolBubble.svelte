@@ -60,7 +60,7 @@ function asFencedCode(text: string): string {
           aria-label={t(`chat.tool.status.${tc.status}`)}
         ></span>
 
-        <ToolKindIcon kind={tc.kind} />
+        <ToolKindIcon kind={tc.canonicalKind ?? tc.kind} />
 
         <!-- summary row from normalized view -->
         <div class="flex-1 min-w-0" style="color:var(--fg-dim)">

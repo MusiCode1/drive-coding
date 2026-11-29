@@ -17,11 +17,13 @@
  * ─── slice codex-voice-poc — voice-conversation messages (`bubble.voice`) take their own
  *     placement and render as VoiceSpeechBubble / VoiceHandoffBubble ───
  */
+import { isGuardianReviewTool } from "@drive-coding/core/session"
 import type { Bubble } from "$lib/types/bubble"
 import { isScopeExpiredToolCall } from "$lib/types/scope-prompt-view"
 import BubbleRow from "./bubbles/BubbleRow.svelte"
 import { isSubagentTask } from "./bubbles/bubble-rendering"
 import { bubbleAvatarKind, bubbleSide, voicePlacement } from "./bubbles/bubble-row"
+import GuardianReviewBubble from "./bubbles/GuardianReviewBubble.svelte"
 import MessageBubble from "./bubbles/MessageBubble.svelte"
 import ScopeExpiredNotice from "./bubbles/ScopeExpiredNotice.svelte"
 import SubagentBubble from "./bubbles/SubagentBubble.svelte"
@@ -60,6 +62,8 @@ const placement = $derived(
     <ThoughtBubble {bubble} />
   {:else if bubble.kind === "tool" && isScopeExpiredToolCall(bubble.toolCall)}
     <ScopeExpiredNotice {bubble} />
+  {:else if bubble.kind === "tool" && isGuardianReviewTool(bubble.toolCall)}
+    <GuardianReviewBubble {bubble} />
   {:else if bubble.kind === "tool"}
     {#if isSubagentTask(bubble) && depth < MAX_NEST_DEPTH}
       <SubagentBubble {bubble} {depth} />

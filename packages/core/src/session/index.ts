@@ -5,7 +5,9 @@
  */
 
 export * from "./apply-patch"
+export * from "./canonical-tool"
 export * from "./carried"
+export * from "./guardian-review"
 export * from "./history-range"
 export * from "./message-seq-index"
 export * from "./patch-schema"

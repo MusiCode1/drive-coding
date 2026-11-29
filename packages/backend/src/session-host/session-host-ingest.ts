@@ -4,10 +4,13 @@ import {
   applyPatch,
   currentModeUpdate,
   type Patch,
+  type ReduceOptions,
   reduce,
   type SessionConfigOption,
   type SessionState,
+  type ToolCatalogRules,
   type ToolOutputRules,
+  unclassifiedTool,
   unclassifiedToolMetaKeys,
 } from "@drive-coding/core/session"
 
@@ -72,6 +75,7 @@ type UpdateIngestDeps = {
   getState(): SessionState
   emit(result: { state: SessionState; patches: Patch[] }): void
   toolOutputRules?: ToolOutputRules
+  toolCatalogRules?: ToolCatalogRules
   logger?: { warn(bindings: { key: string }, message: string): void }
 }
 
@@ -80,10 +84,18 @@ export function createUpdateIngest({
   getState,
   emit,
   toolOutputRules,
+  toolCatalogRules,
   logger = log,
 }: UpdateIngestDeps) {
   const warned = new Set<string>()
-  const options = toolOutputRules ? { toolOutput: toolOutputRules } : undefined
+  const warnedTools = new Set<string>()
+  const options: ReduceOptions | undefined =
+    toolOutputRules || toolCatalogRules
+      ? {
+          ...(toolOutputRules ? { toolOutput: toolOutputRules } : {}),
+          ...(toolCatalogRules ? { toolCatalog: toolCatalogRules } : {}),
+        }
+      : undefined
 
   return {
     applySessionChanges(changes: Extract<Patch, { op: "update-session" }>["changes"]): void {
@@ -105,6 +117,13 @@ export function createUpdateIngest({
           if (warned.has(key)) continue
           warned.add(key)
           logger.warn({ key }, "unclassified tool _meta key — add it to metaKeys")
+        }
+      }
+      if (toolCatalogRules) {
+        const toolKey = unclassifiedTool(toolCatalogRules, notification.update)
+        if (toolKey !== undefined && !warnedTools.has(toolKey)) {
+          warnedTools.add(toolKey)
+          logger.warn({ key: toolKey }, "unclassified tool — add it to tool-catalog.json")
         }
       }
       emit(reduce(state, notification.update, options))

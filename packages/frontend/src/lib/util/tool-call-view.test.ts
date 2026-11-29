@@ -208,3 +208,44 @@ describe("normalizeToolCall", () => {
     expect(view.output).toEqual({ kind: "text", text: "body" })
   })
 })
+
+describe("web_search summary extraction", () => {
+  it.each([
+    { action: { type: "search", query: "vitest svelte 5" }, expected: "vitest svelte 5" },
+    {
+      action: { type: "openPage", url: "https://example.com/docs" },
+      expected: "https://example.com/docs",
+    },
+    {
+      action: { type: "findInPage", pattern: "mount", url: "https://example.com" },
+      expected: "mount (https://example.com)",
+    },
+  ])(
+    "extracts summary from action $action.type when rawOutput is empty",
+    ({ action, expected }) => {
+      const tc = makeToolCall({
+        toolCallId: "ws1",
+        name: "web_search",
+        kind: "search",
+        canonicalKind: "web_search",
+        title: "Web Search",
+        args: { action },
+        result: undefined,
+      })
+      const view = normalizeToolCall(tc)
+      expect(view.summary).toBe(expected)
+      expect(view.summarySource).toBe("input-extract")
+    },
+  )
+
+  it("extracts summary from top-level query when action is absent", () => {
+    const tc = makeToolCall({
+      toolCallId: "ws2",
+      name: "web_search",
+      canonicalKind: "web_search",
+      args: { query: "codex acp v2" },
+    })
+    const view = normalizeToolCall(tc)
+    expect(view.summary).toBe("codex acp v2")
+  })
+})

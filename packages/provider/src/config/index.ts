@@ -27,6 +27,8 @@ export {
 } from "./cli-config-file.js"
 export type { SessionMetaConflict } from "./session-meta-merge.js"
 export { deepMergeSessionMeta } from "./session-meta-merge.js"
+export type { ToolCatalogEntry } from "./tool-catalog.js"
+export { getToolCatalogRules } from "./tool-catalog.js"
 export type {
   DefaultToolOutputMapping,
   EffectiveToolOutputMapping,

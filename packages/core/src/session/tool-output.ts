@@ -30,7 +30,6 @@ export type ToolOutputRules = {
   readonly fields: Partial<Readonly<Record<ToolOutputField, readonly ToolOutputSource[]>>>
   readonly metaKeys: Readonly<Record<string, ToolMetaKeyMode>>
 }
-export type ReduceOptions = { readonly toolOutput?: ToolOutputRules }
 
 export const TOOL_OUTPUT_META_KEY = "_drive/toolOutput"
 export const TOOL_OUTPUT_TEXT_CAP = 65_536

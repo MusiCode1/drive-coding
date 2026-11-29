@@ -338,10 +338,10 @@
       "codeLines": 214
     },
     "packages/backend/src/session-host/session-host.ts": {
-      "metric": 754,
+      "metric": 752,
       "impurity": 9,
       "class": "scattered",
-      "codeLines": 459
+      "codeLines": 458
     },
     "packages/backend/src/session-host/turn-lifecycle.ts": {
       "metric": 93,

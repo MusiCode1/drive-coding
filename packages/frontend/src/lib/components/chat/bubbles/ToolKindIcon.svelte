@@ -2,16 +2,18 @@
 /**
  * ToolKindIcon — per-kind Lucide icon for tool bubble summary (tool-render-fidelity).
  */
-import TerminalIcon from "@lucide/svelte/icons/terminal"
-import FileTextIcon from "@lucide/svelte/icons/file-text"
-import FilePenIcon from "@lucide/svelte/icons/file-pen"
-import SearchIcon from "@lucide/svelte/icons/search"
-import WrenchIcon from "@lucide/svelte/icons/wrench"
-import GlobeIcon from "@lucide/svelte/icons/globe"
-import BrainIcon from "@lucide/svelte/icons/brain"
-import Trash2Icon from "@lucide/svelte/icons/trash-2"
+
 import ArrowRightLeftIcon from "@lucide/svelte/icons/arrow-right-left"
+import BrainIcon from "@lucide/svelte/icons/brain"
+import FilePenIcon from "@lucide/svelte/icons/file-pen"
+import FileTextIcon from "@lucide/svelte/icons/file-text"
+import GlobeIcon from "@lucide/svelte/icons/globe"
+import SearchIcon from "@lucide/svelte/icons/search"
+import ShieldIcon from "@lucide/svelte/icons/shield"
+import TerminalIcon from "@lucide/svelte/icons/terminal"
 import ToggleLeftIcon from "@lucide/svelte/icons/toggle-left"
+import Trash2Icon from "@lucide/svelte/icons/trash-2"
+import WrenchIcon from "@lucide/svelte/icons/wrench"
 import type { Component } from "svelte"
 
 let { kind }: { kind?: string } = $props()
@@ -27,6 +29,8 @@ const KIND_ICONS: Record<string, Component<{ size?: number; strokeWidth?: number
   delete: Trash2Icon,
   move: ArrowRightLeftIcon,
   switch_mode: ToggleLeftIcon,
+  web_search: GlobeIcon,
+  guardian_review: ShieldIcon,
 }
 
 const Icon = $derived(KIND_ICONS[kind ?? ""] ?? WrenchIcon)

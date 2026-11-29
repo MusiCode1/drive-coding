@@ -1,8 +1,12 @@
-import { createInitialSessionState, type ToolOutputRules } from "@drive-coding/core/session"
+import {
+  createInitialSessionState,
+  type ToolCatalogRules,
+  type ToolOutputRules,
+} from "@drive-coding/core/session"
 import { expect, it, vi } from "vitest"
 import { createUpdateIngest } from "./session-host-ingest.js"
 
-function setup(toolOutputRules?: ToolOutputRules) {
+function setup(toolOutputRules?: ToolOutputRules, toolCatalogRules?: ToolCatalogRules) {
   const logger = { warn: vi.fn() }
   const state = createInitialSessionState({ sessionId: "s1" })
   const { handleUpdate } = createUpdateIngest({
@@ -10,11 +14,12 @@ function setup(toolOutputRules?: ToolOutputRules) {
     getState: () => state,
     emit: vi.fn(),
     toolOutputRules,
+    toolCatalogRules,
     logger,
   })
   return {
     warn: logger.warn,
-    update: (_meta: Record<string, unknown>) =>
+    update: (_meta: Record<string, unknown>, extra?: Record<string, unknown>) =>
       handleUpdate({
         sessionId: "s1",
         update: {
@@ -23,6 +28,7 @@ function setup(toolOutputRules?: ToolOutputRules) {
           title: "Test",
           status: "pending",
           _meta,
+          ...extra,
         },
       }),
   }
@@ -53,4 +59,19 @@ it("leaves tool metadata warnings silent when there is no mapping", () => {
   const { warn, update } = setup()
   update({ unknown: true })
   expect(warn).not.toHaveBeenCalled()
+})
+
+it("warns only once per unclassified tool in each configured host", () => {
+  const catalog: ToolCatalogRules = {
+    rules: [{ match: { kind: "read" }, canonicalKind: "read" }],
+  }
+  const { warn, update } = setup(undefined, catalog)
+  update({}, { kind: "read" })
+  expect(warn).not.toHaveBeenCalled()
+  update({}, { title: "MysteryTool" })
+  update({}, { title: "MysteryTool" })
+  expect(warn).toHaveBeenCalledExactlyOnceWith(
+    { key: "MysteryTool" },
+    "unclassified tool — add it to tool-catalog.json",
+  )
 })

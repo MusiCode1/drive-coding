@@ -1,0 +1,246 @@
+{
+  "codex": {
+    "verifiedAgainst": {
+      "bridge": "@agentclientprotocol/codex-acp",
+      "version": "2.5.0-dc.4"
+    },
+    "rules": [
+      {
+        "match": { "toolCallIdPrefix": "guardian_assessment:" },
+        "canonicalKind": "guardian_review"
+      },
+      {
+        "match": { "name": "web_search" },
+        "canonicalKind": "web_search"
+      },
+      {
+        "match": { "titlePrefix": "Tool: " },
+        "canonicalKind": "mcp"
+      },
+      {
+        "match": { "kind": "execute" },
+        "canonicalKind": "execute"
+      },
+      {
+        "match": { "kind": "read" },
+        "canonicalKind": "read"
+      },
+      {
+        "match": { "kind": "edit" },
+        "canonicalKind": "edit"
+      },
+      {
+        "match": { "kind": "delete" },
+        "canonicalKind": "delete"
+      },
+      {
+        "match": { "kind": "move" },
+        "canonicalKind": "move"
+      },
+      {
+        "match": { "kind": "search" },
+        "canonicalKind": "search"
+      },
+      {
+        "match": { "kind": "fetch" },
+        "canonicalKind": "fetch"
+      },
+      {
+        "match": { "kind": "think" },
+        "canonicalKind": "think"
+      },
+      {
+        "match": { "kind": "switch_mode" },
+        "canonicalKind": "switch_mode"
+      },
+      {
+        "match": { "kind": "other" },
+        "canonicalKind": "generic"
+      }
+    ]
+  },
+  "claude": {
+    "verifiedAgainst": {
+      "bridge": "@agentclientprotocol/claude-agent-acp",
+      "version": "0.100.0"
+    },
+    "rules": [
+      {
+        "match": { "title": "Task" },
+        "canonicalKind": "subagent"
+      },
+      {
+        "match": { "title": "Agent" },
+        "canonicalKind": "subagent"
+      },
+      {
+        "match": { "title": "Bash" },
+        "canonicalKind": "execute"
+      },
+      {
+        "match": { "title": "Read" },
+        "canonicalKind": "read"
+      },
+      {
+        "match": { "title": "Edit" },
+        "canonicalKind": "edit"
+      },
+      {
+        "match": { "title": "Write" },
+        "canonicalKind": "edit"
+      },
+      {
+        "match": { "title": "MultiEdit" },
+        "canonicalKind": "edit"
+      },
+      {
+        "match": { "title": "Glob" },
+        "canonicalKind": "search"
+      },
+      {
+        "match": { "title": "Grep" },
+        "canonicalKind": "search"
+      },
+      {
+        "match": { "title": "WebFetch" },
+        "canonicalKind": "fetch"
+      },
+      {
+        "match": { "title": "WebSearch" },
+        "canonicalKind": "web_search"
+      },
+      {
+        "match": { "titlePrefix": "mcp__" },
+        "canonicalKind": "mcp"
+      },
+      {
+        "match": { "kind": "execute" },
+        "canonicalKind": "execute"
+      },
+      {
+        "match": { "kind": "read" },
+        "canonicalKind": "read"
+      },
+      {
+        "match": { "kind": "edit" },
+        "canonicalKind": "edit"
+      },
+      {
+        "match": { "kind": "delete" },
+        "canonicalKind": "delete"
+      },
+      {
+        "match": { "kind": "move" },
+        "canonicalKind": "move"
+      },
+      {
+        "match": { "kind": "search" },
+        "canonicalKind": "search"
+      },
+      {
+        "match": { "kind": "fetch" },
+        "canonicalKind": "fetch"
+      },
+      {
+        "match": { "kind": "think" },
+        "canonicalKind": "think"
+      },
+      {
+        "match": { "kind": "switch_mode" },
+        "canonicalKind": "switch_mode"
+      },
+      {
+        "match": { "kind": "other" },
+        "canonicalKind": "generic"
+      }
+    ]
+  },
+  "cursor": {
+    "verifiedAgainst": {
+      "bridge": "cursor-agent",
+      "version": "2026-11"
+    },
+    "rules": [
+      {
+        "match": { "title": "run_terminal_cmd" },
+        "canonicalKind": "execute"
+      },
+      {
+        "match": { "title": "Terminal" },
+        "canonicalKind": "execute"
+      },
+      {
+        "match": { "title": "read_file" },
+        "canonicalKind": "read"
+      },
+      {
+        "match": { "title": "edit_file" },
+        "canonicalKind": "edit"
+      },
+      {
+        "match": { "title": "write_file" },
+        "canonicalKind": "edit"
+      },
+      {
+        "match": { "title": "delete_file" },
+        "canonicalKind": "delete"
+      },
+      {
+        "match": { "title": "grep_search" },
+        "canonicalKind": "search"
+      },
+      {
+        "match": { "title": "file_search" },
+        "canonicalKind": "search"
+      },
+      {
+        "match": { "title": "list_dir" },
+        "canonicalKind": "search"
+      },
+      {
+        "match": { "title": "web_search" },
+        "canonicalKind": "web_search"
+      },
+      {
+        "match": { "kind": "execute" },
+        "canonicalKind": "execute"
+      },
+      {
+        "match": { "kind": "read" },
+        "canonicalKind": "read"
+      },
+      {
+        "match": { "kind": "edit" },
+        "canonicalKind": "edit"
+      },
+      {
+        "match": { "kind": "delete" },
+        "canonicalKind": "delete"
+      },
+      {
+        "match": { "kind": "move" },
+        "canonicalKind": "move"
+      },
+      {
+        "match": { "kind": "search" },
+        "canonicalKind": "search"
+      },
+      {
+        "match": { "kind": "fetch" },
+        "canonicalKind": "fetch"
+      },
+      {
+        "match": { "kind": "think" },
+        "canonicalKind": "think"
+      },
+      {
+        "match": { "kind": "switch_mode" },
+        "canonicalKind": "switch_mode"
+      },
+      {
+        "match": { "kind": "other" },
+        "canonicalKind": "generic"
+      }
+    ]
+  }
+}

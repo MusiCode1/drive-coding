@@ -115,6 +115,27 @@ export function isHumanTitle(title: string): boolean {
   return false
 }
 
+function nonEmptyStr(v: unknown): string | undefined {
+  return typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined
+}
+
+function extractWebSearchSummary(args: unknown): string | undefined {
+  if (!isRecord(args)) return undefined
+  if (isRecord(args.action)) {
+    const a = args.action
+    if (a.type === "search") return nonEmptyStr(a.query)
+    if (a.type === "openPage") return nonEmptyStr(a.url)
+    if (a.type === "findInPage") {
+      const pattern = nonEmptyStr(a.pattern)
+      const url = nonEmptyStr(a.url)
+      if (pattern && url) return `${pattern} (${url})`
+      return pattern ?? url
+    }
+    return nonEmptyStr(a.query) ?? nonEmptyStr(a.url) ?? nonEmptyStr(a.pattern)
+  }
+  return nonEmptyStr(args.query) ?? nonEmptyStr(args.url)
+}
+
 export function pickSummary(
   tc: ToolCall,
   input: ToolInputView,
@@ -137,6 +158,13 @@ export function pickSummary(
   const title = tc.title
   if (title && isHumanTitle(title)) {
     return { summary: title, summarySource: "title" }
+  }
+
+  if (tc.canonicalKind === "web_search" || tc.kind === "search") {
+    const webSummary = extractWebSearchSummary(tc.args)
+    if (webSummary) {
+      return { summary: webSummary, summarySource: "input-extract" }
+    }
   }
 
   const extracted = extractFromInput(input)

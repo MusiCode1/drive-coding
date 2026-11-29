@@ -8,18 +8,31 @@
  * ─── slice session-state-reducer C1 (TDD) ───
  */
 import { applyPatch } from "./apply-patch"
+import {
+  type CanonicalToolKind,
+  isCanonicalToolKind,
+  resolveCanonicalKind,
+  type ToolCatalogRules,
+  type ToolKindInput,
+} from "./canonical-tool"
 import { recordCarried } from "./carried"
 import { lookupWireSeqIndex, syncWireSeqIndex, wireSeqSlotTaken } from "./message-seq-index"
-import { SEQ_META_KEY } from "./to-session-update"
+import { CANONICAL_KIND_META_KEY, SEQ_META_KEY } from "./to-session-update"
 import {
   applyToolOutputDelta,
   deriveToolOutputDelta,
   parseToolOutputDelta,
-  type ReduceOptions,
   TOOL_OUTPUT_META_KEY,
   type ToolOutputDelta,
   type ToolOutputRules,
 } from "./tool-output"
+
+export type ReduceOptions = {
+  readonly toolOutput?: ToolOutputRules
+  readonly toolCatalog?: ToolCatalogRules
+  readonly resolveCanonicalKind?: (input: ToolKindInput) => CanonicalToolKind
+}
+
 import type {
   MessageContentChunk,
   MessageContentPlaceholder,
@@ -74,13 +87,18 @@ function rawMeta(u: Record<string, unknown>): Record<string, unknown> | undefine
   return undefined
 }
 
-/** Atomic extraction of provider `_meta` — `_drive/seq` is wire-only and stripped. */
+/** Atomic extraction of provider `_meta` — `_drive/seq` and `_drive/canonicalKind` are wire-only and stripped. */
 function metaOf(u: Record<string, unknown>): Record<string, unknown> | undefined {
   const m = rawMeta(u)
   if (m === undefined) return undefined
-  if (!Object.hasOwn(m, SEQ_META_KEY)) return m
-  const { [SEQ_META_KEY]: _seq, ...rest } = m
+  if (!Object.hasOwn(m, SEQ_META_KEY) && !Object.hasOwn(m, CANONICAL_KIND_META_KEY)) return m
+  const { [SEQ_META_KEY]: _seq, [CANONICAL_KIND_META_KEY]: _ck, ...rest } = m
   return Object.keys(rest).length > 0 ? rest : undefined
+}
+
+function canonicalKindMetaOf(u: Record<string, unknown>): CanonicalToolKind | undefined {
+  const ck = rawMeta(u)?.[CANONICAL_KIND_META_KEY]
+  return isCanonicalToolKind(ck) ? ck : undefined
 }
 
 export function wireSeqOf(u: Record<string, unknown>): number | undefined {
@@ -320,10 +338,22 @@ function handleTextChunk(
   }
 }
 
+function computeCanonicalKind(
+  update: Record<string, unknown>,
+  input: ToolKindInput,
+  options: ReduceOptions | undefined,
+): CanonicalToolKind | undefined {
+  const fromMeta = canonicalKindMetaOf(update)
+  if (fromMeta !== undefined) return fromMeta
+  if (options?.resolveCanonicalKind) return options.resolveCanonicalKind(input)
+  if (options?.toolCatalog) return resolveCanonicalKind(input, options.toolCatalog)
+  return undefined
+}
+
 function handleToolCall(
   state: SessionState,
   update: Record<string, unknown>,
-  rules: ToolOutputRules | undefined,
+  options: ReduceOptions | undefined,
   wireSeq?: number,
 ): { state: SessionState; patches: Patch[] } {
   const toolCallId = update.toolCallId
@@ -337,16 +367,23 @@ function handleToolCall(
   const existingIdx = state.messages.findIndex(
     (m) => m.role === "tool" && m.toolCall.toolCallId === toolCallId,
   )
-  if (existingIdx !== -1) return handleToolCallUpdate(state, update, rules, wireSeq)
+  if (existingIdx !== -1) return handleToolCallUpdate(state, update, options, wireSeq)
 
-  const name =
-    typeof update.kind === "string"
-      ? update.kind
-      : typeof update.title === "string"
-        ? update.title
-        : "tool"
+  const kind = typeof update.kind === "string" ? update.kind : undefined
+  const title = typeof update.title === "string" ? update.title : undefined
+  const name = kind ?? title ?? "tool"
+  const canonicalKind = computeCanonicalKind(
+    update,
+    {
+      toolCallId,
+      name,
+      ...(kind !== undefined ? { kind } : {}),
+      ...(title !== undefined ? { title } : {}),
+    },
+    options,
+  )
 
-  const { meta, outputFields } = readToolUpdate(update, rules)
+  const { meta, outputFields } = readToolUpdate(update, options?.toolOutput)
   const status =
     update.status === "pending" ||
     update.status === "in_progress" ||
@@ -357,10 +394,11 @@ function handleToolCall(
   const toolCall: SessionToolCall = {
     toolCallId,
     name,
+    ...(canonicalKind !== undefined ? { canonicalKind } : {}),
     args: update.rawInput ?? {},
     status,
-    ...(typeof update.kind === "string" ? { kind: update.kind } : {}),
-    ...(typeof update.title === "string" ? { title: update.title } : {}),
+    ...(kind !== undefined ? { kind } : {}),
+    ...(title !== undefined ? { title } : {}),
     ...(update.rawOutput !== undefined ? { result: update.rawOutput } : {}),
     ...(Array.isArray(update.content) && update.content !== null
       ? { content: update.content }
@@ -392,15 +430,12 @@ function handleToolCall(
 function handleToolCallUpdate(
   state: SessionState,
   update: Record<string, unknown>,
-  rules: ToolOutputRules | undefined,
+  options: ReduceOptions | undefined,
   wireSeq?: number,
 ): { state: SessionState; patches: Patch[] } {
   const toolCallId = update.toolCallId
   if (typeof toolCallId !== "string") return { state, patches: [] }
 
-  const idx = state.messages.findIndex(
-    (m) => m.role === "tool" && m.toolCall.toolCallId === toolCallId,
-  )
   // ─── slice acp-v2-reduce: שינוי-סמנטיקה מכוון ───
   // 🔴 כאן היה `return { state, patches: [] }` — כלומר עדכון לכלי שטרם נוצר
   // **נזרק בשקט**, וכלי שהספק דיווח עליו פשוט לא הופיע.
@@ -412,12 +447,15 @@ function handleToolCallUpdate(
   //
   // ⚠️ אין כאן רקורסיה אינסופית: `handleToolCall` מנתב חזרה לכאן רק כשהוא
   // **מצא** את הכלי, וכאן מנתבים אליו רק כשלא נמצא. כל מסלול צועד פעם אחת.
-  if (idx === -1) return handleToolCall(state, update, rules, wireSeq)
+  const idx = state.messages.findIndex(
+    (m) => m.role === "tool" && m.toolCall.toolCallId === toolCallId,
+  )
+  if (idx === -1) return handleToolCall(state, update, options, wireSeq)
 
   const old = state.messages[idx] as SessionMessage & { role: "tool" }
 
   // Build partial toolCall (only provided fields)
-  const { meta, outputFields, delta } = readToolUpdate(update, rules, old.toolCall)
+  const { meta, outputFields, delta } = readToolUpdate(update, options?.toolOutput, old.toolCall)
   const partial: Partial<SessionToolCall> = { ...outputFields }
   if (update.status !== undefined) {
     if (
@@ -429,7 +467,7 @@ function handleToolCallUpdate(
       partial.status = update.status
     }
   }
-  if (update.rawInput !== undefined) partial.args = update.rawInput
+  if (update.rawInput !== undefined && update.rawInput !== null) partial.args = update.rawInput
   if (update.rawOutput !== undefined) partial.result = update.rawOutput
   if (typeof update.kind === "string") partial.kind = update.kind
   if (typeof update.title === "string") partial.title = update.title
@@ -448,6 +486,29 @@ function handleToolCallUpdate(
         : Array.isArray(update.locations)
           ? update.locations
           : undefined
+  }
+  const nextKind = partial.kind ?? old.toolCall.kind
+  const nextTitle = partial.title ?? old.toolCall.title
+  const fromMeta = canonicalKindMetaOf(update)
+  if (fromMeta !== undefined) {
+    if (fromMeta !== old.toolCall.canonicalKind) partial.canonicalKind = fromMeta
+  } else if (
+    (old.toolCall.canonicalKind === undefined || old.toolCall.canonicalKind === "generic") &&
+    (partial.kind !== undefined || partial.title !== undefined)
+  ) {
+    const resolved = computeCanonicalKind(
+      update,
+      {
+        toolCallId,
+        name: old.toolCall.name,
+        ...(nextKind !== undefined ? { kind: nextKind } : {}),
+        ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+      },
+      options,
+    )
+    if (resolved !== undefined && resolved !== old.toolCall.canonicalKind) {
+      partial.canonicalKind = resolved
+    }
   }
 
   const newToolCall: SessionToolCall = { ...old.toolCall, ...partial }
@@ -997,10 +1058,10 @@ function reduceRecognized(
 
   // tool
   if (sessionUpdate === "tool_call") {
-    return handleToolCall(state, u, options?.toolOutput, wireSeqOf(u))
+    return handleToolCall(state, u, options, wireSeqOf(u))
   }
   if (sessionUpdate === "tool_call_update") {
-    return handleToolCallUpdate(state, u, options?.toolOutput, wireSeqOf(u))
+    return handleToolCallUpdate(state, u, options, wireSeqOf(u))
   }
 
   // ─── ACP v2: פריט-תוכן לכלי ───

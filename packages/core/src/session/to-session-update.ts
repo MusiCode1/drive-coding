@@ -66,6 +66,7 @@ const midMeta = (m: SessionMessage): Record<string, unknown> | undefined =>
 
 /** Wire hint: stable message slot from synthetic id `m_<n>`. Not stored on the message. */
 export const SEQ_META_KEY = "_drive/seq" as const
+export const CANONICAL_KIND_META_KEY = "_drive/canonicalKind" as const
 
 const MSG_ID_SEQ = /^m_(\d+)$/
 
@@ -73,6 +74,10 @@ export function seqMeta(m: { id: string }): Record<string, unknown> | undefined 
   const match = MSG_ID_SEQ.exec(m.id)
   if (!match) return undefined
   return { [SEQ_META_KEY]: Number(match[1]) }
+}
+
+function canonicalKindMeta(canonicalKind: string | undefined): Record<string, unknown> | undefined {
+  return canonicalKind !== undefined ? { [CANONICAL_KIND_META_KEY]: canonicalKind } : undefined
 }
 
 /**
@@ -147,6 +152,7 @@ function messageToUpdate(m: SessionMessage): WireSessionUpdate {
       const { truncated, ...set } = tc.output
       meta = mergeMeta(meta, toolOutputMeta({ set, ...(truncated ? { truncated } : {}) }))
     }
+    meta = mergeMeta(meta, canonicalKindMeta(tc.canonicalKind))
     const _meta = mergeMeta(meta, seqMeta(m))
     return {
       sessionUpdate: "tool_call_update",
@@ -320,6 +326,7 @@ export function patchToSessionUpdates(state: SessionState, patch: Patch): WireSe
         patch.meta,
         toolOutputMeta(patch.outputDelta),
         seqMeta(target),
+        canonicalKindMeta(tc.canonicalKind),
       )
       return [
         {

@@ -689,6 +689,24 @@ export type MessageKey =
   | "agentVoice.error"
   | "agentVoice.instructions"
   | "agentVoice.permissionSpeech"
+  // ─── guardian-review ─── (Step 3)
+  | "chat.tool.guardian.title"
+  | "chat.tool.guardian.status.inProgress"
+  | "chat.tool.guardian.status.approved"
+  | "chat.tool.guardian.status.denied"
+  | "chat.tool.guardian.status.aborted"
+  | "chat.tool.guardian.status.timedOut"
+  | "chat.tool.guardian.risk"
+  | "chat.tool.guardian.risk.low"
+  | "chat.tool.guardian.risk.medium"
+  | "chat.tool.guardian.risk.high"
+  | "chat.tool.guardian.authorization"
+  | "chat.tool.guardian.authorization.low"
+  | "chat.tool.guardian.authorization.medium"
+  | "chat.tool.guardian.authorization.high"
+  | "chat.tool.guardian.authorization.unknown"
+  | "chat.tool.guardian.action"
+  | "chat.tool.guardian.rationale"
 
 /**
  * MessageValue — מחרוזת או פונקציה להודעות ממופרמטרות.
