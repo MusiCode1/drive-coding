@@ -1,17 +1,15 @@
 /**
  * split-launch-acceptance.test.ts — synthetic acceptance for M2 split launch (no live slot).
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import {
-  launchOrAttachAgent,
-  stopAgentUnit,
-} from "@drive-coding/agent-runtime/client"
+import { dirname, join } from "node:path"
+import { launchOrAttachAgent, stopAgentUnit } from "@drive-coding/agent-runtime/client"
 import { agentSocketPath, probeAgentSocket } from "@drive-coding/agent-runtime/sockets"
-import { afterEach, describe, expect, it } from "vitest"
-import { buildAgentPromptText } from "../src/prompts/index.js"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { resolveChildAgentBaseUrl } from "../src/child-agent-base.js"
+import { buildAgentPromptText } from "../src/prompts/index.js"
 import { startMockLauncher } from "./split-launch-mock-launcher.js"
 
 const urlConfig = { host: "0.0.0.0", port: 18400 }
@@ -104,16 +102,88 @@ describe("split launch acceptance (synthetic)", () => {
     if (res.kind === "failed") expect(res.reason.length).toBeGreaterThan(0)
   })
 
+  it("remote failure does not run local probe or a second process port", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dc-split-acc-"))
+    roots.push(root)
+    const cfg = splitEnv(root)
+    const probe = vi.fn(async () => ({ state: "absent" as const }))
+    const processStart = vi.fn(async () => ({
+      ok: false as const,
+      reason: "remote launch failed",
+    }))
+    const res = await launchOrAttachAgent(
+      {
+        agentId: "00000000-0000-4000-8000-000000000004",
+        cliKind: "cursor",
+        cwd: "/tmp",
+        socketDir: cfg.deploymentDir,
+        env: cfg.env,
+      },
+      {
+        probe: { probe },
+        process: {
+          start: processStart,
+          stopUnit: async () => false,
+        },
+      },
+    )
+    expect(res.kind).toBe("failed")
+    expect(probe).not.toHaveBeenCalled()
+    expect(processStart).toHaveBeenCalledTimes(1)
+  })
+
   it("child prompt surface uses AGENT_CHILD_BASE_URL, not loopback", () => {
     const env = {
       AGENT_LAUNCHER_SOCKET: "/run/x.sock",
       AGENT_CHILD_BASE_URL: "http://dc-be-reachable.test:18400",
     }
     const base = resolveChildAgentBaseUrl(urlConfig, env)
-    const text = buildAgentPromptText({ agentId: "00000000-0000-4000-8000-000000000004" }, urlConfig, env)
+    const text = buildAgentPromptText(
+      { agentId: "00000000-0000-4000-8000-000000000004" },
+      urlConfig,
+      env,
+    )
     expect(base).toBe("http://dc-be-reachable.test:18400")
     expect(text).toContain("http://dc-be-reachable.test:18400")
     expect(text).not.toMatch(/127\.0\.0\.1/)
+  })
+
+  it("split client receives launcher error text verbatim", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dc-split-acc-"))
+    roots.push(root)
+    const deploymentDir = join(root, "acp")
+    const controlSocket = join(root, "control", "launcher.sock")
+    mkdirSync(deploymentDir, { recursive: true })
+    mkdirSync(dirname(controlSocket), { recursive: true })
+    const unique = "dummy-unique-split-client-xyzzy"
+    const server = createServer((sock) => {
+      let buf = ""
+      sock.on("data", (chunk) => {
+        buf += chunk.toString("utf8")
+        const i = buf.indexOf("\n")
+        if (i === -1) return
+        sock.write(`${JSON.stringify({ ok: false, error: unique })}\n`, () => sock.end())
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.listen(controlSocket, () => resolve())
+      server.on("error", reject)
+    })
+    closers.push(async () => {
+      await new Promise<void>((r) => server.close(() => r()))
+    })
+    const res = await launchOrAttachAgent({
+      agentId: "00000000-0000-4000-8000-000000000006",
+      cliKind: "cursor",
+      cwd: "/tmp",
+      socketDir: deploymentDir,
+      env: {
+        AGENT_LAUNCHER_SOCKET: controlSocket,
+        DC_DEPLOYMENT_DIR: deploymentDir,
+      },
+    })
+    expect(res.kind).toBe("failed")
+    if (res.kind === "failed") expect(res.reason).toBe(unique)
   })
 
   it("re-attaches after relaunch path preserves decision order", async () => {

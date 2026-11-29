@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { createLogger } from "@drive-coding/core/log"
 import { encodeSidecarAgentEnv, SIDECAR_LAUNCH_ENV_LIMIT } from "../sidecar-agent-env.js"
 import { agentSocketPath, type SocketProbe } from "../sockets/agent-sockets.js"
-import { decideAfterProbe } from "./launch-decision.js"
+import { routeLaunchAfterProbe } from "./launch-orchestration.js"
 import { isRemoteLauncherEnv, resolveLaunchPorts } from "./launch-ports.js"
 import { agentUnitName, FORWARDED_ENV, hasSystemdUser } from "./launcher-systemd.js"
 import { createLocalProcessPort, localProbePort } from "./platform/local.js"
@@ -89,16 +89,16 @@ export async function launchOrAttachAgent(
 
   if (!remote) {
     const probe = await activePorts.probe.probe(socket)
-    const decision = decideAfterProbe(probe, opts.intent)
-
-    if (decision.action === "attached") {
-      log.info({ agentId: opts.agentId, socket }, "attaching to running sidecar")
-      return { kind: "attached", socket, probe: decision.probe }
-    }
-    if (decision.action === "gone") return { kind: "gone", socket }
-    if (decision.action === "failed") {
-      return { kind: "failed", socket, reason: decision.reason }
-    }
+    const routed = routeLaunchAfterProbe(probe, opts.intent, {
+      attached: (live) => {
+        log.info({ agentId: opts.agentId, socket }, "attaching to running sidecar")
+        return { kind: "attached", socket, probe: live }
+      },
+      gone: () => ({ kind: "gone", socket }),
+      failed: (reason) => ({ kind: "failed", socket, reason }),
+      launch: () => ({ stop: false }),
+    })
+    if (routed.stop) return routed.value
   }
 
   const payload = opts.agentEnv === undefined ? undefined : encodeSidecarAgentEnv(opts.agentEnv)
