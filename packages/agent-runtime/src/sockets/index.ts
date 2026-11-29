@@ -2,9 +2,11 @@ export {
   type AgentSocketMeta,
   agentSocketPath,
   listAgentSockets,
+  MAX_SOCKET_PATH,
   probeAgentSocket,
   readAgentMeta,
   removeAgentFiles,
+  SocketPathTooLongError,
   type SocketProbe,
   writeAgentMeta,
 } from "./agent-sockets.js"
