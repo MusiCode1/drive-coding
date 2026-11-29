@@ -3,7 +3,7 @@ import MarkdownContent from "$lib/components/chat/bubbles/MarkdownContent.svelte
 import { getI18n } from "$lib/context"
 import { viewedFileDirectory, viewedFileName } from "$lib/util/file-view-content"
 import { buildFileProxyUrl, localFileUri } from "$lib/util/file-view-url"
-import { watchFileView, type ViewedFile } from "$lib/util/load-file-view"
+import { type ViewedFile, watchFileView } from "$lib/util/load-file-view"
 
 let { uri, title }: { uri: string; title?: string } = $props()
 const t = getI18n().t
