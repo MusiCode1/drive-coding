@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process"
 import type { LauncherControlResponse } from "../client/control-protocol.js"
 import { type LauncherRegistryEntry, readRegistryEntry } from "./launcher-registry.js"
+import { ownershipMatchesEntry, unitForAgent } from "./ownership-predicate.js"
 
 export type UnitShowResult = { status: number | null; stdout: string }
 
@@ -26,7 +27,7 @@ export function ownershipAttach(
 ): LauncherControlResponse {
   const read = deps.readEntry ?? ((id) => readRegistryEntry(deps.stateDir, id))
   const entry = read(agentId)
-  const unit = `dc-agent@${agentId}.service`
+  const unit = unitForAgent(agentId)
   if (entry === undefined || entry.agentId !== agentId || entry.unit !== unit) {
     return { ok: false, error: "socket present without launcher ownership" }
   }
@@ -34,8 +35,11 @@ export function ownershipAttach(
   const properties = result.stdout.split("\n")
   if (
     result.status !== 0 ||
-    !properties.includes("ActiveState=active") ||
-    !properties.includes(`InvocationID=${entry.invocationId}`)
+    !ownershipMatchesEntry(agentId, entry, {
+      active: properties.includes("ActiveState=active"),
+      invocationId:
+        properties.find((property) => property.startsWith("InvocationID="))?.slice(13) ?? "",
+    })
   ) {
     return { ok: false, error: "socket unit ownership could not be verified" }
   }

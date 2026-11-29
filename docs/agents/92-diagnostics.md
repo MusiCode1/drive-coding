@@ -12,13 +12,14 @@ surface: [http]
 stability: stable
 routes:
   - GET /api/diag
+  - GET /api/diag/processes
   - GET /api/usage/summary
   - GET /api/usage/clis
   - GET /api/usage/tokens
   - POST /api/client-log
   - POST /api/reload-config
   - GET /api/options
-docs_version: 1.10.6
+docs_version: 1.10.7
 updated: 2026-11-29
 ---
 
@@ -34,6 +35,14 @@ updated: 2026-11-29
 | `GET /api/diag` | `200` JSON (short cache — `http-cache`) | `http-health.ts:57`, `http-health.ts:108` |
 
 If the event loop is fully frozen, this handler never runs and the fetch times out — that timeout is itself a signal (`http-health.ts:7-9`).
+
+## Process CPU and RSS
+
+| Route | Status | Anchor |
+|-------|--------|--------|
+| `GET /api/diag/processes` | `200` JSON (`no-store`) | `http-diag-processes.ts` |
+
+Read-only snapshot of backend RSS/CPU plus per-agent process rows when ownership is verified (systemd unit + cgroup on Linux). `warming` means the first CPU delta has not been taken yet; `unavailable` carries a structured `reason` (`timeout`, `unverified`, `unsupported`, …). Agent rows stay unavailable when the remote launcher is down in split mode; backend metrics are still returned. Responses may include `stale: true` when a collect exceeds the 500ms budget but an earlier sample is served from cache.
 
 ## Session history storage
 

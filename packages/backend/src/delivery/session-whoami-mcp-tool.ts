@@ -2,20 +2,17 @@
  * session-whoami-mcp-tool.ts — MCP session_whoami (slice mcp-whoami + mcp-whoami-runtime).
  */
 
-import {
-  MCP_TOOL_META,
-  McpSessionWhoamiInput,
-  type AgentRegistry,
-} from "@drive-coding/core"
+import { type AgentRegistry, MCP_TOOL_META, McpSessionWhoamiInput } from "@drive-coding/core"
 import { configDefault } from "@drive-coding/core/config/specs"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { readProcessRss } from "../adapters/read-process-rss.js"
 import { AGENT_ID_HEADER } from "../agent-identity.js"
 import { resolveAppVersion } from "../app-version.js"
 import type { AgentSessionRegistry } from "../session-host/registry.js"
+import { isSplitAgentDeployment } from "../split-child-url.js"
+import type { McpHttpDeps, McpRequestContext } from "./http-mcp.js"
 import type { MemoryGuard } from "./memory-guard.js"
 import { defaultPublicUrl, type UrlConfig } from "./public-url.js"
-import type { McpHttpDeps, McpRequestContext } from "./http-mcp.js"
 
 type ArkRegister = (
   server: McpServer,
@@ -96,12 +93,17 @@ function collectRuntimeEnvelope(
   }
   if (rt.via != null) runtime.via = rt.via
 
-  const childMem = rt.pid != null ? readProcessRss(rt.pid) : null
-  if (childMem) {
-    runtime.memory = childMem
-  } else {
+  if (isSplitAgentDeployment()) {
     runtime.memory = null
     runtime.source = "unavailable"
+  } else {
+    const childMem = rt.pid != null ? readProcessRss(rt.pid) : null
+    if (childMem) {
+      runtime.memory = childMem
+    } else {
+      runtime.memory = null
+      runtime.source = "unavailable"
+    }
   }
   return runtime
 }

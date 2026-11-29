@@ -10,9 +10,13 @@
  * from set size; `via` derives from row transports (ws wins over http).
  */
 
-import { createLogger } from "@drive-coding/core/log"
-import { decodeWireLine, type ProviderConnection } from "@drive-coding/provider/connection"
+import { isRemoteLauncherEnv } from "@drive-coding/agent-runtime/client"
+import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { SpawnBridgeInput } from "@drive-coding/provider/spawn"
+import {
+  captureAgentProcessIdentity,
+  clearAgentProcessIdentity,
+} from "../adapters/agent-process-identity.js"
 import { httpCacheInvalidateAll } from "../delivery/http-cache.js"
 import type { WireRecorder, WireSession } from "../delivery/wire-recorder.js"
 import type { SidecarConnectOpts } from "./connect-via-sidecar.js"
@@ -21,10 +25,9 @@ import {
   consumeConnCharter,
   getConnCharter,
 } from "./connection-registry-charter.js"
+import { observeConnection } from "./connection-registry-observers.js"
 import { deriveLastSeenAt, deriveVia, syncAttached } from "./connection-registry-rows.js"
-import { openProviderConnection } from "./open-connection.js"
-
-const wireLog = createLogger("backend.acp.wire")
+import { openProviderConnection, selectProviderRoute } from "./open-connection.js"
 
 export type ConnectionVia = "ws" | "http"
 
@@ -122,6 +125,7 @@ export function createConnectionRegistry(opts?: {
       }
     }
     entry.rec.close()
+    clearAgentProcessIdentity(agentId)
     map.delete(agentId)
   }
 
@@ -151,41 +155,20 @@ export function createConnectionRegistry(opts?: {
           throw new Error(`connection-registry: connect cancelled by concurrent close: ${agentId}`)
         }
 
-        const unsubFrame = conn.onFrame((frame) => {
-          try {
-            const s = decodeWireLine(frame.raw)
-            const type =
-              s.sessionUpdate ?? s.method ?? s.responseKind ?? (s.unparsed ? "unparsed" : "unknown")
-            wireLog.debug({ agentId, dir: frame.dir, type, id: s.id }, "wire")
-            if (!s.unparsed)
-              wireLog.trace({ agentId, dir: frame.dir, frame: s.parsed }, "wire-full")
-          } catch {
-            /* silent */
-          }
-          rec.record(frame.dir, frame.raw)
-        })
-
-        const unsubCrash = conn.onCrash((info) => {
-          for (const cb of crashListeners) {
-            try {
-              cb(agentId, info)
-            } catch {
-              /* ignore */
-            }
-          }
-          cleanup(agentId)
-        })
         map.set(agentId, {
           conn,
           connections: new Map(),
           attached: false,
           ownershipEpoch: 0,
           rec,
-          unsubs: [unsubFrame, unsubCrash],
+          unsubs: observeConnection(conn, agentId, rec, crashListeners, cleanup),
           cwd: connectOpts.cwd,
           cliKind,
           ...connCharterAtConnect(conn, connectOpts.systemPrompt),
         })
+        if (!isRemoteLauncherEnv() && selectProviderRoute(cliKind) === "sidecar") {
+          captureAgentProcessIdentity(agentId, conn.pid)
+        }
         return conn
       } finally {
         pending.delete(agentId)

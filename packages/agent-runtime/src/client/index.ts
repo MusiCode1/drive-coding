@@ -28,9 +28,18 @@ export {
 } from "./launch-orchestration.js"
 export { isRemoteLauncherEnv, resolveLaunchPorts } from "./launch-ports.js"
 export {
+  METRICS_REQUEST_BYTE_CAP,
+  METRICS_RESPONSE_BYTE_CAP,
+  type MetricsRequest,
+  type MetricsResponse,
+  parseMetricsRequest,
+  parseMetricsResponse,
+} from "./metrics-protocol.js"
+export {
   createPersistentAgentRegistry,
   type PersistentAgentRegistry,
 } from "./persistent-registry.js"
+export { callLauncherMetrics, METRICS_RPC_DEADLINE_MS } from "./platform/launcher-metrics-rpc.js"
 export type {
   SidecarProbePort,
   SidecarProcessPort,

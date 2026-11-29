@@ -558,8 +558,8 @@ if (!docsVersion) {
 }
 
 const { paths, count } = buildPaths()
-if (count !== 42) {
-  console.error(`🔴 expected 42 documentable operations, got ${count}`)
+if (count !== 43) {
+  console.error(`🔴 expected 43 documentable operations, got ${count}`)
   process.exit(1)
 }
 

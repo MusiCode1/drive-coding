@@ -5,8 +5,15 @@
 import { chmodSync, mkdirSync, unlinkSync } from "node:fs"
 import { createServer, type Server, type Socket } from "node:net"
 import { dirname } from "node:path"
+import { PROCESS_DIAG_LIMITS } from "@drive-coding/core"
 import { createLogger, initLogger, parseEnvConfig } from "@drive-coding/core/log"
 import type { LauncherControlResponse } from "../../client/control-protocol.js"
+import {
+  METRICS_REQUEST_BYTE_CAP,
+  METRICS_RESPONSE_BYTE_CAP,
+  type MetricsResponse,
+  parseMetricsRequest,
+} from "../../client/metrics-protocol.js"
 import { callHelper } from "../helper-client.js"
 import { parseControlRequest, REQUEST_BYTE_CAP } from "../launcher-control-schemas.js"
 import {
@@ -16,6 +23,7 @@ import {
 } from "../launcher-handle-launch.js"
 import { readRegistryEntry, removeRegistryEntry } from "../launcher-registry.js"
 import { withAgentQueue } from "../launcher-uuid-queue.js"
+import { collectLauncherMetrics } from "../process-metrics-collect.js"
 
 export type RunLauncherServiceOptions = {
   launchDeps?: HandleLaunchDeps
@@ -26,7 +34,7 @@ const log = createLogger("agent-runtime.launcher")
 
 const SOCK_DEADLINE_MS = 30_000
 
-function reply(sock: Socket, body: LauncherControlResponse): void {
+function replyJson(sock: Socket, body: LauncherControlResponse | MetricsResponse): void {
   sock.write(`${JSON.stringify(body)}\n`)
 }
 
@@ -56,16 +64,44 @@ async function handleStop(
   return { ok: true, invocationId: helperRes.invocationId, unit: entry.unit }
 }
 
+async function handleMetrics(
+  line: string,
+  raw: unknown,
+  env: NodeJS.ProcessEnv,
+): Promise<MetricsResponse | LauncherControlResponse> {
+  if (Buffer.byteLength(line, "utf8") > METRICS_REQUEST_BYTE_CAP) {
+    return { ok: false, error: "request too large" }
+  }
+  const parsed = parseMetricsRequest(raw)
+  if ("error" in parsed) return { ok: false, error: parsed.error }
+  const collected = await collectLauncherMetrics(parsed.agentIds, {
+    stateDir: stateDir(env),
+    deadlineMs: PROCESS_DIAG_LIMITS.collectDeadlineMs,
+  })
+  const result = { ok: true, ...collected } as const
+  if (Buffer.byteLength(JSON.stringify(result), "utf8") > METRICS_RESPONSE_BYTE_CAP) {
+    return { ok: false, error: "limit" }
+  }
+  return result
+}
+
 function createDispatch(env: NodeJS.ProcessEnv, launchDeps: HandleLaunchDeps) {
-  return async function dispatch(line: string): Promise<LauncherControlResponse> {
-    if (Buffer.byteLength(line, "utf8") > REQUEST_BYTE_CAP) {
-      return { ok: false, error: "request too large" }
-    }
+  return async function dispatch(line: string): Promise<LauncherControlResponse | MetricsResponse> {
     let raw: unknown
     try {
       raw = JSON.parse(line)
     } catch {
       return { ok: false, error: "invalid JSON" }
+    }
+    if (
+      typeof raw === "object" &&
+      raw !== null &&
+      (raw as Record<string, unknown>).op === "metrics"
+    ) {
+      return handleMetrics(line, raw, env)
+    }
+    if (Buffer.byteLength(line, "utf8") > REQUEST_BYTE_CAP) {
+      return { ok: false, error: "request too large" }
     }
     const parsed = parseControlRequest(raw)
     if ("error" in parsed) return { ok: false, error: parsed.error }
@@ -82,7 +118,7 @@ function createDispatch(env: NodeJS.ProcessEnv, launchDeps: HandleLaunchDeps) {
 
 function serveClient(
   sock: Socket,
-  dispatch: (line: string) => Promise<LauncherControlResponse>,
+  dispatch: (line: string) => Promise<LauncherControlResponse | MetricsResponse>,
 ): void {
   const timer = setTimeout(() => {
     try {
@@ -96,7 +132,7 @@ function serveClient(
   sock.on("data", (chunk) => {
     buf += chunk.toString("utf8")
     if (Buffer.byteLength(buf, "utf8") > REQUEST_BYTE_CAP) {
-      reply(sock, { ok: false, error: "request too large" })
+      replyJson(sock, { ok: false, error: "request too large" })
       sock.end()
       return
     }
@@ -105,8 +141,8 @@ function serveClient(
     sock.pause()
     const line = buf.slice(0, i)
     void dispatch(line)
-      .then((res) => reply(sock, res))
-      .catch(() => reply(sock, { ok: false, error: "handler error" }))
+      .then((res) => replyJson(sock, res))
+      .catch(() => replyJson(sock, { ok: false, error: "handler error" }))
       .finally(() => {
         clearTimeout(timer)
         sock.end()

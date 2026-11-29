@@ -44,7 +44,7 @@ describe("agent-api gate helpers", () => {
     const keys = documentableRouteKeys(REPO_ROOT)
     expect(keys.has("get /api/health")).toBe(true)
     expect(keys.has("get /*")).toBe(false)
-    // 42 since fix-session-url-hijack C1: GET /api/sessions/:cliKind/:sessionId
-    expect(keys.size).toBe(42)
+    // 43 since agent-runtime-followup stone 3: GET /api/diag/processes
+    expect(keys.size).toBe(43)
   })
 })

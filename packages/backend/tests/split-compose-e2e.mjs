@@ -483,6 +483,55 @@ await eventually("launcher reloaded ownership", () => {
 assert.equal(invocation(first.agent), firstInvocation)
 assert.equal(invocation(second.agent), secondInvocation)
 
+const stray = agents(
+  "/usr/sbin/runuser",
+  "-u",
+  "dc",
+  "--",
+  "sh",
+  "-c",
+  "nohup sleep 90 >/dev/null 2>&1 & echo $!",
+)
+const strayPid = Number(stray.trim())
+assert(Number.isSafeInteger(strayPid) && strayPid > 0)
+agents("test", "-e", `/proc/${strayPid}/stat`)
+
+async function processMetrics() {
+  const response = await fetch(`${base()}/api/diag/processes`, {
+    signal: AbortSignal.timeout(5_000),
+  })
+  assert.equal(response.status, 200)
+  return response.json()
+}
+const metricsBody = await processMetrics()
+assert.equal(metricsBody.source, "split")
+assert.equal(metricsBody.agents.length, 2)
+assert(metricsBody.backend.rss.status === "ok" && metricsBody.backend.rss.value > 0)
+for (const [session, invocationId] of [
+  [first, firstInvocation],
+  [second, secondInvocation],
+]) {
+  const metric = metricsBody.agents.find(({ agentId }) => agentId === session.agent)
+  const proof = JSON.parse(agents("cat", `/shared/acp/${session.agent}.fixture.json`))
+  const { cliPid, childPid, grandchildPid } = proof.processFixture
+  assert.equal(metric?.providerStatus, "ok")
+  assert.equal(metric.invocationId, invocationId)
+  const byPid = new Map(metric.processes.map((row) => [row.pid, row]))
+  assert.equal(byPid.get(childPid)?.ppid, cliPid)
+  assert.equal(byPid.get(grandchildPid)?.ppid, childPid)
+  assert((byPid.get(grandchildPid)?.rss.value ?? 0) > 0)
+  assert(!byPid.has(strayPid), "live same-UID process outside the unit must be excluded")
+}
+await eventually("process CPU sampled on a second interval", async () => {
+  const refreshed = await processMetrics()
+  assert(refreshed.sampledAt > metricsBody.sampledAt)
+  assert.equal(refreshed.backend.cpu.status, "ok")
+  for (const agent of refreshed.agents) {
+    assert.equal(agent.unitCpu.status, "ok")
+    assert(agent.processes.some((row) => row.cpu.status === "ok" && row.cpu.value > 0))
+  }
+})
+
 const deleted = await fetch(`${base()}/api/agents/${first.agent}`, { method: "DELETE" })
 assert.equal(deleted.status, 204)
 assert.equal(active(first.agent), "inactive")

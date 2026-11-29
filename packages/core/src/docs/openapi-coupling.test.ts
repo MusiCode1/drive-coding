@@ -31,15 +31,15 @@ describe("openapi and RPC doc coupling", () => {
     expect(mentioned).toHaveLength(10)
   })
 
-  it("openapi.json carries 42 HTTP operations", () => {
+  it("openapi.json carries 43 HTTP operations", () => {
     const spec = JSON.parse(fs.readFileSync(OPENAPI, "utf8")) as {
       paths?: Record<string, Record<string, unknown>>
     }
     const ops = Object.values(spec.paths ?? {}).flatMap((item) =>
       Object.keys(item).filter((k) => !k.startsWith("x-") && k !== "parameters"),
     )
-    // 42 since fix-session-url-hijack C1: GET /api/sessions/:cliKind/:sessionId
-    expect(ops).toHaveLength(42)
+    // 43 since agent-runtime-followup stone 3: GET /api/diag/processes
+    expect(ops).toHaveLength(43)
   })
 
   it("McpToolName union has thirteen members (includes notify_parent)", () => {

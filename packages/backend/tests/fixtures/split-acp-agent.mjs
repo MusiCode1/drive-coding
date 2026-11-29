@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { access, mkdir, writeFile } from "node:fs/promises"
@@ -11,6 +12,49 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 const sessionId = randomUUID()
 const agentId = process.env.DRIVE_CODING_AGENT_ID
+const PROCESS_FIXTURE =
+  process.env.DC_PROCESS_FIXTURE === "1" || process.argv.includes("--process-fixture")
+
+const loadScript = `
+const memory = new Uint8Array(8 * 1024 * 1024).fill(37)
+setInterval(() => {
+  const deadline = performance.now() + 6
+  while (performance.now() < deadline) memory[0]++
+}, 60)
+setTimeout(() => process.exit(0), 300_000)
+`
+
+async function startProcessFixture() {
+  if (!PROCESS_FIXTURE) return undefined
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      `
+    const { spawn } = await import("node:child_process")
+    const grandchild = spawn(process.execPath, ["-e", ${JSON.stringify(loadScript)}], {
+      stdio: "ignore",
+    })
+    console.log(grandchild.pid)
+    ${loadScript}
+  `,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  )
+  const output = createInterface({ input: child.stdout })
+  try {
+    for await (const line of output) {
+      const grandchildPid = Number(line)
+      assert(Number.isSafeInteger(grandchildPid) && grandchildPid > 0)
+      return { cliPid: process.pid, childPid: child.pid, grandchildPid }
+    }
+    throw new Error("process fixture exited before reporting its grandchild")
+  } finally {
+    output.close()
+    child.stdout.destroy()
+  }
+}
+const processFixture = await startProcessFixture()
 const lines = createInterface({ input: process.stdin })
 const send = (message) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
@@ -83,6 +127,7 @@ async function checkMcp(servers) {
         mcp: true,
         sentinel: process.env.SPLIT_ACCEPTANCE_SENTINEL === "synthetic-split-sentinel",
         controlIsolated: true,
+        processFixture,
       }),
     )
   } finally {
@@ -119,10 +164,13 @@ async function writeProjectFixtures() {
   const markdown = join(dir, "100%.md")
   await Promise.all([
     writeFile(markdown, "# Split project fixture\n\n![Relative image](sample.png)\n"),
-    writeFile(png, Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/9v8AAAAASUVORK5CYII=",
-      "base64",
-    )),
+    writeFile(
+      png,
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/9v8AAAAASUVORK5CYII=",
+        "base64",
+      ),
+    ),
     writeFile(wav, testAudio()),
   ])
   return [

@@ -6,6 +6,9 @@
   "exports": {
     "./client": "./src/client/index.ts",
     "./host": "./src/host/index.ts",
+    "./host/process-metrics-engine": "./src/host/process-metrics-engine.ts",
+    "./host/linux-proc-io": "./src/host/linux-proc-io.ts",
+    "./host/systemctl-show": "./src/host/systemctl-show.ts",
     "./sockets": "./src/sockets/index.ts",
     "./sidecar-agent-env": "./src/sidecar-agent-env.ts"
   },

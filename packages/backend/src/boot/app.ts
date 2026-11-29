@@ -18,6 +18,7 @@ import { registerCliAvailabilityHttp } from "../delivery/http-cli-availability.j
 import { registerCliLogoHttp } from "../delivery/http-cli-logo.js"
 import { registerCliUsageHttp } from "../delivery/http-cli-usage.js"
 import { registerClientLogHttp } from "../delivery/http-client-log.js"
+import { registerDiagProcessesHttp } from "../delivery/http-diag-processes.js"
 import { registerDocsHttp } from "../delivery/http-docs.js"
 import { registerFsFileHttp } from "../delivery/http-fs-file.js"
 import { registerHealthHttp } from "../delivery/http-health.js"
@@ -99,6 +100,7 @@ export async function buildApp(
   registerDocsHttp(app)
   agentDocFiles()
   registerHealthHttp(app, { registry, connectionRegistry })
+  registerDiagProcessesHttp(app, { registry, connectionRegistry, env })
   registerProjectsHttp(app, { sessionHistoryStore })
   registerRecordingsHttp(app, { recordingsStore })
   registerRecordingsPostHttp(app, { recordingsStore })

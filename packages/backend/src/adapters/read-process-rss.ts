@@ -6,20 +6,15 @@
  */
 
 import { readFileSync } from "node:fs"
+import { parseVmRssBytesFromStatus } from "@drive-coding/core"
 
 export type ProcessRssResult = { rssMB: number; source: "proc" }
 
 /** Parse VmRSS from /proc/<pid>/status file contents. Exported for unit tests. */
 export function parseVmRssFromProcStatus(content: string): ProcessRssResult | null {
-  for (const line of content.split("\n")) {
-    if (!line.startsWith("VmRSS:")) continue
-    const match = line.match(/VmRSS:\s+(\d+)\s+kB/)
-    if (!match?.[1]) return null
-    const kb = Number(match[1])
-    if (!Number.isFinite(kb) || kb <= 0) return null
-    return { rssMB: Math.round(kb / 1024), source: "proc" }
-  }
-  return null
+  const bytes = parseVmRssBytesFromStatus(content)
+  if (bytes === undefined) return null
+  return { rssMB: Math.round(bytes / 1024 / 1024), source: "proc" }
 }
 
 /**

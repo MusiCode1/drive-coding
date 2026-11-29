@@ -38,10 +38,10 @@
       "codeLines": 143
     },
     "packages/backend/src/acp/connection-registry.ts": {
-      "metric": 341,
+      "metric": 324,
       "impurity": 6,
       "class": "mixed",
-      "codeLines": 279
+      "codeLines": 266
     },
     "packages/backend/src/app/agent-orchestrator.ts": {
       "metric": 275,
@@ -680,10 +680,10 @@
       "codeLines": 135
     },
     "packages/frontend/src/lib/components/connect/ActiveProcessesPanel.svelte": {
-      "metric": 176,
-      "impurity": 5,
+      "metric": 109,
+      "impurity": 4,
       "class": "mixed",
-      "codeLines": 663
+      "codeLines": 293
     },
     "packages/frontend/src/lib/components/connect/CwdPathCombo.svelte": {
       "metric": 97,
