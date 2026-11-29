@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { writeFile } from "node:fs/promises"
+import { createConnection } from "node:net"
 import { createInterface } from "node:readline"
 import { randomUUID } from "node:crypto"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -11,6 +12,17 @@ const lines = createInterface({ input: process.stdin })
 const send = (message) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
 let checkpoint = "ACP request"
+
+function connectTo(unix) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(unix)
+    socket.once("error", reject)
+    socket.once("connect", () => {
+      socket.destroy()
+      resolve()
+    })
+  })
+}
 
 async function checkMcp(servers) {
   checkpoint = "injected MCP server"
@@ -48,9 +60,7 @@ async function checkMcp(servers) {
     assert(process.env.PATH.split(":").includes("/home/dc/.local/bin"))
     checkpoint = "control socket isolation"
     for (const unix of ["/shared/control/launcher.sock", "/run/dc-agent-helper/ctl.sock"]) {
-      await assert.rejects(() => Bun.connect({ unix, socket: { data() {} } }), {
-        code: "EACCES",
-      })
+      await assert.rejects(() => connectTo(unix), { code: "EACCES" })
     }
     await writeFile(
       `/shared/acp/${agentId}.fixture.json`,

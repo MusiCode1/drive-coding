@@ -153,9 +153,13 @@ assert.equal(
 )
 assert.equal(invocation(first.agent), firstInvocation)
 
+const deniedConnection = `
+import { createConnection } from "node:net";
+const socket = createConnection(process.argv[1]);
+socket.once("connect", () => { socket.destroy(); process.exit(2) });
+socket.once("error", (error) => { if (error.code !== "EACCES") throw error });
+`
 for (const user of ["dc", "dc-be"]) {
-  const check =
-    'const p=process.argv[1]; try { const c=await Bun.connect({unix:p,socket:{data(){}}}); c.end(); process.exit(2) } catch(e) { if(e.code!=="EACCES") throw e }'
   agents(
     "/usr/sbin/runuser",
     "-u",
@@ -163,7 +167,7 @@ for (const user of ["dc", "dc-be"]) {
     "--",
     "/opt/drive-coding/.runtime/bin/bun",
     "-e",
-    check,
+    deniedConnection,
     "/run/dc-agent-helper/ctl.sock",
   )
 }
@@ -174,7 +178,8 @@ agents(
   "--",
   "/opt/drive-coding/.runtime/bin/bun",
   "-e",
-  'try { const c=await Bun.connect({unix:"/shared/control/launcher.sock",socket:{data(){}}}); c.end(); process.exit(2) } catch(e) { if(e.code!=="EACCES") throw e }',
+  deniedConnection,
+  "/shared/control/launcher.sock",
 )
 assert.throws(
   () => agents("/usr/sbin/runuser", "-u", "dc", "--", "systemctl", "stop", unit(first.agent)),
