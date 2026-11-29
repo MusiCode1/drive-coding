@@ -41,7 +41,7 @@ function makeDeps(
         : probeState === "wedged"
           ? { state: "wedged" }
           : { state: "absent" },
-    callHelper: async (req) => {
+    callHelper: async (_socket, req) => {
       if (req.action === "start") {
         startCalls.count++
         return { ok: true, invocationId: "inv-abc" }
@@ -108,6 +108,78 @@ describe("handleLaunch", () => {
     })
     expect(routed.stop).toBe(true)
     if (routed.stop) expect(routed.value.ok).toBe(false)
+  })
+
+  it("absent probe → launch path issues exactly one start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dc-hlaunch-"))
+    const starts = { count: 0 }
+    const res = await handleLaunch(baseReq, env(root), makeDeps("absent", starts))
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.outcome).toBe("launched")
+    expect(starts.count).toBe(1)
+  })
+
+  it("alive + wrong unit → ok:false without start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dc-hlaunch-"))
+    const starts = { count: 0 }
+    const deps = makeDeps("alive", starts)
+    deps.ownershipDeps = () => ({
+      stateDir: "/tmp",
+      readEntry: () => ({
+        agentId,
+        invocationId: "inv-abc",
+        unit: "dc-agent@other.service",
+      }),
+      showUnit: () => ({
+        status: 0,
+        stdout: "ActiveState=active\nInvocationID=inv-abc\n",
+      }),
+    })
+    const res = await handleLaunch(baseReq, env(root), deps)
+    expect(res.ok).toBe(false)
+    expect(starts.count).toBe(0)
+  })
+
+  it("alive + InvocationID mismatch → ok:false without start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dc-hlaunch-"))
+    const starts = { count: 0 }
+    const deps = makeDeps("alive", starts)
+    deps.ownershipDeps = () => ({
+      stateDir: "/tmp",
+      readEntry: () => ({
+        agentId,
+        invocationId: "inv-abc",
+        unit: `dc-agent@${agentId}.service`,
+      }),
+      showUnit: () => ({
+        status: 0,
+        stdout: "ActiveState=active\nInvocationID=wrong\n",
+      }),
+    })
+    const res = await handleLaunch(baseReq, env(root), deps)
+    expect(res).toEqual({ ok: false, error: "socket unit ownership could not be verified" })
+    expect(starts.count).toBe(0)
+  })
+
+  it("alive + inactive unit → ok:false without start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dc-hlaunch-"))
+    const starts = { count: 0 }
+    const deps = makeDeps("alive", starts)
+    deps.ownershipDeps = () => ({
+      stateDir: "/tmp",
+      readEntry: () => ({
+        agentId,
+        invocationId: "inv-abc",
+        unit: `dc-agent@${agentId}.service`,
+      }),
+      showUnit: () => ({
+        status: 0,
+        stdout: "ActiveState=inactive\nInvocationID=inv-abc\n",
+      }),
+    })
+    const res = await handleLaunch(baseReq, env(root), deps)
+    expect(res.ok).toBe(false)
+    expect(starts.count).toBe(0)
   })
 
   it("forwards helper error text to client", async () => {

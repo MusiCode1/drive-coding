@@ -6,6 +6,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { launchOrAttachAgent, stopAgentUnit } from "@drive-coding/agent-runtime/client"
+import * as localPlatform from "../../agent-runtime/src/client/platform/local.js"
 import { agentSocketPath, probeAgentSocket } from "@drive-coding/agent-runtime/sockets"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { resolveChildAgentBaseUrl } from "../src/child-agent-base.js"
@@ -91,45 +92,89 @@ describe("split launch acceptance (synthetic)", () => {
     const root = mkdtempSync(join(tmpdir(), "dc-split-acc-"))
     roots.push(root)
     const cfg = splitEnv(root)
-    const res = await launchOrAttachAgent({
-      agentId: "00000000-0000-4000-8000-000000000003",
-      cliKind: "cursor",
-      cwd: "/tmp",
-      socketDir: cfg.deploymentDir,
-      env: cfg.env,
+    const localFactorySpy = vi.spyOn(localPlatform, "createLocalProcessPort")
+    const localStartSpy = vi.fn()
+    const realFactory = localPlatform.createLocalProcessPort
+    localFactorySpy.mockImplementation((log) => {
+      const port = realFactory(log)
+      const realStart = port.start.bind(port)
+      return {
+        ...port,
+        start: (input) => {
+          localStartSpy(input)
+          return realStart(input)
+        },
+      }
     })
-    expect(res.kind).toBe("failed")
-    if (res.kind === "failed") expect(res.reason.length).toBeGreaterThan(0)
-  })
-
-  it("remote failure does not run local probe or a second process port", async () => {
-    const root = mkdtempSync(join(tmpdir(), "dc-split-acc-"))
-    roots.push(root)
-    const cfg = splitEnv(root)
-    const probe = vi.fn(async () => ({ state: "absent" as const }))
-    const processStart = vi.fn(async () => ({
-      ok: false as const,
-      reason: "remote launch failed",
-    }))
-    const res = await launchOrAttachAgent(
-      {
-        agentId: "00000000-0000-4000-8000-000000000004",
+    try {
+      const res = await launchOrAttachAgent({
+        agentId: "00000000-0000-4000-8000-000000000003",
         cliKind: "cursor",
         cwd: "/tmp",
         socketDir: cfg.deploymentDir,
         env: cfg.env,
-      },
-      {
-        probe: { probe },
-        process: {
-          start: processStart,
-          stopUnit: async () => false,
+      })
+      expect(res.kind).toBe("failed")
+      if (res.kind === "failed") expect(res.reason.length).toBeGreaterThan(0)
+      expect(localFactorySpy).not.toHaveBeenCalled()
+      expect(localStartSpy).not.toHaveBeenCalled()
+    } finally {
+      localFactorySpy.mockRestore()
+    }
+  })
+
+  it("mid-RPC disconnect fails via real launcher RPC without local spawn", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dc-split-acc-"))
+    roots.push(root)
+    const deploymentDir = join(root, "acp")
+    const controlSocket = join(root, "control", "launcher.sock")
+    mkdirSync(deploymentDir, { recursive: true })
+    mkdirSync(dirname(controlSocket), { recursive: true })
+    const server = createServer((sock) => {
+      sock.on("data", () => {
+        sock.destroy()
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.listen(controlSocket, () => resolve())
+      server.on("error", reject)
+    })
+    closers.push(async () => {
+      await new Promise<void>((r) => server.close(() => r()))
+    })
+
+    const localFactorySpy = vi.spyOn(localPlatform, "createLocalProcessPort")
+    const localStartSpy = vi.fn()
+    const realFactory = localPlatform.createLocalProcessPort
+    localFactorySpy.mockImplementation((log) => {
+      const port = realFactory(log)
+      const realStart = port.start.bind(port)
+      return {
+        ...port,
+        start: (input) => {
+          localStartSpy(input)
+          return realStart(input)
         },
-      },
-    )
-    expect(res.kind).toBe("failed")
-    expect(probe).not.toHaveBeenCalled()
-    expect(processStart).toHaveBeenCalledTimes(1)
+      }
+    })
+    try {
+      const res = await launchOrAttachAgent({
+        agentId: "00000000-0000-4000-8000-000000000004",
+        cliKind: "cursor",
+        cwd: "/tmp",
+        socketDir: deploymentDir,
+        env: {
+          AGENT_LAUNCHER_SOCKET: controlSocket,
+          DC_DEPLOYMENT_DIR: deploymentDir,
+        },
+      })
+      expect(res.kind).toBe("failed")
+      if (res.kind === "failed") expect(res.reason).toBe("remote launch failed")
+      expect(localFactorySpy).not.toHaveBeenCalled()
+      expect(localStartSpy).not.toHaveBeenCalled()
+    } finally {
+      localFactorySpy.mockRestore()
+    }
   })
 
   it("child prompt surface uses AGENT_CHILD_BASE_URL, not loopback", () => {
