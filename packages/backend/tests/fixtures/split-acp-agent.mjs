@@ -9,22 +9,29 @@ const sessionId = randomUUID()
 const agentId = process.env.DRIVE_CODING_AGENT_ID
 const lines = createInterface({ input: process.stdin })
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+let checkpoint = "ACP request"
 
 async function checkMcp(servers) {
+  checkpoint = "injected MCP server"
   const server = servers.find(({ name }) => name === "drive-coding")
   assert(server)
+  checkpoint = "child BE base URL"
   assert.equal(new URL(server.url).origin, process.env.DRIVE_CODING_BASE)
   assert.equal(process.env.DC_BASE, process.env.DRIVE_CODING_BASE)
+  checkpoint = "scoped child environment"
   assert(process.env.DC_TOKEN)
   const headers = Object.fromEntries(server.headers.map(({ name, value }) => [name, value]))
   const client = new Client({ name: "split-acp-fixture", version: "1" })
+  checkpoint = "MCP transport connection"
   await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
     requestInit: { headers },
   }))
   try {
+    checkpoint = "MCP identity response"
     const response = await client.callTool({ name: "session_whoami" })
-    assert.equal(response.isError, undefined)
+    assert(!response.isError)
     assert.equal(JSON.parse(response.content[0].text).agent, agentId)
+    checkpoint = "fixture proof file"
     await writeFile(`/shared/acp/${agentId}.fixture.json`, JSON.stringify({
       home: process.env.HOME,
       uid: process.getuid(),
@@ -59,6 +66,6 @@ for await (const line of lines) {
       send({ id, result: {} })
     }
   } catch {
-    send({ id, error: { code: -32603, message: "split fixture acceptance assertion failed" } })
+    send({ id, error: { code: -32603, message: `split fixture failed at ${checkpoint}` } })
   }
 }

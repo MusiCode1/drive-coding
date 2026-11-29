@@ -16,11 +16,13 @@ RUN groupadd --gid 1000 dc \
 
 WORKDIR /opt/drive-coding
 ENV PATH=/opt/drive-coding/.runtime/bin:/usr/local/bin:/usr/bin:/bin
-COPY source/ ./
 COPY bun .runtime/bin/bun
-RUN bun install --frozen-lockfile --backend hardlink \
-  && chmod -R go-w /opt/drive-coding \
-  && install -m 0644 deploy/container/agent-runtime/split-systemd/*.service /etc/systemd/system/ \
+COPY manifests/ ./
+RUN bun install --frozen-lockfile --production --backend hardlink \
+  && rm -rf /root/.bun/install/cache \
+  && chmod -R go-w /opt/drive-coding
+COPY source/ ./
+RUN install -m 0644 deploy/container/agent-runtime/split-systemd/*.service /etc/systemd/system/ \
   && install -m 0644 deploy/container/agent-runtime/split-systemd/*.socket /etc/systemd/system/ \
   && install -m 0644 deploy/container/agent-runtime/split-systemd/dc-launcher-tmpfiles.conf /etc/tmpfiles.d/ \
   && systemctl enable dc-launcher.service dc-agent-ctl.socket

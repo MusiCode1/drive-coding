@@ -29,8 +29,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir "${context}/source"
-git archive HEAD | tar -x -C "${context}/source"
+mkdir "${context}/source" "${context}/manifests"
+git -c tar.umask=0022 archive HEAD | tar -x -C "${context}/source"
+git -c tar.umask=0022 archive HEAD package.json bun.lock bunfig.toml vendor 'packages/*/package.json' |
+  tar -x -C "${context}/manifests"
 cp -- "$(command -v bun)" "${context}/bun"
 docker build -f "${deploy}/Containerfile.split" -t "${DC_SPLIT_IMAGE}" "${context}"
 "${compose[@]}" up -d
