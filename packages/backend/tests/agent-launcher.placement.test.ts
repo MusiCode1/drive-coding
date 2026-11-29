@@ -88,9 +88,9 @@ describe("launcher contract", () => {
     expect(sidecarEntryPath({ AGENT_SIDECAR_ENTRY: "/custom/x.ts" })).toBe("/custom/x.ts")
   })
 
-  it("reports no systemd when there is no runtime dir to reach it through", () => {
+  it("reports no systemd when there is no runtime dir to reach it through", async () => {
     expect(hasSystemdUser({ XDG_RUNTIME_DIR: "" })).toBe(false)
-    expect(stopAgentUnit("whatever", { XDG_RUNTIME_DIR: "" })).toBe(false)
+    expect(await stopAgentUnit("whatever", { XDG_RUNTIME_DIR: "" })).toBe(false)
   })
 
   it("🔴 attaches to a live sidecar instead of starting a second one", async () => {
@@ -159,8 +159,8 @@ describe.skipIf(!hasSystemdUser())("launcher placement (systemd)", () => {
     expect(cgroup).toMatch(/app\.slice\/dc-agent-[0-9a-f-]+\.service$/)
   }, 30000)
 
-  it("stopAgentUnit is the kill half of the split, and is safe on a unit that never ran", () => {
-    expect(stopAgentUnit(randomUUID())).toBe(false)
+  it("stopAgentUnit is the kill half of the split, and is safe on a unit that never ran", async () => {
+    expect(await stopAgentUnit(randomUUID())).toBe(false)
   })
 })
 

@@ -41,7 +41,7 @@ it("pins each production connector site that reads or delivers environment", () 
     "packages/agent-runtime/src/client/agent-launcher.ts": 1,
     "packages/agent-runtime/src/client/launcher-systemd.ts": 1,
     "packages/agent-runtime/src/client/platform/local.ts": 3,
-    "packages/agent-runtime/src/host/bin/agent-sidecar.ts": 1,
+    "packages/agent-runtime/src/host/bin/agent-sidecar.ts": 2,
     "packages/agent-runtime/src/host/sidecar-backend.ts": 3,
     "packages/provider/src/connection/codex-acp-startup.ts": 3,
     "packages/provider/src/connection/connect-in-process.ts": 5,

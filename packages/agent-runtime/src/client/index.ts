@@ -20,6 +20,7 @@ export {
   writeAgentStore,
 } from "./agents-store.js"
 export { decideAfterProbe, type LaunchDecision } from "./launch-decision.js"
+export { isRemoteLauncherEnv, resolveLaunchPorts } from "./launch-ports.js"
 export {
   createPersistentAgentRegistry,
   type PersistentAgentRegistry,

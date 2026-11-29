@@ -103,10 +103,13 @@ export function agentMetaPath(dir: string, agentId: string): string {
 }
 
 /** Write the sidecar's own description. Never throws — best effort by design. */
-export function writeAgentMeta(dir: string, meta: AgentSocketMeta): void {
+export function writeAgentMeta(dir: string, meta: AgentSocketMeta, mode?: number): void {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(agentMetaPath(dir, meta.agentId), `${JSON.stringify(meta, null, 2)}\n`, "utf8")
+    writeFileSync(agentMetaPath(dir, meta.agentId), `${JSON.stringify(meta, null, 2)}\n`, {
+      encoding: "utf8",
+      mode,
+    })
   } catch (err) {
     log.warn({ err, agentId: meta.agentId }, "could not write socket meta")
   }

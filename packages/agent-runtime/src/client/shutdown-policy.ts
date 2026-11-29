@@ -89,7 +89,7 @@ export function askKillAgents(count: number, timeoutMs = 5000): Promise<boolean>
 export async function applyShutdownDisposition(
   agentIds: readonly string[],
   opts: { signal: string; env?: NodeJS.ProcessEnv; isTty?: boolean },
-  stopUnit: (agentId: string) => boolean,
+  stopUnit: (agentId: string) => boolean | Promise<boolean>,
 ): Promise<ShutdownDisposition> {
   if (agentIds.length === 0) return "leave-running"
   let decision = shutdownDisposition(opts)
@@ -97,7 +97,7 @@ export async function applyShutdownDisposition(
     decision = (await askKillAgents(agentIds.length)) ? "kill-all" : "leave-running"
   }
   if (decision === "kill-all") {
-    for (const id of agentIds) stopUnit(id)
+    for (const id of agentIds) await Promise.resolve(stopUnit(id))
   }
   return decision
 }
@@ -113,7 +113,7 @@ export async function applyShutdownDisposition(
 export async function shutdownAgents(
   registry: { list(): string[]; close(agentId: string): Promise<void> },
   ctx: { sig: string },
-  stopUnit: (agentId: string) => boolean,
+  stopUnit: (agentId: string) => boolean | Promise<boolean>,
 ): Promise<void> {
   const live = registry.list()
   await Promise.allSettled(live.map((id) => registry.close(id)))

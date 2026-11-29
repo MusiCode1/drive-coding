@@ -30,7 +30,7 @@ export function createLocalProcessPort(log: ReturnType<typeof createLogger>): Si
           env: { ...env, [SIDECAR_AGENT_ENV]: agentEnvPayload },
         })
         child.unref()
-        return { ok: true, unit: null }
+        return { ok: true, kind: "launched", unit: null }
       }
 
       const unit = agentUnitName(agentId)
@@ -58,7 +58,7 @@ export function createLocalProcessPort(log: ReturnType<typeof createLogger>): Si
         return { ok: false, reason }
       }
       log.info({ agentId, unit }, "sidecar launched as transient unit")
-      return { ok: true, unit }
+      return { ok: true, kind: "launched", unit }
     },
 
     stopUnit(agentId, env) {

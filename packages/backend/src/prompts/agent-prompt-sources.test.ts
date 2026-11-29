@@ -41,7 +41,10 @@ function promptOptsFromAgent(agent: Agent) {
   }
 }
 
-async function invokeSessionSurfaceMcp(agent: Agent): Promise<string> {
+async function invokeSessionSurfaceMcp(
+  agent: Agent,
+  env: NodeJS.ProcessEnv = {},
+): Promise<string> {
   let handler:
     | ((parsed: unknown) => Promise<{ content: Array<{ type: "text"; text: string }> }>)
     | undefined
@@ -58,7 +61,7 @@ async function invokeSessionSurfaceMcp(agent: Agent): Promise<string> {
   )
   registerSessionSurfaceMcpTool(
     {} as McpServer,
-    { urlConfig },
+    { urlConfig, env },
     { callerAgentId: agent.id },
     agent,
     registerArkTool,
@@ -69,6 +72,16 @@ async function invokeSessionSurfaceMcp(agent: Agent): Promise<string> {
 }
 
 describe("surface prompt — three delivery paths", () => {
+  it("session_surface uses child agent base in split mode", async () => {
+    const agent = sampleAgent()
+    const splitEnv = {
+      AGENT_LAUNCHER_SOCKET: "/run/dc/ctl.sock",
+      AGENT_CHILD_BASE_URL: "http://dc-be-reachable.test:18401",
+    }
+    const body = await invokeSessionSurfaceMcp(agent, splitEnv)
+    expect(body).toContain("http://dc-be-reachable.test:18401")
+    expect(body).not.toMatch(/127\.0\.0\.1/)
+  })
   it("HTTP, MCP compose, and orchestrator connect opts share one text (assignment once)", async () => {
     const agent = sampleAgent()
 

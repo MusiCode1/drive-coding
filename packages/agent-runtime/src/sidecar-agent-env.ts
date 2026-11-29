@@ -10,20 +10,25 @@ export function encodeSidecarAgentEnv(env: Record<string, string>): string {
   return Buffer.from(JSON.stringify(env), "utf8").toString("base64")
 }
 
+export function decodeSidecarAgentEnv(encoded: string): Record<string, string> {
+  const bytes = Buffer.from(encoded, "base64")
+  if (bytes.toString("base64") !== encoded) {
+    throw new Error("invalid DC_SIDECAR_AGENT_ENV encoding")
+  }
+  const decoded: unknown = JSON.parse(bytes.toString("utf8"))
+  const payload = agentEnvSchema(decoded)
+  if (payload instanceof type.errors) throw new Error("invalid DC_SIDECAR_AGENT_ENV")
+  return payload
+}
+
 export function consumeSidecarAgentEnv(env: NodeJS.ProcessEnv): Record<string, string> | undefined {
   const encoded = env[SIDECAR_AGENT_ENV]
   if (encoded === undefined) return undefined
   delete env[SIDECAR_AGENT_ENV]
 
-  const bytes = Buffer.from(encoded, "base64")
-  if (bytes.toString("base64") === encoded) {
-    try {
-      const decoded: unknown = JSON.parse(bytes.toString("utf8"))
-      const payload = agentEnvSchema(decoded)
-      if (!(payload instanceof type.errors)) return payload
-    } catch {
-      // Parse errors can quote the input, so use the same fixed diagnostic.
-    }
+  try {
+    return decodeSidecarAgentEnv(encoded)
+  } catch {
+    throw new Error("invalid DC_SIDECAR_AGENT_ENV")
   }
-  throw new Error("invalid DC_SIDECAR_AGENT_ENV")
 }

@@ -1,0 +1,18 @@
+[Unit]
+Description=Drive Coding agent %i
+
+[Service]
+Type=exec
+User=dc
+Group=dc
+SupplementaryGroups=dc-acp
+KillMode=control-group
+Restart=no
+UMask=0117
+LoadCredential=agent-launch:/run/dc-launcher/creds/%i.json
+ExecStart=/opt/drive-coding/.runtime/bin/bun /opt/drive-coding/packages/agent-runtime/src/host/bin/agent-sidecar.ts %i
+Environment=HOME=/home/dc
+Environment=XDG_CONFIG_HOME=/home/dc/.config
+Environment=XDG_RUNTIME_DIR=/run/dc-session
+Environment=PATH=/opt/drive-coding/.runtime/bin:/home/dc/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=DC_DEPLOYMENT_DIR=/shared/acp

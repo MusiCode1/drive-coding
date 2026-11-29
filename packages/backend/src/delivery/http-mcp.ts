@@ -45,7 +45,9 @@ import { parseCreateAgentBody } from "./create-agent-input.js"
 import { registerAgentDocsMcp } from "./docs-mcp.js"
 import { senderFromRecord } from "./drive-message-source.js"
 import { registerMcpWriteTools } from "./mcp-write-tools.js"
-import { defaultPublicUrl, loopbackBaseUrl, type UrlConfig } from "./public-url.js"
+import { resolveChildAgentBaseUrl } from "../child-agent-base.js"
+import { splitChildBaseUrl } from "../split-child-url.js"
+import { defaultPublicUrl, type UrlConfig } from "./public-url.js"
 import { registerSessionMemoryMcpTools } from "./session-memory-mcp-tools.js"
 import { applySessionOpenCreateFields } from "./session-open-body.js"
 import { withSessionOpenRollback } from "./session-open-rollback.js"
@@ -241,7 +243,10 @@ function createSessionBusMcpServer(
       const input = raw as typeof AgentOpenInput.infer
       const explicit = input.publicUrl ?? input.base
       const chatBase = (explicit ?? defaultPublicUrl(deps.urlConfig)).replace(/\/$/, "")
-      const childBase = (explicit ?? loopbackBaseUrl(deps.urlConfig)).replace(/\/$/, "")
+      const childBase = (splitChildBaseUrl(deps.env) ?? explicit ?? resolveChildAgentBaseUrl(deps.urlConfig, deps.env)).replace(
+        /\/$/,
+        "",
+      )
       const env: Record<string, string> = { ...(input.env ?? {}) }
       env.DRIVE_CODING_BASE = childBase
       env.DC_BASE = childBase

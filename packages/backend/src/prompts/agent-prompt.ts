@@ -10,7 +10,8 @@ import {
   buildSurfacePrompt,
   type SurfaceRuntimeInfo,
 } from "./surface/index.js"
-import { defaultPublicUrl, loopbackBaseUrl, type UrlConfig } from "../delivery/public-url.js"
+import { resolveChildAgentBaseUrl } from "../child-agent-base.js"
+import { defaultPublicUrl, type UrlConfig } from "../delivery/public-url.js"
 
 function stripTrailingSlash(url: string): string {
   return url.replace(/\/$/, "")
@@ -36,8 +37,9 @@ export function buildAgentPromptText(
     sessionFields?: Readonly<Record<string, string>>
   },
   urlConfig: UrlConfig,
+  env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const base = stripTrailingSlash(loopbackBaseUrl(urlConfig))
+  const base = stripTrailingSlash(resolveChildAgentBaseUrl(urlConfig, env))
   const publicBaseUrl =
     urlConfig.publicBaseUrl !== undefined && urlConfig.publicBaseUrl.length > 0
       ? stripTrailingSlash(defaultPublicUrl(urlConfig))

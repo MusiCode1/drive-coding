@@ -8,6 +8,7 @@ import { createLogger } from "@drive-coding/core/log"
 import { encodeSidecarAgentEnv, SIDECAR_LAUNCH_ENV_LIMIT } from "../sidecar-agent-env.js"
 import { agentSocketPath, type SocketProbe } from "../sockets/agent-sockets.js"
 import { decideAfterProbe } from "./launch-decision.js"
+import { isRemoteLauncherEnv, resolveLaunchPorts } from "./launch-ports.js"
 import { agentUnitName, FORWARDED_ENV, hasSystemdUser } from "./launcher-systemd.js"
 import { createLocalProcessPort, localProbePort } from "./platform/local.js"
 import type { SidecarProbePort, SidecarProcessPort } from "./platform/ports.js"
@@ -79,21 +80,25 @@ function buildSidecarArgv(opts: LaunchOpts, socket: string): string[] {
  */
 export async function launchOrAttachAgent(
   opts: LaunchOpts,
-  ports: LaunchPlatformPorts = defaultLaunchPorts,
+  ports?: LaunchPlatformPorts,
 ): Promise<LaunchResult> {
   const env = opts.env ?? process.env
+  const activePorts = ports ?? resolveLaunchPorts(env)
   const socket = agentSocketPath(opts.socketDir, opts.agentId)
+  const remote = isRemoteLauncherEnv(env)
 
-  const probe = await ports.probe.probe(socket)
-  const decision = decideAfterProbe(probe, opts.intent)
+  if (!remote) {
+    const probe = await activePorts.probe.probe(socket)
+    const decision = decideAfterProbe(probe, opts.intent)
 
-  if (decision.action === "attached") {
-    log.info({ agentId: opts.agentId, socket }, "attaching to running sidecar")
-    return { kind: "attached", socket, probe: decision.probe }
-  }
-  if (decision.action === "gone") return { kind: "gone", socket }
-  if (decision.action === "failed") {
-    return { kind: "failed", socket, reason: decision.reason }
+    if (decision.action === "attached") {
+      log.info({ agentId: opts.agentId, socket }, "attaching to running sidecar")
+      return { kind: "attached", socket, probe: decision.probe }
+    }
+    if (decision.action === "gone") return { kind: "gone", socket }
+    if (decision.action === "failed") {
+      return { kind: "failed", socket, reason: decision.reason }
+    }
   }
 
   const payload = opts.agentEnv === undefined ? undefined : encodeSidecarAgentEnv(opts.agentEnv)
@@ -104,24 +109,36 @@ export async function launchOrAttachAgent(
   const argv = buildSidecarArgv(opts, socket)
   const interpreter = process.execPath
 
-  const started = ports.process.start({
-    agentId: opts.agentId,
-    interpreter,
-    argv,
-    env,
-    agentEnvPayload: payload,
-  })
+  const started = await Promise.resolve(
+    activePorts.process.start({
+      agentId: opts.agentId,
+      interpreter,
+      argv,
+      env,
+      agentEnvPayload: payload,
+      intent: opts.intent,
+    }),
+  )
   if (!started.ok) {
     return { kind: "failed", socket, reason: started.reason }
   }
+  if (started.kind === "attached") {
+    const probe = await activePorts.probe.probe(socket)
+    if (probe.state === "alive") {
+      return { kind: "attached", socket, probe }
+    }
+    return { kind: "failed", socket, reason: "attach without live socket" }
+  }
+  if (started.kind === "gone") return { kind: "gone", socket }
   return { kind: "launched", socket, unit: started.unit }
 }
 
 /** End an agent for good — delegates to the process port (systemd unit stop today). */
-export function stopAgentUnit(
+export async function stopAgentUnit(
   agentId: string,
   env: NodeJS.ProcessEnv = process.env,
-  ports: LaunchPlatformPorts = defaultLaunchPorts,
-): boolean {
-  return ports.process.stopUnit(agentId, env)
+  ports?: LaunchPlatformPorts,
+): Promise<boolean> {
+  const activePorts = ports ?? resolveLaunchPorts(env)
+  return Promise.resolve(activePorts.process.stopUnit(agentId, env))
 }

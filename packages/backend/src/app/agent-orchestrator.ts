@@ -18,7 +18,6 @@
  *     bridgePort תמיד 0, אז if(0) לעולם לא ייכנס — שינוי = שינוי התנהגות
  */
 
-import { stopAgentUnit } from "@drive-coding/agent-runtime/client"
 import type {
   Agent,
   AgentRegistry,
@@ -31,19 +30,13 @@ import { describeCrash } from "@drive-coding/provider/spawn"
 import type { ConnectionRegistry } from "../acp/connection-registry.js"
 import { buildAgentIdentityEnv } from "../agent-identity.js"
 import { clearGrantsFor, markClosing } from "../agent-scope.js"
-import { loopbackBaseUrl, type UrlConfig } from "../delivery/public-url.js"
+import { buildChildBaseEnvFromConfig, type UrlConfig } from "../child-agent-base.js"
 import { buildOpencodeConfigContent } from "../plugin-config.js"
 import { AUDIO_FRIENDLY_PROMPT, buildAgentPromptText } from "../prompts/index.js"
 import { type CloseAllResult, closeAllAgents } from "./close-all-agents.js"
+import { closeAndStopRuntimeAgent } from "./stop-runtime-agent.js"
 
-/** Loopback BASE env every child gets (never PUBLIC_BASE_URL). */
-export function buildChildBaseEnv(urlConfig: UrlConfig): Record<string, string> {
-  const base = loopbackBaseUrl(urlConfig).replace(/\/$/, "")
-  return {
-    DRIVE_CODING_BASE: base,
-    DC_BASE: base,
-  }
-}
+export { buildChildBaseEnvFromConfig as buildChildBaseEnv }
 
 const log = createLogger("backend.orchestrator")
 
@@ -206,7 +199,7 @@ export function createAgentOrchestrator(deps: {
       const childEnv = {
         ...input.env,
         ...identityEnv,
-        ...buildChildBaseEnv(urlConfig),
+        ...buildChildBaseEnvFromConfig(urlConfig),
       }
 
       try {
@@ -285,8 +278,7 @@ export function createAgentOrchestrator(deps: {
       // sidecar — deliberately, so the backend's own shutdown cannot take agents
       // down with it. Ending an agent for good therefore has to stop its unit
       // too, or a DELETE would leave a sidecar running with nobody to talk to.
-      await deps.connectionRegistry.close(id)
-      stopAgentUnit(id)
+      await closeAndStopRuntimeAgent(deps.connectionRegistry, id)
 
       try {
         await deps.registry.delete(id)

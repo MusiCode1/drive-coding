@@ -11,11 +11,18 @@ export type SidecarStartInput = {
   env: NodeJS.ProcessEnv
   /** Base64 envelope for `DC_SIDECAR_AGENT_ENV`, if any. */
   agentEnvPayload: string | undefined
+  intent?: "attachOnly"
 }
 
-export type SidecarStartResult = { ok: true; unit: string | null } | { ok: false; reason: string }
+export type SidecarStartResult =
+  | { ok: true; kind: "launched"; unit: string | null }
+  | { ok: true; kind: "attached" }
+  | { ok: true; kind: "gone" }
+  | { ok: false; reason: string }
+
+export type SidecarStartMaybeAsync = SidecarStartResult | Promise<SidecarStartResult>
 
 export type SidecarProcessPort = {
-  start(input: SidecarStartInput): SidecarStartResult
-  stopUnit(agentId: string, env: NodeJS.ProcessEnv): boolean
+  start(input: SidecarStartInput): SidecarStartMaybeAsync
+  stopUnit(agentId: string, env: NodeJS.ProcessEnv): boolean | Promise<boolean>
 }

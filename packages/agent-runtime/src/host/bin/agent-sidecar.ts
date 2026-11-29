@@ -40,6 +40,7 @@
  * this is an order, not a verdict.
  */
 
+import { chmodSync } from "node:fs"
 import { dirname } from "node:path"
 import { listenUnix } from "@drive-coding/acp-wire/node"
 import { createLogger, initLogger, parseEnvConfig } from "@drive-coding/core/log"
@@ -51,13 +52,20 @@ import {
   lineSplitter,
   type SidecarMode,
 } from "../sidecar-backend.js"
+import { parseSidecarFromCredential } from "../sidecar-launch.js"
 
-const agentEnv = import.meta.main ? consumeSidecarAgentEnv(process.env) : undefined
+function launchArgsFromArgv(argv: readonly string[]): Args {
+  const sole = argv[0]
+  if (argv.length === 1 && sole !== undefined && !sole.startsWith("-")) {
+    return parseSidecarFromCredential(sole, process.env)
+  }
+  return parseSidecarArgs(argv)
+}
 
 initLogger(parseEnvConfig())
 const log = createLogger("sidecar")
 
-type Args = {
+export type Args = {
   agentId: string
   cliKind: string
   cwd: string
@@ -65,6 +73,8 @@ type Args = {
   modelOverride: string | null
   mode: SidecarMode | undefined
   agentEnv?: Record<string, string>
+  forwardedEnv?: Record<string, string>
+  sharedSocket?: boolean
 }
 
 /** Minimal `--key value` parsing — no dependency, and the caller is our launcher. */
@@ -89,6 +99,7 @@ export function parseSidecarArgs(argv: readonly string[]): Args {
 }
 
 export async function runSidecar(args: Args): Promise<void> {
+  if (args.forwardedEnv !== undefined) Object.assign(process.env, args.forwardedEnv)
   const mode = args.mode ?? defaultModeFor(args.cliKind)
   const backend = await createBackend({
     cliKind: args.cliKind,
@@ -101,19 +112,24 @@ export async function runSidecar(args: Args): Promise<void> {
   log.info({ agentId: args.agentId, cliKind: args.cliKind, mode }, "backend ready")
 
   const handle = await listenUnix(args.socket)
+  if (args.sharedSocket) chmodSync(args.socket, 0o660)
   const startedAt = new Date().toISOString()
 
   // Describe ourselves next to the socket, so the directory can be read without
   // the backend's registry snapshot. A backend that lost our row can rebuild it
   // from here instead of leaving us running and unreachable.
   const socketDir = dirname(args.socket)
-  writeAgentMeta(socketDir, {
-    agentId: args.agentId,
-    cliKind: args.cliKind,
-    cwd: args.cwd,
-    pid: process.pid,
-    startedAt,
-  })
+  writeAgentMeta(
+    socketDir,
+    {
+      agentId: args.agentId,
+      cliKind: args.cliKind,
+      cwd: args.cwd,
+      pid: process.pid,
+      startedAt,
+    },
+    args.sharedSocket ? 0o640 : undefined,
+  )
   // 🔴 Two pids, and they are not interchangeable. `pid` is this process — the
   // one that owns the socket and matches the systemd unit's MainPID, and the
   // one a caller means when it says "the agent's process". `cliPid` is the CLI
@@ -185,7 +201,10 @@ export async function runSidecar(args: Args): Promise<void> {
 
 // import.meta.main is false when the module is imported by a test.
 if (import.meta.main) {
-  runSidecar({ ...parseSidecarArgs(process.argv.slice(2)), agentEnv }).catch((err: unknown) => {
+  const argv = process.argv.slice(2)
+  const args = launchArgsFromArgv(argv)
+  const envFromProcess = consumeSidecarAgentEnv(process.env)
+  runSidecar({ ...args, agentEnv: args.agentEnv ?? envFromProcess }).catch((err: unknown) => {
     log.error({ err }, "sidecar failed to start")
     process.exit(1)
   })

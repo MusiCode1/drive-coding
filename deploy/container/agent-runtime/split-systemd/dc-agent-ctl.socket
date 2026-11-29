@@ -1,0 +1,8 @@
+[Socket]
+ListenStream=/run/dc-agent-helper/ctl.sock
+Accept=yes
+SocketMode=0660
+SocketGroup=dc-launcher
+
+[Install]
+WantedBy=sockets.target

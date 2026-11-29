@@ -333,3 +333,24 @@ cd "${SRC}/deploy/container/agent-runtime" && source ./compose-project.sh && doc
 [מדריך הבדיקות](TESTING.md) כולל תהליכי דמה, בדיקת החלפת release וחזרה,
 והסבר על סקריפטי האימות ל-Docker ול-Podman. הריצו בדיקות אלה על התקנה
 נפרדת מזו שמריצה את הסוכנים שלכם.
+
+## בדיקת פריסה מפוצלת
+
+הבדיקה מפעילה backend ומשגר סוכנים בקונטיינרים נפרדים. התהליכים רצים
+בשלוש זהויות Linux. יחידות הסוכנים נמצאות תחת מנהל המערכת ונשארות פעילות
+בעת אתחול המשגר. שקע השליטה ושקעי ACP נשמרים ב־volumes נפרדים.
+
+לאחר התקנת תלויות וקומיט של הגרסה לבדיקה, הריצו משורש הריפו:
+
+```bash
+bash deploy/container/agent-runtime/split-acceptance-harness.sh --docker
+```
+
+נדרשים Docker עם cgroup v2 ו־writable-cgroups, תוסף Compose ו־Bun.
+הסקריפט בונה תמונה מארכיון הקומיט, מפעיל פרויקט Compose זמני ופותח שני
+סשני ACP עם סוכן דמה. הוא מנקה את הפרויקט וה־volumes שלו בסיום.
+
+`AGENT_LAUNCHER_SOCKET` בוחר במצב מפוצל. במצב הזה ה־backend דורש
+`AGENT_CHILD_BASE_URL` הנגיש מקונטיינר הסוכנים, ו־`DC_DEPLOYMENT_DIR`
+מצביע על ספריית ACP המשותפת. תצורת הבדיקה מציבה את `AGENTS_STORE_FILE`
+ב־volume פרטי של ה־backend.
