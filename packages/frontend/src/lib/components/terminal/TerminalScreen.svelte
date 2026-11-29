@@ -85,10 +85,16 @@ $effect(() => {
         {t("terminal.page.openShell")}
       </button>
     </div>
-  {:else if vm.phase === "error" || vm.phase === "auth-expired"}
+  {:else if vm.phase === "error" || vm.phase === "auth-expired" || vm.phase === "busy-timeout"}
     <div class="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
       <p class="text-[14px]" style="color:var(--recording)">
-        {vm.phase === "auth-expired" ? t("terminal.page.authExpired") : vm.error ?? t("terminal.page.error")}
+        {#if vm.phase === "auth-expired"}
+          {t("terminal.page.authExpired")}
+        {:else if vm.phase === "busy-timeout"}
+          {t("terminal.page.busy")}
+        {:else}
+          {vm.error ?? t("terminal.page.error")}
+        {/if}
       </p>
       <button
         type="button"

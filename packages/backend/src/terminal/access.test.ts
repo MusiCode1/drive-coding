@@ -98,10 +98,20 @@ describe("terminal access JWT", () => {
     const upgrade = (token: string) =>
       verify.verifyWs({ "Cf-Access-Jwt-Assertion": token }, "https://app.example")
 
-    expect(await upgrade(await expired.sign(trusted.privateKey))).toMatchObject({ status: 401 })
+    expect(await upgrade(await expired.sign(trusted.privateKey))).toMatchObject({
+      status: 401,
+      message: "token expired",
+    })
     expect(await upgrade(await sign(unrelated.privateKey))).toMatchObject({ status: 401 })
     expect(await upgrade(await sign(trusted.privateKey, { email: "other@test" }))).toMatchObject({
       status: 403,
     })
+    const withoutEmail = await new SignJWT({ sub: "user@test" })
+      .setProtectedHeader({ alg: "RS256", kid: "t1" })
+      .setIssuer("https://team.cloudflareaccess.com")
+      .setAudience("aud-test")
+      .setExpirationTime("2h")
+      .sign(trusted.privateKey)
+    expect(await upgrade(withoutEmail)).toMatchObject({ status: 401, message: "missing identity" })
   })
 })

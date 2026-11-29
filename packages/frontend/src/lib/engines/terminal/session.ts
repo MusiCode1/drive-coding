@@ -18,7 +18,7 @@ export type TerminalSessionCallbacks = {
   onRetry?(busy: boolean): void
   onEnded(): void
   onAuthExpired(): void
-  onTransportError(message: string): void
+  onTransportError(message: string, closeCode?: number): void
 }
 
 type WsFactory = (url: string) => WebSocket
@@ -69,7 +69,7 @@ export function createTerminalSessionEngine(deps: {
   function scheduleRetry(code: number): void {
     if (stopped) return
     if (retries >= MAX_RETRIES) {
-      deps.callbacks.onTransportError(`ws closed (${code})`)
+      deps.callbacks.onTransportError(`ws closed (${code})`, code)
       return
     }
     retries += 1

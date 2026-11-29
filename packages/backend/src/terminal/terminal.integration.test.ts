@@ -19,26 +19,33 @@ import { createTerminalRegistry } from "./registry.js"
 
 const linuxBun = terminalRuntimeAvailable()
 
-function readTerminal(ws: WebSocket) {
+function readTerminal(ws: WebSocket, acknowledge = (bytes: number) => sendAck(ws, bytes)) {
   let output = ""
+  const contains = (marker: string) =>
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: Remove ANSI CSI from the real PTY stream.
+    output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").includes(marker)
   const listeners = new Set<() => void>()
   ws.on("message", (data) => {
     const chunk = String(data)
     output += chunk
-    ws.send(JSON.stringify({ type: "ack", bytes: Buffer.byteLength(chunk) }))
+    acknowledge(Array.isArray(data) ? Buffer.concat(data).length : data.byteLength)
     for (const listener of listeners) listener()
   })
   return {
     write: (data: string) => ws.send(JSON.stringify({ type: "input", data })),
     async waitFor(marker: string): Promise<void> {
-      if (output.includes(marker)) return
+      if (contains(marker)) return
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           listeners.delete(listener)
-          reject(new Error(`PTY output did not contain ${marker}: ${JSON.stringify(output)}`))
+          reject(
+            new Error(
+              `PTY output did not contain ${marker}: ${JSON.stringify(output.slice(-1000))}`,
+            ),
+          )
         }, 3000)
         const listener = () => {
-          if (!output.includes(marker)) return
+          if (!contains(marker)) return
           clearTimeout(timer)
           listeners.delete(listener)
           resolve()
@@ -49,12 +56,21 @@ function readTerminal(ws: WebSocket) {
   }
 }
 
+function sendAck(ws: WebSocket, bytes: number): void {
+  ws.send(JSON.stringify({ type: "ack", bytes }))
+}
+
 describe.skipIf(!linuxBun)("real Bun PTY and tmux", () => {
   it("keeps one shell through busy clients, disconnect, reconnect, Ctrl+C and explicit end", async () => {
     const root = mkdtempSync(join(tmpdir(), "dc-term-pty-"))
     const cwd = join(root, "workspace")
     mkdirSync(cwd)
-    const env = { ...process.env, DC_DEPLOYMENT_DIR: join(root, "deploy") }
+    const env = {
+      ...process.env,
+      DC_DEPLOYMENT_DIR: join(root, "deploy"),
+      HOME: root,
+      SHELL: "/bin/bash",
+    }
     const origin = "https://app.example"
     const config = {
       terminal: {
@@ -118,12 +134,19 @@ describe.skipIf(!linuxBun)("real Bun PTY and tmux", () => {
       await first.waitFor("STARTED")
       first.write("printf 'CWD=%s\\n' \"$PWD\"\r")
       await first.waitFor(`CWD=${realpathSync(cwd)}`)
+      ws.send(JSON.stringify({ type: "resize", cols: 103, rows: 37 }))
+      first.write(
+        "for i in {1..8}; do stty size; sleep 0.15; done; printf '%s%s\\n' SIZE CHECKED\r",
+      )
+      await first.waitFor("SIZECHECKED")
+      await first.waitFor("36 103")
 
       const busy = connect()
       expect((await once(busy, "close"))[0]).toBe(4409)
       first.write("printf '%s%s\\n' FORE GROUND; sleep 30\r")
       await first.waitFor("FOREGROUND")
       first.write("\u0003")
+      await first.waitFor("^C")
       first.write("printf '%s%s\\n' INTERRUPT ED\r")
       await first.waitFor("INTERRUPTED")
 
@@ -133,8 +156,26 @@ describe.skipIf(!linuxBun)("real Bun PTY and tmux", () => {
       ws.close()
       await closed
       const reconnected = connect()
-      const next = readTerminal(reconnected)
+      let heldBytes: number | undefined
+      const next = readTerminal(reconnected, (bytes) => {
+        if (heldBytes === undefined) sendAck(reconnected, bytes)
+        else heldBytes += bytes
+      })
       await next.waitFor("STILLALIVE")
+
+      // A paused renderer must catch up on the same socket after a redraw.
+      heldBytes = 0
+      next.write(
+        "timeout 1 yes fixture-wide-terminal-output-for-the-slow-renderer; printf '%s%s\\n' BURST DONE\r",
+      )
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      const bytes = heldBytes
+      heldBytes = undefined
+      expect(bytes).toBeGreaterThan(0)
+      sendAck(reconnected, bytes)
+      await next.waitFor("\x18\x1bc")
+      await next.waitFor("BURSTDONE")
+      expect(reconnected.readyState).toBe(WebSocket.OPEN)
 
       const ended = once(reconnected, "close")
       expect(terminal.end(result.id, "user@test")).toBe(true)

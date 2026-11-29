@@ -4,6 +4,7 @@ import {
   createLocalJWKSet,
   createRemoteJWKSet,
   customFetch,
+  errors,
   type JSONWebKeySet,
   jwtVerify,
 } from "jose"
@@ -150,29 +151,23 @@ export function createTerminalAccessVerifier(
     if (!jwt) return { status: 401, message: "missing access token" }
     if (!keyResolver) return { status: 403, message: "jwks unavailable" }
     try {
-      const { payload, protectedHeader } = await jwtVerify(jwt, keyResolver, {
+      const { payload } = await jwtVerify(jwt, keyResolver, {
         issuer: `https://${team}`,
         audience,
         algorithms: ["RS256"],
       })
-      if (protectedHeader.alg !== "RS256") {
-        return { status: 401, message: "invalid token" }
-      }
       const exp = payload.exp
       if (typeof exp !== "number" || !Number.isFinite(exp)) {
         return { status: 401, message: "missing exp" }
       }
       const email = typeof payload.email === "string" ? payload.email : undefined
-      const sub = typeof payload.sub === "string" ? payload.sub : undefined
-      const identity = email ?? sub
-      if (!identity) return { status: 401, message: "missing identity" }
-      if (!allowedUsers.includes(identity)) {
+      if (!email) return { status: 401, message: "missing identity" }
+      if (!allowedUsers.includes(email)) {
         return { status: 403, message: "user not allowed" }
       }
-      return { email: identity, expiresAt: exp * 1000 }
+      return { email, expiresAt: exp * 1000 }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "invalid token"
-      if (msg.toLowerCase().includes("expired")) return { status: 401, message: "token expired" }
+      if (e instanceof errors.JWTExpired) return { status: 401, message: "token expired" }
       return { status: 401, message: "invalid token" }
     }
   }

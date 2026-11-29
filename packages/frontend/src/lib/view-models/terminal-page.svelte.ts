@@ -11,6 +11,7 @@ import {
 } from "$lib/adapters/terminal-api"
 import {
   createTerminalSessionEngine,
+  TERMINAL_WS_BUSY,
   type TerminalSessionHandle,
 } from "$lib/engines/terminal/session"
 
@@ -19,6 +20,7 @@ export type TerminalPagePhase =
   | "available"
   | "connecting"
   | "busy"
+  | "busy-timeout"
   | "attached"
   | "ended"
   | "error"
@@ -110,8 +112,8 @@ export class TerminalPageVM {
           this.#engine?.disconnect()
           this.#engine = null
         },
-        onTransportError: (message) => {
-          this.#fail(message)
+        onTransportError: (message, closeCode) => {
+          this.#fail(message, closeCode === TERMINAL_WS_BUSY ? "busy-timeout" : "error")
         },
       },
     })
@@ -154,11 +156,11 @@ export class TerminalPageVM {
     this.#mountEl = null
   }
 
-  #fail(error: unknown): void {
+  #fail(error: unknown, phase: "error" | "busy-timeout" = "error"): void {
     if (this.#lifetime.signal.aborted) return
     this.#engine?.disconnect()
     this.#engine = null
-    this.phase = "error"
+    this.phase = phase
     this.error = error instanceof Error ? error.message : String(error)
   }
 }

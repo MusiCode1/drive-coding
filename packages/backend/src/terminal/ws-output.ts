@@ -5,10 +5,18 @@ export class TerminalOutput {
   #queuedBytes = 0
   #inFlightBytes = 0
 
+  get queuedBytes(): number {
+    return this.#queuedBytes
+  }
+
   enqueue(data: Uint8Array): boolean {
     if (data.byteLength === 0) return true
     if (this.#queuedBytes + data.byteLength > TERMINAL_MAX_QUEUED_BYTES) return false
-    this.#queue.push(Uint8Array.from(data))
+    for (let offset = 0; offset < data.byteLength; offset += TERMINAL_OUTPUT_WINDOW_BYTES) {
+      this.#queue.push(
+        Uint8Array.from(data.subarray(offset, offset + TERMINAL_OUTPUT_WINDOW_BYTES)),
+      )
+    }
     this.#queuedBytes += data.byteLength
     return true
   }

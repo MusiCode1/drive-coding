@@ -115,7 +115,7 @@ describe("terminal-session engine", () => {
     await engine.mount(fakeHost())
     await vi.advanceTimersByTimeAsync(60_000)
     expect(wsFactory).toHaveBeenCalledTimes(31)
-    expect(onTransportError).toHaveBeenCalledTimes(1)
+    expect(onTransportError).toHaveBeenCalledExactlyOnceWith("ws closed (4409)", TERMINAL_WS_BUSY)
     engine.disconnect()
   })
 

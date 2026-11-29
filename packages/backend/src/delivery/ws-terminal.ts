@@ -5,6 +5,8 @@ import { WebSocket } from "ws"
 import type { TerminalAccessVerifier, TerminalAuthOk } from "../terminal/access.js"
 import {
   TERMINAL_LIVENESS_MS,
+  TERMINAL_MAX_CONTROL_BYTES,
+  TERMINAL_PAUSE_OUTPUT_AT_BYTES,
   TERMINAL_PING_INTERVAL_MS,
   TERMINAL_WS_AUTH_EXPIRED,
   TERMINAL_WS_ENDED,
@@ -22,7 +24,7 @@ type ActiveClient = {
   terminalId: string
   lastLivenessAt: number
   lastBuffered: number
-  attachProc: { kill: (code?: number) => void } | null
+  attachProc: ReturnType<typeof Bun.spawn> | null
   bunTerminal: InstanceType<typeof Bun.Terminal> | null
   pingTimer: ReturnType<typeof setInterval>
   expTimer: ReturnType<typeof setTimeout> | null
@@ -73,7 +75,8 @@ export function createTerminalWsHandler(deps: {
     client.lastBuffered = buf
   }
 
-  function flushOutbound({ output, ws }: ActiveClient): void {
+  function flushOutbound(client: ActiveClient): void {
+    const { output, ws } = client
     if (ws.readyState !== WebSocket.OPEN) return
     output.flush(
       () => ws.bufferedAmount,
@@ -84,13 +87,21 @@ export function createTerminalWsHandler(deps: {
     )
   }
 
+  function closeDisplay(client: ActiveClient): void {
+    const terminal = client.bunTerminal
+    const proc = client.attachProc
+    client.bunTerminal = null
+    client.attachProc = null
+    terminal?.close()
+    proc?.kill()
+  }
+
   function detachClient(client: ActiveClient): void {
     if (active.get(client.terminalId) !== client) return
     active.delete(client.terminalId)
     clearInterval(client.pingTimer)
     if (client.expTimer) clearTimeout(client.expTimer)
-    client.bunTerminal?.close()
-    client.attachProc?.kill()
+    closeDisplay(client)
   }
 
   async function authenticateUpgrade(
@@ -152,11 +163,13 @@ export function createTerminalWsHandler(deps: {
           ws.terminate()
           return
         }
-        flushOutbound(e)
+        flushAndRestoreDisplay()
         ws.ping()
       }, TERMINAL_PING_INTERVAL_MS),
     }
     client.pingTimer.unref?.()
+    const previous = active.get(terminalId)
+    if (previous) detachClient(previous)
     active.set(terminalId, client)
     ws.on("close", () => detachClient(client))
     ws.on("error", () => detachClient(client))
@@ -174,45 +187,75 @@ export function createTerminalWsHandler(deps: {
     scheduleExpiry()
     if (active.get(terminalId) !== client) return
 
-    try {
-      client.bunTerminal = new Bun.Terminal({
-        cols: 80,
-        rows: 24,
-        data(_terminal, data) {
-          if (active.get(terminalId) !== client || ws.readyState !== WebSocket.OPEN) return
-          markLiveness(client, ws)
-          if (!client.output.enqueue(data)) {
-            detachClient(client)
-            ws.close(1013, "terminal output queue limit")
-            return
-          }
-          flushOutbound(client)
-        },
-        drain() {
-          if (active.get(terminalId) === client) flushOutbound(client)
-        },
-      })
-      const terminal = client.bunTerminal
-      const attachProc = Bun.spawn(tmuxAttachCmd(socketPath, session), {
-        terminal,
-        env: buildMinimalShellEnv(deps.env, rec.cwd),
-        cwd: rec.cwd,
-      })
-      client.attachProc = attachProc
-      void attachProc.exited.then(() => {
-        if (active.get(terminalId) !== client) return
-        const ended =
-          !deps.terminal.assertOwner(terminalId, auth.email) || !tmuxHasSession(socketPath, session)
+    let cols = 80
+    let rows = 24
+    let pendingInput = ""
+    let pendingInputBytes = 0
+    const shellEnv = buildMinimalShellEnv(deps.env, rec.cwd)
+    const attachCommand = tmuxAttachCmd(socketPath, session)
+
+    function startDisplay(): void {
+      try {
+        const terminal = new Bun.Terminal({
+          cols,
+          rows,
+          data(source, data) {
+            if (
+              client.bunTerminal !== source ||
+              active.get(terminalId) !== client ||
+              ws.readyState !== WebSocket.OPEN
+            )
+              return
+            markLiveness(client, ws)
+            const enqueued = client.output.enqueue(data)
+            flushOutbound(client)
+            if (!enqueued || client.output.queuedBytes >= TERMINAL_PAUSE_OUTPUT_AT_BYTES) {
+              // A fresh display will redraw the latest tmux screen after the queue drains.
+              // Detaching this renderer leaves the session and its scrollback intact.
+              closeDisplay(client)
+            } else if (pendingInput) {
+              // tmux has initialized the terminal by the time it starts drawing.
+              source.write(pendingInput)
+              pendingInput = ""
+              pendingInputBytes = 0
+            }
+          },
+        })
+        client.bunTerminal = terminal
+        const proc = Bun.spawn(attachCommand, { terminal, env: shellEnv, cwd: rec.cwd })
+        client.attachProc = proc
+        void proc.exited.then(() => {
+          if (client.attachProc !== proc || active.get(terminalId) !== client) return
+          const ended =
+            !deps.terminal.assertOwner(terminalId, auth.email) ||
+            !tmuxHasSession(socketPath, session)
+          detachClient(client)
+          if (ended) ws.close(TERMINAL_WS_ENDED, "ended")
+          else ws.close(1011, "terminal client exited")
+        })
+      } catch (err) {
         detachClient(client)
-        if (ended) ws.close(TERMINAL_WS_ENDED, "ended")
-        else ws.close(1011, "terminal client exited")
-      })
-    } catch (err) {
-      detachClient(client)
-      ws.close(1011, "terminal client could not start")
-      log.warn({ err, terminalId }, "terminal attach failed")
-      return
+        ws.close(1011, "terminal client could not start")
+        log.warn({ err, terminalId }, "terminal attach failed")
+      }
     }
+
+    function flushAndRestoreDisplay(): void {
+      if (ws.readyState !== WebSocket.OPEN || active.get(terminalId) !== client) return
+      flushOutbound(client)
+      if (client.bunTerminal || client.output.queuedBytes > 0) return
+      if (!deps.terminal.assertOwner(terminalId, auth.email)) {
+        detachClient(client)
+        ws.close(TERMINAL_WS_ENDED, "ended")
+        return
+      }
+      // Cancel a partial escape sequence and reset display state before the tmux redraw.
+      client.output.enqueue(Buffer.from("\x18\x1bc"))
+      flushOutbound(client)
+      startDisplay()
+    }
+
+    startDisplay()
 
     ws.on("pong", () => {
       client.lastLivenessAt = Date.now()
@@ -220,17 +263,30 @@ export function createTerminalWsHandler(deps: {
 
     ws.on("message", (raw, isBinary) => {
       const terminal = client.bunTerminal
-      if (!terminal || isBinary || active.get(terminalId) !== client) return
+      if (isBinary || active.get(terminalId) !== client) return
       const msg = parseTerminalWsControl(raw)
       if (!msg) return
       if (msg.type === "input") {
-        terminal.write(msg.data)
+        if (terminal && !pendingInput) terminal.write(msg.data)
+        else {
+          const bytes = Buffer.byteLength(msg.data)
+          if (pendingInputBytes + bytes > TERMINAL_MAX_CONTROL_BYTES) {
+            ws.close(1009, "terminal input queue limit")
+            return
+          }
+          pendingInput += msg.data
+          pendingInputBytes += bytes
+        }
       } else if (msg.type === "resize") {
-        terminal.resize(msg.cols, msg.rows)
+        cols = msg.cols
+        rows = msg.rows
+        terminal?.resize(cols, rows)
+        // This PTY isn't guaranteed to be the tmux client's controlling tty.
+        client.attachProc?.kill("SIGWINCH")
       } else if (msg.type === "ack") {
         if (!client.output.acknowledge(msg.bytes)) return
         client.lastLivenessAt = Date.now()
-        flushOutbound(client)
+        flushAndRestoreDisplay()
       }
     })
 

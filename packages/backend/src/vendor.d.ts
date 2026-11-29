@@ -63,5 +63,9 @@ declare namespace Bun {
             drain?: (t: Bun.Terminal) => void
           }
     },
-  ): { terminal: Bun.Terminal | null; exited: Promise<number>; kill: (code?: number) => void }
+  ): {
+    terminal: Bun.Terminal | null
+    exited: Promise<number>
+    kill: (signal?: number | NodeJS.Signals) => void
+  }
 }
