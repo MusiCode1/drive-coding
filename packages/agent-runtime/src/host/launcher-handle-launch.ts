@@ -86,7 +86,7 @@ export async function handleLaunch(
 
   const socket = agentSocketPath(deploymentDir(env), req.agentId)
   const probe = await deps.probeSocket(socket)
-  const routed = routeLaunchAfterProbe(probe, req.intent, {
+  const routed = routeLaunchAfterProbe<LauncherControlResponse>(probe, req.intent, {
     attached: () => ownershipAttach(req.agentId, deps.ownershipDeps(env)),
     gone: () => ({ ok: true, outcome: "gone" }),
     failed: (reason) => ({ ok: false, error: reason }),

@@ -1,3 +1,4 @@
+import type { SocketProbe } from "../sockets/agent-sockets.js"
 import { decideAfterProbe } from "./launch-decision.js"
 
 export type LaunchStopResult<T> = { stop: true; value: T }
@@ -9,22 +10,17 @@ export type LaunchRouteResult<T> = LaunchStopResult<T> | LaunchContinue
  * Shared probe → decision routing for local ownership paths.
  * Callers handle attach validation, env size, and start in the launch branch.
  */
-type AliveProbe<P> = Extract<P, { state: "alive" }>
-
-export function routeLaunchAfterProbe<
-  Probe extends Parameters<typeof decideAfterProbe>[0],
-  T,
->(
-  probe: Probe,
+export function routeLaunchAfterProbe<T>(
+  probe: SocketProbe,
   intent: "attachOnly" | undefined,
   handlers: {
-    attached: (live: AliveProbe<Probe>) => T
+    attached: (live: Extract<SocketProbe, { state: "alive" }>) => T
     gone: () => T
     failed: (reason: string) => T
     launch: () => LaunchContinue
   },
 ): LaunchRouteResult<T> {
-  const decision = decideAfterProbe<AliveProbe<Probe>>(probe, intent)
+  const decision = decideAfterProbe(probe, intent)
   if (decision.action === "attached") {
     return { stop: true, value: handlers.attached(decision.probe) }
   }

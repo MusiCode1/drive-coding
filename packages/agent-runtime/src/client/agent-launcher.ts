@@ -89,7 +89,7 @@ export async function launchOrAttachAgent(
 
   if (!remote) {
     const probe = await activePorts.probe.probe(socket)
-    const routed = routeLaunchAfterProbe(probe, opts.intent, {
+    const routed = routeLaunchAfterProbe<LaunchResult>(probe, opts.intent, {
       attached: (live) => {
         log.info({ agentId: opts.agentId, socket }, "attaching to running sidecar")
         return { kind: "attached", socket, probe: live }

@@ -5,8 +5,18 @@
 import * as os from "node:os"
 import type { ProviderConnection } from "@drive-coding/provider/connection"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createConnectionRegistry } from "./connection-registry.js"
 
-type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
+type LaunchResult = {
+  kind: "attached"
+  socket: string
+  probe: { state: "alive"; info: { pid: number } }
+}
+
+type Deferred<T> = {
+  promise: Promise<T>
+  resolve: (value: T) => void
+}
 
 function createDeferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void
@@ -16,15 +26,18 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, resolve }
 }
 
+function launchStartedBarrier(): { started: Promise<void>; markStarted: () => void } {
+  let mark!: () => void
+  const started = new Promise<void>((resolve) => {
+    mark = resolve
+  })
+  return { started, markStarted: () => mark() }
+}
+
 const mocks = vi.hoisted(() => ({
   launch: vi.fn(),
+  connectSidecar: vi.fn(),
 }))
-
-let launchDeferred: Deferred<{
-  kind: "attached"
-  socket: string
-  probe: { state: "alive"; info: { pid: number } }
-}> | null = null
 
 vi.mock("@drive-coding/agent-runtime/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@drive-coding/agent-runtime/client")>()
@@ -41,71 +54,74 @@ vi.mock("@drive-coding/agent-runtime/sockets", async (importOriginal) => {
 vi.mock("@drive-coding/provider/config", () => ({ loadCliSpecsOverride: () => ({}) }))
 vi.mock("@drive-coding/provider/connection", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@drive-coding/provider/connection")>()
-  return {
-    ...actual,
-    connectSidecar: vi.fn(
-      async (): Promise<ProviderConnection> => ({
-        wire: { onLine: () => () => {}, write: () => true },
-        capabilities: {
-          mcp: false,
-          compact: false,
-          commands: false,
-          usage: false,
-          configOptions: false,
-          rename: false,
-          thinkingTokens: false,
-          image: false,
-          systemPrompt: "unsupported",
-        },
-        onFrame: () => () => {},
-        turn: { isBusy: () => false, lastActivityAt: () => null, onChange: () => () => {} },
-        onCrash: () => () => {},
-        close: vi.fn(async () => {}),
-        ext: undefined,
-        pid: 42,
-      }),
-    ),
-  }
+  return { ...actual, connectSidecar: mocks.connectSidecar }
 })
 
-function stubLaunchDeferred() {
-  launchDeferred = createDeferred()
-  mocks.launch.mockImplementation(() => {
-    if (!launchDeferred) throw new Error("test setup: launchDeferred")
-    return launchDeferred.promise
-  })
+const defaultLaunchResult: LaunchResult = {
+  kind: "attached",
+  socket: "/tmp/dc-acp/agent.sock",
+  probe: { state: "alive", info: { pid: 99 } },
+}
+
+function connStub(): ProviderConnection & { close: ReturnType<typeof vi.fn> } {
+  return {
+    wire: { onLine: () => () => {}, write: () => true },
+    capabilities: {
+      mcp: false,
+      compact: false,
+      commands: false,
+      usage: false,
+      configOptions: false,
+      rename: false,
+      thinkingTokens: false,
+      image: false,
+      systemPrompt: "unsupported",
+    },
+    onFrame: () => () => {},
+    turn: { isBusy: () => false, lastActivityAt: () => null, onChange: () => () => {} },
+    onCrash: () => () => {},
+    close: vi.fn(async () => {}),
+    ext: undefined,
+    pid: 42,
+  }
 }
 
 describe("connection-registry — sidecar launch dedup", () => {
   afterEach(() => {
-    launchDeferred = null
     vi.unstubAllEnvs()
     vi.clearAllMocks()
+    mocks.connectSidecar.mockReset()
   })
 
   it("rejects a second connect while launchOrAttachAgent is in flight; start once", async () => {
     vi.stubEnv("AGENT_SIDECAR", "cursor")
-    stubLaunchDeferred()
-    const { createConnectionRegistry } = await import("./connection-registry.js")
+    mocks.connectSidecar.mockResolvedValue(connStub())
+    const held = createDeferred<LaunchResult>()
+    const launchStarted = launchStartedBarrier()
+    mocks.launch.mockImplementation(() => {
+      launchStarted.markStarted()
+      return held.promise
+    })
+
     const reg = createConnectionRegistry()
     const cwd = os.tmpdir()
+    const agentId = "sidecar-par-1"
 
-    const first = reg.connect("sidecar-par-1", "cursor", { cwd })
-    await Promise.resolve()
-    expect(mocks.launch).toHaveBeenCalledOnce()
+    try {
+      const first = reg.connect(agentId, "cursor", { cwd })
+      await launchStarted.started
+      expect(mocks.launch).toHaveBeenCalledOnce()
 
-    await expect(reg.connect("sidecar-par-1", "cursor", { cwd })).rejects.toThrow(
-      /already connecting/,
-    )
-    expect(mocks.launch).toHaveBeenCalledOnce()
+      await expect(reg.connect(agentId, "cursor", { cwd })).rejects.toThrow(/already connecting/)
+      expect(mocks.launch).toHaveBeenCalledOnce()
 
-    launchDeferred?.resolve({
-      kind: "attached",
-      socket: "/tmp/dc-acp/agent.sock",
-      probe: { state: "alive", info: { pid: 99 } },
-    })
-    const conn = await first
-    await conn.close()
-    await reg.close("sidecar-par-1")
+      held.resolve(defaultLaunchResult)
+      const conn = await first
+      await conn.close()
+      await reg.close(agentId)
+    } finally {
+      launchStarted.markStarted()
+      held.resolve(defaultLaunchResult)
+    }
   })
 })
