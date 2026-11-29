@@ -22,6 +22,7 @@ export const en: Catalog = {
   "connect.cli.refresh": "Refresh",
   "connect.cwd.label": "Working directory",
   "connect.cwd.placeholder": "/home/user/projects/X",
+  "connect.cwd.outsideProjectRoots": "The saved folder is outside the allowed project roots. Using the first project root.",
   "connect.submit": "Connect",
   "connect.submitting": "Connecting…",
   "connect.error.prefix": "Error:",

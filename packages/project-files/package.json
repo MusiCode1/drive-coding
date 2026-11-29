@@ -10,7 +10,8 @@
     "./browse": "./src/browse.ts",
     "./service": "./src/service/dc-files-server.ts",
     "./client": "./src/client/dc-files-client.ts",
-    "./split-classify": "./src/split-classify.ts"
+    "./split-classify": "./src/split-classify.ts",
+    "./local": "./src/local.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

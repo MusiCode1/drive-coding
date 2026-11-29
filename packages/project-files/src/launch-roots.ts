@@ -1,4 +1,5 @@
 import { resolve } from "node:path"
+import { isPathUnderRoot } from "./path.js"
 
 /** Same parser as `launchRootsFromEnv` in agent-runtime — shared across launcher, BE, dc-files. */
 export function launchRootsFromEnv(env: NodeJS.ProcessEnv): string[] {
@@ -23,10 +24,15 @@ export function validateSplitProjectRoots(
   if (roots.length === 0) return "split deployment requires DC_LAUNCHER_CWD_ROOTS"
   const seen = new Set<string>()
   for (const root of roots) {
-    const norm = resolve(root)
-    if (seen.has(norm)) return "duplicate project root"
-    seen.add(norm)
-    if (localBeStateDir !== undefined && norm.startsWith(resolve(localBeStateDir))) {
+    if (seen.has(root)) return "duplicate project root"
+    if ([...seen].some((other) => isPathUnderRoot(root, other) || isPathUnderRoot(other, root))) {
+      return "project roots overlap"
+    }
+    seen.add(root)
+    if (
+      localBeStateDir !== undefined &&
+      (isPathUnderRoot(root, localBeStateDir) || isPathUnderRoot(localBeStateDir, root))
+    ) {
       return "project root overlaps backend state directory"
     }
   }

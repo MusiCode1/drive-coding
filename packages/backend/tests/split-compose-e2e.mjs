@@ -208,11 +208,22 @@ agents("chmod", "0640", markdown)
 agents("ln", "-s", "/etc/passwd", `${created}/outside.md`)
 assert.equal((await readProjectFile(`${created}/outside.md`)).status, 403)
 assert.equal(
-  agents("/bin/sh", "-c", 'if runuser -u dc-files -- touch "$1"; then exit 1; fi; echo denied', "--", `${created}/not-written`),
+  agents(
+    "/bin/sh",
+    "-c",
+    'test -x /usr/sbin/runuser || exit 2; /usr/sbin/runuser -u dc-files -- id >/dev/null || exit 3; if /usr/sbin/runuser -u dc-files -- touch "$1"; then exit 4; fi; echo denied',
+    "--",
+    `${created}/not-written`,
+  ),
   "denied",
 )
+assert.equal(agents("stat", "-c", "%a:%G", markdown), "640:dc-projects")
+assert.equal(agents("stat", "-c", "%a:%G", created), "2750:dc-projects")
+const backendBoot = be("cat", "/proc/1/stat").split(") ")[1].split(" ")[19]
 agents("systemctl", "stop", "dc-files.service")
 assert.equal((await readProjectFile(markdown)).status, 503)
+assert.equal((await readProjectFile(wav, { Range: "bytes=44-107" })).status, 503)
+assert.equal((await browseProject(created)).status, 503)
 assert.equal(control({ op: "ping" }).ok, true)
 agents("systemctl", "start", "dc-files.service")
 await eventually("file service recovery", async () => {
@@ -220,6 +231,65 @@ await eventually("file service recovery", async () => {
   assert.equal(response.status, 200)
   await response.body?.cancel()
 })
+assert.equal(be("cat", "/proc/1/stat").split(") ")[1].split(" ")[19], backendBoot)
+async function checkRangeBackpressure() {
+  const large = `${created}/range-budget.wav`
+  agents("truncate", "-s", "268435456", large)
+  agents("chown", "dc:dc-projects", large)
+  agents("chmod", "0640", large)
+
+  const filesPid = agents("systemctl", "show", "-p", "MainPID", "--value", "dc-files.service")
+  assert.match(filesPid, /^[1-9][0-9]*$/)
+  const rss = (exec, pid) => {
+    const status = exec("cat", `/proc/${pid}/status`)
+    const value = /^VmRSS:\s+(\d+)\s+kB$/m.exec(status)?.[1]
+    assert(value, `VmRSS missing for ${pid}`)
+    return Number(value)
+  }
+  const usage = () => [rss(be, "1"), rss(agents, filesPid)]
+  const fdCount = () =>
+    Number(agents("/bin/sh", "-c", 'find "$1" -mindepth 1 -maxdepth 1 | wc -l', "--", `/proc/${filesPid}/fd`))
+
+  const warm = await readProjectFile(large, { Range: "bytes=0-63" })
+  assert.equal(warm.status, 206)
+  await warm.arrayBuffer()
+  const initialDescriptors = fdCount()
+  for (const [count, limitKiB] of [[1, 24 * 1024], [8, 48 * 1024]]) {
+    const initialUsage = usage()
+    const replies = []
+    try {
+      for (let i = 0; i < count; i++) {
+        const response = await readProjectFile(large, { Range: "bytes=0-" })
+        assert.equal(response.status, 206)
+        assert.equal(response.headers.get("Content-Length"), "268435456")
+        replies.push(response)
+      }
+      if (count === 8) {
+        const busy = await readProjectFile(large, { Range: "bytes=0-63" })
+        assert.equal(busy.status, 503)
+        await busy.body?.cancel()
+      }
+      for (let i = 0; i < 3; i++) {
+        await setTimeout(250)
+        const sampled = usage()
+        for (let j = 0; j < sampled.length; j++) {
+          const delta = sampled[j] - initialUsage[j]
+          assert(delta <= limitKiB, `range RSS budget exceeded: process ${j}, ${count} streams, ${delta} KiB`)
+        }
+      }
+    } finally {
+      await Promise.allSettled(replies.map((response) => response.body?.cancel()))
+    }
+    await eventually("file descriptors released after cancellation", async () => {
+      assert(fdCount() <= initialDescriptors)
+    })
+    const recovered = await readProjectFile(large, { Range: "bytes=0-63" })
+    assert.equal(recovered.status, 206)
+    await recovered.arrayBuffer()
+  }
+}
+
+await checkRangeBackpressure()
 const firstInvocation = invocation(first.agent)
 const secondInvocation = invocation(second.agent)
 assert.match(firstInvocation, /^[0-9a-f]{32}$/)

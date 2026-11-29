@@ -1,5 +1,5 @@
 import { extname } from "node:path"
-import { dcFilesRead, dcFilesStat } from "@drive-coding/project-files/client"
+import { dcFilesRead, dcFilesReadStream, dcFilesStat } from "@drive-coding/project-files/client"
 import type { Context } from "hono"
 import {
   MAX_AUDIO_FILE_BYTES,
@@ -28,6 +28,7 @@ function isAudioContentType(contentType: string): boolean {
 }
 
 function mapRemoteError(c: Context, status: number): Response {
+  if (status === 400) return c.json({ error: "invalid file request" }, 400)
   if (status === 404) return c.json({ error: "file not found" }, 404)
   if (status === 413) return c.json({ error: "file too large" }, 413)
   if (status === 415) return c.json({ error: "unsupported file type" }, 415)
@@ -57,7 +58,7 @@ export async function serveRemoteProjectFile(
   let fileSize = 0
 
   if (audio) {
-    const stat = await dcFilesStat(split.filesSocket, absolutePath)
+    const stat = await dcFilesStat(split.filesSocket, absolutePath, c.req.raw.signal)
     if (!stat.ok) return mapRemoteError(c, stat.status)
     fileSize = stat.fileSize
     const maxBytes = hasRange ? MAX_AUDIO_FILE_BYTES : MAX_AUDIO_FULL_BYTES
@@ -83,19 +84,42 @@ export async function serveRemoteProjectFile(
     }
   }
 
-  const remote = await dcFilesRead(split.filesSocket, {
+  const readRequest = {
     path: absolutePath,
-    mode: audio ? "audio" : "default",
     hasRange: hasRangeRequest,
     start: readStart,
     endInclusive: readEnd,
-  })
-
-  if (!remote.ok) return mapRemoteError(c, remote.status)
-
-  if (!audio && remote.bytes.length > MAX_FILE_BYTES) {
-    return c.json({ error: "file too large" }, 413)
   }
+  if (audio) {
+    const remote = await dcFilesReadStream(
+      split.filesSocket,
+      { ...readRequest, mode: "audio" },
+      c.req.raw.signal,
+    )
+    if (!remote.ok) return mapRemoteError(c, remote.status)
+    const cap = hasRangeRequest ? MAX_AUDIO_FILE_BYTES : MAX_AUDIO_FULL_BYTES
+    if (remote.fileSize > cap || remote.byteLength > cap) {
+      await remote.body.cancel()
+      return c.json({ error: "file too large" }, 413)
+    }
+    const headers: Record<string, string> = {
+      "Content-Type": contentType,
+      "Content-Length": String(remote.byteLength),
+      "Cache-Control": "no-cache",
+      "X-Content-Type-Options": "nosniff",
+      "Accept-Ranges": "bytes",
+    }
+    if (remote.status === 206) {
+      headers["Content-Range"] = `bytes ${remote.start}-${remote.endInclusive}/${remote.fileSize}`
+    }
+    return new Response(remote.body, { status: remote.status, headers })
+  }
+
+  const remote = await dcFilesRead(split.filesSocket, readRequest, {
+    maxBytes: MAX_FILE_BYTES,
+    signal: c.req.raw.signal,
+  })
+  if (!remote.ok) return mapRemoteError(c, remote.status)
 
   let effectiveContentType = contentType
   if (TEXT_EXTS.has(ext)) {
@@ -110,22 +134,8 @@ export async function serveRemoteProjectFile(
     "Cache-Control": "no-cache",
     "X-Content-Type-Options": "nosniff",
   }
-  if (audio) {
-    baseHeaders["Accept-Ranges"] = "bytes"
-  }
   if (ext === ".svg") {
     baseHeaders["Content-Security-Policy"] = "script-src 'none'; sandbox"
-  }
-
-  const totalSize = remote.fileSize || fileSize
-  if (remote.status === 206 && remote.start !== undefined && remote.endInclusive !== undefined) {
-    return new Response(remote.bytes, {
-      status: 206,
-      headers: {
-        ...baseHeaders,
-        "Content-Range": `bytes ${remote.start}-${remote.endInclusive}/${totalSize}`,
-      },
-    })
   }
 
   return new Response(remote.bytes, { status: 200, headers: baseHeaders })

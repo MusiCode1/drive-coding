@@ -33,6 +33,7 @@ export type MessageKey =
   | "connect.cli.refresh"
   | "connect.cwd.label"
   | "connect.cwd.placeholder"
+  | "connect.cwd.outsideProjectRoots"
   | "connect.submit"
   | "connect.submitting"
   | "connect.error.prefix"

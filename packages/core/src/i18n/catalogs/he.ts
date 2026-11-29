@@ -18,6 +18,7 @@ export const he: Catalog = {
   "connect.cli.refresh": "רענן",
   "connect.cwd.label": "תיקיית עבודה",
   "connect.cwd.placeholder": "/home/user/projects/X",
+  "connect.cwd.outsideProjectRoots": "התיקייה השמורה נמצאת מחוץ לשורשי הפרויקטים המותרים. שורש הפרויקטים הראשון נבחר.",
   "connect.submit": "חבר",
   "connect.submitting": "מתחבר…",
   "connect.error.prefix": "שגיאה:",

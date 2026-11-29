@@ -1,10 +1,19 @@
-import { createReadStream } from "node:fs"
 import { access, lstat, open, realpath, stat } from "node:fs/promises"
 import { constants } from "node:fs"
 import { resolve } from "node:path"
 import type { Readable } from "node:stream"
-import { MAX_AUDIO_RANGE_FILE_BYTES, READ_CHUNK_BYTES } from "./limits.js"
-import { isPathUnderRoot, normalizeRealpath } from "./path.js"
+import {
+  MAX_AUDIO_RANGE_FILE_BYTES,
+  READ_CHUNK_BYTES,
+  isBlockedServicePath,
+} from "./limits.js"
+import {
+  isPathUnderRoot,
+  normalizeRealpath,
+  resolveProjectRoots,
+  isUnderResolvedRoots,
+  type ResolvedProjectRoots,
+} from "./path.js"
 
 export type ReadErrorCode =
   | "bad_request"
@@ -22,6 +31,8 @@ export type PrepareReadInput = {
   hasRangeHeader: boolean
   /** Cap for full-body reads (8 MiB text/image, 32 MiB audio). */
   maxFullBytes: number
+  /** Pre-resolved roots (optional — avoids repeated realpath on roots). */
+  resolvedRoots?: ResolvedProjectRoots
 }
 
 export type PrepareReadOk = {
@@ -31,28 +42,41 @@ export type PrepareReadOk = {
   readStart: number
   readLength: number
   stream: Readable
+  closeStream: () => void
 }
 
 export type PrepareReadResult = PrepareReadOk | { ok: false; code: ReadErrorCode }
 
-function isBlocked(real: string, blocked: readonly string[] | undefined): boolean {
-  if (blocked === undefined) return false
-  for (const b of blocked) {
-    if (real === b || real.startsWith(`${b}/`)) return true
-  }
-  return false
+export function mapFsErrorToReadCode(err: unknown): ReadErrorCode {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code
+  if (code === "ENOENT") return "not_found"
+  if (code === "EACCES" || code === "EPERM" || code === "ELOOP") return "forbidden"
+  if (code === "EISDIR" || code === "ENOTDIR") return "unsupported_type"
+  return "not_found"
+}
+
+async function rootsForInput(
+  projectRoots: readonly string[],
+  cached?: ResolvedProjectRoots,
+): Promise<ResolvedProjectRoots> {
+  return cached ?? resolveProjectRoots(projectRoots)
 }
 
 async function assertReadableFile(real: string): Promise<ReadErrorCode | undefined> {
-  const st = await lstat(real)
+  let st: Awaited<ReturnType<typeof lstat>>
+  try {
+    st = await lstat(real)
+  } catch (err) {
+    return mapFsErrorToReadCode(err)
+  }
   if (st.isSymbolicLink()) {
     try {
       const target = normalizeRealpath(await realpath(real))
       const kind = await stat(target)
       if (!kind.isFile()) return "unsupported_type"
       return undefined
-    } catch {
-      return "not_found"
+    } catch (err) {
+      return mapFsErrorToReadCode(err)
     }
   }
   if (st.isFile()) return undefined
@@ -60,27 +84,81 @@ async function assertReadableFile(real: string): Promise<ReadErrorCode | undefin
   return "unsupported_type"
 }
 
+type VerifiedOpen = {
+  stream: Readable
+  fileSize: number
+  close: () => void
+}
+
+/** Open once, fstat on fd, confirm /proc/self/fd target matches before streaming. */
+async function openVerifiedFileRead(
+  realPath: string,
+  readStart: number,
+  readLength: number,
+): Promise<VerifiedOpen | ReadErrorCode> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined
+  try {
+    handle = await open(realPath, constants.O_RDONLY)
+    const st = await handle.stat()
+    if (!st.isFile()) {
+      await handle.close()
+      return "unsupported_type"
+    }
+    const fdLink = normalizeRealpath(await realpath(`/proc/self/fd/${handle.fd}`))
+    const expected = normalizeRealpath(realPath)
+    if (fdLink !== expected) {
+      await handle.close()
+      return "forbidden"
+    }
+    const fileSize = st.size
+    let closed = false
+    const stream = handle.createReadStream({
+      start: readStart,
+      end: readStart + readLength - 1,
+      highWaterMark: READ_CHUNK_BYTES,
+    })
+    const closeOnce = () => {
+      if (closed) return
+      closed = true
+      const h = handle
+      handle = undefined
+      if (!stream.destroyed) stream.destroy()
+      void h?.close().catch(() => undefined)
+    }
+    return {
+      stream,
+      fileSize,
+      close: closeOnce,
+    }
+  } catch (err) {
+    if (handle !== undefined) {
+      await handle.close().catch(() => undefined)
+    }
+    return mapFsErrorToReadCode(err)
+  }
+}
+
 export async function prepareProjectFileRead(input: PrepareReadInput): Promise<PrepareReadResult> {
   if (!input.path.startsWith("/")) {
     return { ok: false, code: "bad_request" }
   }
   const normalized = resolve(input.path)
-  const underRoot = input.projectRoots.some((root) => isPathUnderRoot(root, normalized))
-  if (!underRoot) {
+  const resolved = await rootsForInput(input.projectRoots, input.resolvedRoots)
+  if (!resolved.lexical.some((root) => isPathUnderRoot(root, normalized))) {
     return { ok: false, code: "forbidden" }
   }
 
   let real: string
   try {
     real = normalizeRealpath(await realpath(normalized))
-  } catch {
-    return { ok: false, code: "not_found" }
+  } catch (err) {
+    return { ok: false, code: mapFsErrorToReadCode(err) }
   }
 
-  if (!input.projectRoots.some((root) => isPathUnderRoot(root, real))) {
+  if (!isUnderResolvedRoots(resolved, normalized, real)) {
     return { ok: false, code: "forbidden" }
   }
-  if (isBlocked(real, input.blockedPaths)) {
+  if (isBlockedServicePath(real, input.blockedPaths)) {
     return { ok: false, code: "forbidden" }
   }
 
@@ -91,11 +169,17 @@ export async function prepareProjectFileRead(input: PrepareReadInput): Promise<P
 
   try {
     await access(real, constants.R_OK)
-  } catch {
-    return { ok: false, code: "forbidden" }
+  } catch (err) {
+    return { ok: false, code: mapFsErrorToReadCode(err) }
   }
 
-  const fileSize = (await stat(real)).size
+  let fileSize: number
+  try {
+    fileSize = (await stat(real)).size
+  } catch (err) {
+    return { ok: false, code: mapFsErrorToReadCode(err) }
+  }
+
   const hasRange = input.hasRangeHeader
   const maxFile = hasRange ? MAX_AUDIO_RANGE_FILE_BYTES : input.maxFullBytes
 
@@ -120,19 +204,23 @@ export async function prepareProjectFileRead(input: PrepareReadInput): Promise<P
     return { ok: false, code: "too_large" }
   }
 
-  const stream = createReadStream(real, {
-    start: readStart,
-    end: readStart + readLength - 1,
-    highWaterMark: READ_CHUNK_BYTES,
-  })
+  const opened = await openVerifiedFileRead(real, readStart, readLength)
+  if (typeof opened === "string") {
+    return { ok: false, code: opened }
+  }
+  if (opened.fileSize !== fileSize) {
+    opened.close()
+    return { ok: false, code: "forbidden" }
+  }
 
   return {
     ok: true,
     realPath: real,
-    fileSize,
+    fileSize: opened.fileSize,
     readStart,
     readLength,
-    stream,
+    stream: opened.stream,
+    closeStream: opened.close,
   }
 }
 
@@ -140,45 +228,61 @@ export async function statProjectFile(
   path: string,
   projectRoots: readonly string[],
   blockedPaths?: readonly string[],
+  resolvedRoots?: ResolvedProjectRoots,
 ): Promise<{ ok: true; size: number } | { ok: false; code: ReadErrorCode }> {
   if (!path.startsWith("/")) return { ok: false, code: "bad_request" }
   const normalized = resolve(path)
-  if (!projectRoots.some((root) => isPathUnderRoot(root, normalized))) {
+  const resolved = await rootsForInput(projectRoots, resolvedRoots)
+  if (!resolved.lexical.some((root) => isPathUnderRoot(root, normalized))) {
     return { ok: false, code: "forbidden" }
   }
   let real: string
   try {
     real = normalizeRealpath(await realpath(normalized))
-  } catch {
-    return { ok: false, code: "not_found" }
+  } catch (err) {
+    return { ok: false, code: mapFsErrorToReadCode(err) }
   }
-  if (!projectRoots.some((root) => isPathUnderRoot(root, real))) {
+  if (!isUnderResolvedRoots(resolved, normalized, real)) {
     return { ok: false, code: "forbidden" }
   }
-  if (isBlocked(real, blockedPaths)) return { ok: false, code: "forbidden" }
+  if (isBlockedServicePath(real, blockedPaths)) return { ok: false, code: "forbidden" }
   const kindErr = await assertReadableFile(real)
   if (kindErr !== undefined) return { ok: false, code: kindErr }
   try {
     await access(real, constants.R_OK)
-  } catch {
-    return { ok: false, code: "forbidden" }
+  } catch (err) {
+    return { ok: false, code: mapFsErrorToReadCode(err) }
   }
-  const size = (await stat(real)).size
-  return { ok: true, size }
+  try {
+    const size = (await stat(real)).size
+    return { ok: true, size }
+  } catch (err) {
+    return { ok: false, code: mapFsErrorToReadCode(err) }
+  }
 }
 
 export async function readFullFileWithinCap(
   real: string,
   capBytes: number,
 ): Promise<Uint8Array | ReadErrorCode> {
-  const size = (await stat(real)).size
-  if (size > capBytes) return "too_large"
-  const fd = await open(real, "r")
+  let size: number
   try {
-    const buf = Buffer.alloc(size)
-    await fd.read(buf, 0, size, 0)
-    return new Uint8Array(buf)
+    size = (await stat(real)).size
+  } catch (err) {
+    return mapFsErrorToReadCode(err)
+  }
+  if (size > capBytes) return "too_large"
+  const opened = await openVerifiedFileRead(real, 0, size)
+  if (typeof opened === "string") return opened
+  try {
+    const chunks: Buffer[] = []
+    for await (const chunk of opened.stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    }
+    return new Uint8Array(Buffer.concat(chunks))
+  } catch (err) {
+    return mapFsErrorToReadCode(err)
   } finally {
-    await fd.close()
+    opened.close()
   }
 }

@@ -11,3 +11,27 @@ export const READ_CHUNK_BYTES = 64 * 1024
 export const MAX_TEXT_IMAGE_BYTES = 8 * 1024 * 1024
 export const MAX_AUDIO_FULL_BYTES = 32 * 1024 * 1024
 export const MAX_AUDIO_RANGE_FILE_BYTES = 512 * 1024 * 1024
+
+/** Blocked service paths for dc-files (prefix `*` = glob prefix). */
+export const DEFAULT_BLOCKED_SERVICE_PATHS: readonly string[] = [
+  "/shared/control",
+  "/shared/acp",
+  "/run/dc-*",
+  "/run/dc-launcher/creds",
+]
+
+export function isBlockedServicePath(
+  real: string,
+  blocked: readonly string[] | undefined,
+): boolean {
+  if (blocked === undefined || blocked.length === 0) return false
+  for (const pattern of blocked) {
+    if (pattern.endsWith("*")) {
+      const prefix = pattern.slice(0, -1)
+      if (real === prefix.slice(0, -1) || real.startsWith(prefix)) return true
+      continue
+    }
+    if (real === pattern || real.startsWith(`${pattern}/`)) return true
+  }
+  return false
+}

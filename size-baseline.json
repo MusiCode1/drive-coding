@@ -176,10 +176,10 @@
       "codeLines": 60
     },
     "packages/backend/src/delivery/http-fs-file.ts": {
-      "metric": 204,
-      "impurity": 6,
+      "metric": 200,
+      "impurity": 5,
       "class": "mixed",
-      "codeLines": 129
+      "codeLines": 130
     },
     "packages/backend/src/delivery/http-health.ts": {
       "metric": 110,
@@ -1088,7 +1088,7 @@
       "codeLines": 211
     },
     "packages/frontend/src/routes/+page.svelte": {
-      "metric": 259,
+      "metric": 258,
       "impurity": 7,
       "class": "mixed",
       "codeLines": 186

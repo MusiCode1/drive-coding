@@ -51,7 +51,7 @@ const cliAvailability = getCliAvailability()
 
 let cliKind = $state<string>(settings.cliKind)
 let cwd = $state(settings.lastCwd)
-let cwdRootNotice = $state<string | null>(null)
+let cwdRootNotice = $state(false)
 
 // Slice 24: אכלס cwd מה-homeDir של השרת אם אין ערך שמור ולא הוקלד
 // init-timing: cwd הוא $state מקומי שמועתק מ-settings.lastCwd ב-init.
@@ -74,8 +74,7 @@ onMount(() => {
       if (cwd === "" || cwd === settings.lastCwd) {
         if (pick.rejectedLastCwd) {
           cwd = pick.cwd
-          cwdRootNotice =
-            "Saved working folder is outside allowed project roots; using the first project root."
+          cwdRootNotice = true
         } else if (cwd === "") {
           cwd = pick.cwd
         }
@@ -226,7 +225,7 @@ async function refreshCliAvailability() {
     </form>
 
     {#if cwdRootNotice}
-      <div class="cwd-root-notice" role="status">{cwdRootNotice}</div>
+      <div class="cwd-root-notice" role="status">{t("connect.cwd.outsideProjectRoots")}</div>
     {/if}
 
     {#if session.error}
