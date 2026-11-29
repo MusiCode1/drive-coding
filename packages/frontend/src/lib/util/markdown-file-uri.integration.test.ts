@@ -1,6 +1,18 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest"
-import { decideImageSrc } from "./markdown-image-src"
 import { absolutePathToFileUri, fileUriToAbsolutePath } from "./file-uri-codec"
+import { renderMarkdown } from "./markdown"
+import { decideImageSrc } from "./markdown-image-src"
+
+it("keeps labeled local file links within the proxy after sanitizing", () => {
+  const uri = absolutePathToFileUri("/projects/% #/100%.md")
+  const container = document.createElement("div")
+  container.innerHTML = renderMarkdown(`[Open project text](${uri})`)
+  const anchor = container.querySelector("a")
+  expect(anchor?.textContent).toBe("Open project text")
+  expect(new URL(anchor?.href ?? "").searchParams.get("uri")).toBe(uri)
+  expect(new URL(anchor?.href ?? "").pathname).toBe("/api/fs/file")
+})
 
 describe("markdown relative images with encoded cwd", () => {
   it("resolves relative image under folder with spaces", () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { get } from "node:http"
 import { setTimeout } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
@@ -143,9 +144,26 @@ function browseProject(path) {
   return fetch(`${base()}/api/fs/browse?${new URLSearchParams({ path })}`)
 }
 
-function readProjectFile(path, headers) {
+function projectFileUrl(path) {
   const uri = pathToFileURL(path).href
-  return fetch(`${base()}/api/fs/file?${new URLSearchParams({ uri })}`, { headers })
+  return `${base()}/api/fs/file?${new URLSearchParams({ uri })}`
+}
+
+function readProjectFile(path, headers) {
+  return fetch(projectFileUrl(path), { headers })
+}
+
+function holdProjectRange(path) {
+  return new Promise((resolve, reject) => {
+    const request = get(projectFileUrl(path), { agent: false, headers: { Range: "bytes=0-" } })
+    request.on("error", reject)
+    request.once("response", (response) => {
+      response.on("error", reject)
+      response.pause()
+      resolve(response)
+    })
+    request.setTimeout(5_000, () => request.destroy(new Error("Range response timed out")))
+  })
 }
 
 await waitForBe()
@@ -281,9 +299,9 @@ async function checkRangeBackpressure() {
     const replies = []
     try {
       for (let i = 0; i < count; i++) {
-        const response = await readProjectFile(large, { Range: "bytes=0-" })
-        assert.equal(response.status, 206)
-        assert.equal(response.headers.get("Content-Length"), "268435456")
+        const response = await holdProjectRange(large)
+        assert.equal(response.statusCode, 206)
+        assert.equal(response.headers["content-length"], "268435456")
         replies.push(response)
       }
       if (count === 8) {
@@ -303,7 +321,7 @@ async function checkRangeBackpressure() {
         }
       }
     } finally {
-      await Promise.allSettled(replies.map((response) => response.body?.cancel()))
+      for (const response of replies) response.destroy()
     }
     await eventually("file descriptors released after cancellation", async () => {
       assert(fdCount() <= initialDescriptors)
