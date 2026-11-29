@@ -3,6 +3,8 @@ import { promisify } from "node:util"
 
 const execFileAsync = promisify(execFile)
 
+export class UnitShowTimeout extends Error {}
+
 export type UnitShowRow = {
   active: boolean
   invocationId: string
@@ -52,7 +54,7 @@ export async function systemctlShowBatch(
   opts?: { user?: boolean; timeoutMs?: number },
 ): Promise<Map<string, UnitShowRow>> {
   if (units.length === 0) return new Map()
-  const timeoutMs = opts?.timeoutMs ?? 400
+  const timeoutMs = Math.max(1, opts?.timeoutMs ?? 400)
   const prefix = opts?.user ? ["--user"] : []
   try {
     const { stdout } = await execFileAsync(
@@ -61,11 +63,13 @@ export async function systemctlShowBatch(
       { timeout: timeoutMs, maxBuffer: 512 * 1024 },
     )
     return parseSystemctlShow(stdout)
-  } catch {
-    const empty = new Map<string, UnitShowRow>()
-    for (const u of units) {
-      empty.set(u, { active: false, invocationId: "", controlGroup: "", mainPid: null })
+  } catch (error) {
+    if (error instanceof Error && "killed" in error && error.killed === true) {
+      throw new UnitShowTimeout("systemctl show exceeded its deadline")
     }
-    return empty
+    if (error instanceof Error && "stdout" in error && typeof error.stdout === "string") {
+      return parseSystemctlShow(error.stdout)
+    }
+    return new Map()
   }
 }

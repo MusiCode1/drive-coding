@@ -10,7 +10,7 @@ import {
   type ScalarMetric,
 } from "@drive-coding/core"
 import { type CgroupWalkIo, collectCgroupProcessIds } from "./cgroup-pids.js"
-import type { UnitShowRow } from "./systemctl-show.js"
+import { type UnitShowRow, UnitShowTimeout } from "./systemctl-show.js"
 
 export type ProcIo = {
   cgroupRoot: string
@@ -169,7 +169,7 @@ function remainingMs(deadlineAt: number): number {
   return Math.max(0, Math.floor(deadlineAt - performance.now()))
 }
 
-export async function collectAgentsProcessMetrics(
+async function collectWithinDeadline(
   opts: ProcessMetricsEngineOpts,
 ): Promise<{ sampledAt: number; agents: AgentProcessBlock[]; truncated: boolean }> {
   const deadlineAt = performance.now() + opts.deadlineMs
@@ -265,6 +265,10 @@ export async function collectAgentsProcessMetrics(
         unit,
         invocationId: showRow.invocationId,
         processes,
+        processTotalRss:
+          agentTruncated || processes.some((row) => row.rss.value === undefined)
+            ? metricUnavail(agentTruncated ? "truncated" : "gone")
+            : metricOk(processes.reduce((sum, row) => sum + (row.rss.value ?? 0), 0)),
         unitMemory,
         unitCpu,
         truncated: agentTruncated,
@@ -309,6 +313,16 @@ export async function collectAgentsProcessMetrics(
   }
 
   return { sampledAt: Date.now(), agents, truncated }
+}
+
+/** A systemd timeout keeps all rows unavailable, even when sampling began. */
+export async function collectAgentsProcessMetrics(opts: ProcessMetricsEngineOpts) {
+  try {
+    return await collectWithinDeadline(opts)
+  } catch (error) {
+    if (!(error instanceof UnitShowTimeout)) throw error
+    return timeoutAgents(opts.agentIds.slice(0, PROCESS_DIAG_LIMITS.maxAgents), opts.unitForAgent)
+  }
 }
 
 function unavailAgent(agentId: string, unit: string, reason: MetricReason): AgentProcessBlock {

@@ -42,7 +42,7 @@ If the event loop is fully frozen, this handler never runs and the fetch times o
 |-------|--------|--------|
 | `GET /api/diag/processes` | `200` JSON (`no-store`) | `http-diag-processes.ts` |
 
-Read-only snapshot of backend RSS/CPU plus per-agent process rows when ownership is verified (systemd unit + cgroup on Linux). `warming` means the first CPU delta has not been taken yet; `unavailable` carries a structured `reason` (`timeout`, `unverified`, `unsupported`, …). Agent rows stay unavailable when the remote launcher is down in split mode; backend metrics are still returned. Responses may include `stale: true` when a collect exceeds the 500ms budget but an earlier sample is served from cache.
+Read-only snapshot of backend RSS/CPU plus per-agent process rows when ownership is verified (systemd unit + cgroup on Linux). `warming` means the first CPU delta has not been taken yet; `unavailable` carries a structured `reason` (`timeout`, `unverified`, `unsupported`, …). Agent rows stay unavailable when the remote launcher is down in split mode; backend metrics are still returned. Calls within two seconds share a sample. `sampledAt` timestamps the agent sample and `backendSampledAt` timestamps the backend independently. CPU is a percentage of one logical core. Process RSS and unit memory are reported separately in bytes.
 
 ## Session history storage
 

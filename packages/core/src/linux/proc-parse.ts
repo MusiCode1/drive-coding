@@ -15,8 +15,8 @@ export type ParsedProcStat = {
 export function parseProcStatLine(line: string): ParsedProcStat | undefined {
   const trimmed = line.trim()
   const open = trimmed.indexOf("(")
-  const close = trimmed.indexOf(")", open + 1)
-  if (open === -1 || close === -1) return undefined
+  const close = trimmed.lastIndexOf(")")
+  if (open < 1 || close <= open) return undefined
   const pid = Number(trimmed.slice(0, open).trim())
   const comm = trimmed.slice(open + 1, close)
   const rest = trimmed
@@ -29,8 +29,8 @@ export function parseProcStatLine(line: string): ParsedProcStat | undefined {
   const stime = Number(rest[12])
   const starttime = Number(rest[19])
   if (
-    !Number.isInteger(pid) ||
-    !Number.isInteger(ppid) ||
+    !Number.isSafeInteger(ppid) ||
+    ppid < 0 ||
     !Number.isFinite(utime) ||
     !Number.isFinite(stime) ||
     !Number.isFinite(starttime)

@@ -5,7 +5,6 @@
 import { chmodSync, mkdirSync, unlinkSync } from "node:fs"
 import { createServer, type Server, type Socket } from "node:net"
 import { dirname } from "node:path"
-import { PROCESS_DIAG_LIMITS } from "@drive-coding/core"
 import { createLogger, initLogger, parseEnvConfig } from "@drive-coding/core/log"
 import type { LauncherControlResponse } from "../../client/control-protocol.js"
 import {
@@ -23,7 +22,7 @@ import {
 } from "../launcher-handle-launch.js"
 import { readRegistryEntry, removeRegistryEntry } from "../launcher-registry.js"
 import { withAgentQueue } from "../launcher-uuid-queue.js"
-import { collectLauncherMetrics } from "../process-metrics-collect.js"
+import { createLauncherMetricsSampler } from "../process-metrics-collect.js"
 
 export type RunLauncherServiceOptions = {
   launchDeps?: HandleLaunchDeps
@@ -67,18 +66,16 @@ async function handleStop(
 async function handleMetrics(
   line: string,
   raw: unknown,
-  env: NodeJS.ProcessEnv,
+  sample: ReturnType<typeof createLauncherMetricsSampler>,
 ): Promise<MetricsResponse | LauncherControlResponse> {
   if (Buffer.byteLength(line, "utf8") > METRICS_REQUEST_BYTE_CAP) {
     return { ok: false, error: "request too large" }
   }
   const parsed = parseMetricsRequest(raw)
   if ("error" in parsed) return { ok: false, error: parsed.error }
-  const collected = await collectLauncherMetrics(parsed.agentIds, {
-    stateDir: stateDir(env),
-    deadlineMs: PROCESS_DIAG_LIMITS.collectDeadlineMs,
-  })
-  const result = { ok: true, ...collected } as const
+  const collecting = sample(parsed.agentIds)
+  if (!collecting) return { ok: false, error: "timeout" }
+  const result = { ok: true, ...(await collecting) } as const
   if (Buffer.byteLength(JSON.stringify(result), "utf8") > METRICS_RESPONSE_BYTE_CAP) {
     return { ok: false, error: "limit" }
   }
@@ -86,6 +83,7 @@ async function handleMetrics(
 }
 
 function createDispatch(env: NodeJS.ProcessEnv, launchDeps: HandleLaunchDeps) {
+  const sample = createLauncherMetricsSampler({ stateDir: stateDir(env) })
   return async function dispatch(line: string): Promise<LauncherControlResponse | MetricsResponse> {
     let raw: unknown
     try {
@@ -98,7 +96,7 @@ function createDispatch(env: NodeJS.ProcessEnv, launchDeps: HandleLaunchDeps) {
       raw !== null &&
       (raw as Record<string, unknown>).op === "metrics"
     ) {
-      return handleMetrics(line, raw, env)
+      return handleMetrics(line, raw, sample)
     }
     if (Buffer.byteLength(line, "utf8") > REQUEST_BYTE_CAP) {
       return { ok: false, error: "request too large" }

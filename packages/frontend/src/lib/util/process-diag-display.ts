@@ -61,9 +61,11 @@ export function isDiagSampleStale(
   return nowMs - sampledAtMs > budget
 }
 
-export function formatRssBytes(value: number | undefined): string {
-  if (value === undefined) return ""
-  return `${value} B`
+export function formatRssBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 ** 2) return `${Math.round(bytes / 102.4) / 10} KiB`
+  if (bytes < 1024 ** 3) return `${Math.round((10 * bytes) / 1024 ** 2) / 10} MiB`
+  return `${Math.round((10 * bytes) / 1024 ** 3) / 10} GiB`
 }
 
 export function formatCpuValue(metric: ScalarMetric): string | null {

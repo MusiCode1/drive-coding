@@ -100,7 +100,7 @@ export async function buildApp(
   registerDocsHttp(app)
   agentDocFiles()
   registerHealthHttp(app, { registry, connectionRegistry })
-  registerDiagProcessesHttp(app, { registry, connectionRegistry, env })
+  registerDiagProcessesHttp(app, { connectionRegistry, env })
   registerProjectsHttp(app, { sessionHistoryStore })
   registerRecordingsHttp(app, { recordingsStore })
   registerRecordingsPostHttp(app, { recordingsStore })

@@ -536,6 +536,22 @@ await eventually("process CPU sampled on a second interval", async () => {
   }
 })
 
+const processProof = JSON.parse(
+  agents("cat", `/shared/acp/${first.agent}.fixture.json`),
+).processFixture
+agents("kill", "-TERM", String(processProof.grandchildPid))
+await eventually("exited grandchild leaves the process snapshot", async () => {
+  const snapshot = await processMetrics()
+  const tree = snapshot.agents.find(({ agentId }) => agentId === first.agent)
+  assert.equal(tree?.providerStatus, "ok")
+  assert(tree.processes.some(({ pid }) => pid === processProof.childPid))
+  assert(!tree.processes.some(({ pid }) => pid === processProof.grandchildPid))
+  assert.equal(
+    snapshot.agents.find(({ agentId }) => agentId === second.agent)?.invocationId,
+    secondInvocation,
+  )
+})
+
 const deleted = await fetch(`${base()}/api/agents/${first.agent}`, { method: "DELETE" })
 assert.equal(deleted.status, 204)
 assert.equal(active(first.agent), "inactive")

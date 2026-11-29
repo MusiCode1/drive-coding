@@ -1,6 +1,5 @@
 import { performance } from "node:perf_hooks"
 import { callLauncherMetrics, type MetricsRequest } from "@drive-coding/agent-runtime/client"
-import type { AgentRegistry } from "@drive-coding/core"
 import {
   type AgentProcessBlock,
   type BackendProcessBlock,
@@ -11,13 +10,8 @@ import {
 import { collectLocalProcessMetrics } from "../adapters/process-metrics-local-collect.js"
 import { isSplitAgentDeployment } from "../split-child-url.js"
 
-type RuntimeInfo = {
-  pid: number | null
-} | null
-
 type Deps = {
-  registry: AgentRegistry
-  getRuntimeInfo: (id: string) => RuntimeInfo
+  listAgentIds: () => string[]
   env: NodeJS.ProcessEnv
 }
 
@@ -53,38 +47,23 @@ function sampleBackend(): BackendProcessBlock {
   }
 }
 
-async function withCollectDeadline<T>(fn: () => Promise<T>, onTimeout: () => T): Promise<T> {
-  const deadline = PROCESS_DIAG_LIMITS.collectDeadlineMs
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      fn(),
-      new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(onTimeout()), deadline)
-      }),
-    ])
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-  }
-}
-
 async function collectOnce(deps: Deps): Promise<DiagProcessesResponse> {
   const started = performance.now()
   const split = isSplitAgentDeployment(deps.env)
-  const all = await deps.registry.list()
-  const activeIds = all.map((a) => a.id).filter((id) => deps.getRuntimeInfo(id) != null)
+  const activeIds = deps.listAgentIds()
   const liveIds = activeIds.slice(0, PROCESS_DIAG_LIMITS.maxAgents)
 
   const backendSampledAt = Date.now()
   const backend = sampleBackend()
 
+  let sampledAt = backendSampledAt
   let agents: AgentProcessBlock[] = []
   let launcherAvailable = !split
   let truncated = liveIds.length < activeIds.length
   let collectReason: MetricReason | undefined
 
   const remainingMs = () =>
-    Math.max(0, PROCESS_DIAG_LIMITS.collectDeadlineMs - (performance.now() - started))
+    Math.max(0, Math.floor(PROCESS_DIAG_LIMITS.collectDeadlineMs - (performance.now() - started)))
 
   if (split) {
     const socket = deps.env.AGENT_LAUNCHER_SOCKET?.trim()
@@ -94,6 +73,7 @@ async function collectOnce(deps: Deps): Promise<DiagProcessesResponse> {
         deadlineMs: remainingMs(),
       })
       if (remote.ok) {
+        sampledAt = remote.sampledAt
         agents = remote.agents
         truncated = truncated || remote.truncated
         launcherAvailable = true
@@ -101,26 +81,21 @@ async function collectOnce(deps: Deps): Promise<DiagProcessesResponse> {
         launcherAvailable = false
         collectReason =
           remote.error === "timeout" || remote.error === "limit" ? remote.error : "unsupported"
-        agents = liveIds.map((agentId) => ({
-          agentId,
-          providerStatus: "unavailable" as const,
-          providerReason: collectReason,
-          processes: [],
-          truncated: false,
-        }))
+        agents = unavailable(liveIds, collectReason)
       }
     } else {
       launcherAvailable = false
       collectReason = "timeout"
+      agents = unavailable(liveIds, collectReason)
     }
   } else {
     const local = await collectLocalProcessMetrics(liveIds, remainingMs())
+    sampledAt = local.sampledAt
     agents = local.agents
     truncated = truncated || local.truncated
     if (remainingMs() <= 0) collectReason = "timeout"
   }
 
-  const sampledAt = Date.now()
   return {
     sampledAt,
     backendSampledAt,
@@ -133,9 +108,14 @@ async function collectOnce(deps: Deps): Promise<DiagProcessesResponse> {
   }
 }
 
-function staleBody(reason: MetricReason): DiagProcessesResponse | undefined {
-  if (lastSample === undefined) return undefined
-  return { ...lastSample.body, stale: true, collectReason: reason }
+function unavailable(ids: string[], reason: MetricReason): AgentProcessBlock[] {
+  return ids.map((agentId) => ({
+    agentId,
+    providerStatus: "unavailable",
+    providerReason: reason,
+    processes: [],
+    truncated: false,
+  }))
 }
 
 export async function getProcessDiag(deps: Deps): Promise<DiagProcessesResponse> {
@@ -145,23 +125,7 @@ export async function getProcessDiag(deps: Deps): Promise<DiagProcessesResponse>
   }
   if (inFlight) return inFlight
 
-  const sampling = withCollectDeadline<DiagProcessesResponse>(
-    () => collectOnce(deps),
-    () => {
-      const stale = staleBody("timeout")
-      if (stale !== undefined) return stale
-      return {
-        sampledAt: Date.now(),
-        backendSampledAt: Date.now(),
-        source: isSplitAgentDeployment(deps.env) ? "split" : "local",
-        launcherAvailable: false,
-        truncated: false,
-        collectReason: "timeout",
-        backend: sampleBackend(),
-        agents: [],
-      }
-    },
-  )
+  const sampling = collectOnce(deps)
     .then((body) => {
       lastSample = { at: Date.now(), body }
       return body
@@ -169,7 +133,6 @@ export async function getProcessDiag(deps: Deps): Promise<DiagProcessesResponse>
     .finally(() => {
       inFlight = undefined
     })
-
   inFlight = sampling
   return sampling
 }

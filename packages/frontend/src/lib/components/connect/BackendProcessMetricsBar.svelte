@@ -31,7 +31,7 @@ function scalarText(
 }
 
 const stale = $derived(
-  refreshFailed || (diag ? isDiagSampleStale(diag.backendSampledAt, Date.now(), pollIntervalMs) : false),
+  refreshFailed || diag?.stale === true || (diag ? isDiagSampleStale(diag.backendSampledAt, Date.now(), pollIntervalMs) : false),
 )
 </script>
 

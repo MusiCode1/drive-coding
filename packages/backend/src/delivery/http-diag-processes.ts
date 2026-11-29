@@ -1,4 +1,3 @@
-import type { AgentRegistry } from "@drive-coding/core"
 import { DiagProcessesResponse } from "@drive-coding/core"
 import { type } from "arktype"
 import type { Hono } from "hono"
@@ -7,18 +6,14 @@ import { getProcessDiag } from "./process-diag-collector.js"
 export function registerDiagProcessesHttp(
   app: Hono,
   deps: {
-    registry: AgentRegistry
-    connectionRegistry: {
-      getRuntimeInfo(id: string): { pid: number | null } | null
-    }
+    connectionRegistry: { list(): string[] }
     env: NodeJS.ProcessEnv
   },
 ): void {
   app.get("/api/diag/processes", async (c) => {
     c.header("Cache-Control", "no-store")
     const body = await getProcessDiag({
-      registry: deps.registry,
-      getRuntimeInfo: (id) => deps.connectionRegistry.getRuntimeInfo(id),
+      listAgentIds: () => deps.connectionRegistry.list(),
       env: deps.env,
     })
     const validated = DiagProcessesResponse(body)

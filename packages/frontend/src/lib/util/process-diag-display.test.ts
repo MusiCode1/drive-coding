@@ -58,6 +58,7 @@ describe("metric display", () => {
       text: "0 B",
     })
     expect(formatRssBytes(0)).toBe("0 B")
+    expect(formatRssBytes(1572864)).toBe("1.5 MiB")
   })
 
   it("warming and unavailable cpu", () => {
