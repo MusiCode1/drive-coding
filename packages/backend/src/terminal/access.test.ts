@@ -2,75 +2,86 @@ import { describe, expect, it } from "vitest"
 import { exportJWK, generateKeyPair, SignJWT } from "jose"
 import { createTerminalAccessVerifier } from "./access.js"
 
+const baseConfig = {
+  terminal: {
+    enabled: true,
+    accessTeamDomain: "team.cloudflareaccess.com",
+    audience: "aud-test",
+    allowedUsers: ["user@test"],
+  },
+  publicBaseUrl: "https://app.example",
+}
+
+async function sign(
+  privateKey: CryptoKey,
+  extra?: { email?: string; exp?: string },
+): Promise<string> {
+  const b = new SignJWT({ email: extra?.email ?? "user@test" })
+    .setProtectedHeader({ alg: "RS256", kid: "t1" })
+    .setIssuer("https://team.cloudflareaccess.com")
+    .setAudience("aud-test")
+  if (extra?.exp === "omit") {
+    return b.sign(privateKey)
+  }
+  return b.setExpirationTime(extra?.exp ?? "2h").sign(privateKey)
+}
+
 describe("terminal access JWT", () => {
-  it("rejects missing token", async () => {
-    const v = createTerminalAccessVerifier(
-      {
-        terminal: {
-          enabled: true,
-          accessTeamDomain: "team.cloudflareaccess.com",
-          audience: "aud-test",
-          allowedUsers: ["a@example.com"],
-        },
-        publicBaseUrl: "https://app.example",
-      },
-      { testJwks: { keys: [] } },
-    )
-    const r = await v.verifyHttp({}, "https://app.example")
-    expect(r).toMatchObject({ status: 401 })
-  })
-
-  it("accepts signed token from synthetic JWKS", async () => {
+  it("GET allows missing Origin (same-origin)", async () => {
     const { privateKey, publicKey } = await generateKeyPair("RS256")
     const jwk = await exportJWK(publicKey)
     jwk.alg = "RS256"
     jwk.kid = "t1"
-    const v = createTerminalAccessVerifier(
-      {
-        terminal: {
-          enabled: true,
-          accessTeamDomain: "team.cloudflareaccess.com",
-          audience: "aud-test",
-          allowedUsers: ["user@test"],
-        },
-        publicBaseUrl: "https://app.example",
-      },
-      { testJwks: { keys: [jwk] } },
-    )
-    const jwt = await new SignJWT({ email: "user@test" })
-      .setProtectedHeader({ alg: "RS256", kid: "t1" })
-      .setIssuer("https://team.cloudflareaccess.com")
-      .setAudience("aud-test")
-      .setExpirationTime("2h")
-      .sign(privateKey)
-    const r = await v.verifyHttp({ "Cf-Access-Jwt-Assertion": jwt }, "https://app.example")
-    expect(r).toEqual({ email: "user@test" })
+    const v = createTerminalAccessVerifier(baseConfig, { testJwks: { keys: [jwk] } })
+    const jwt = await sign(privateKey)
+    const r = await v.verifyHttpGet({ "Cf-Access-Jwt-Assertion": jwt }, undefined)
+    expect(r).toMatchObject({ email: "user@test" })
   })
 
-  it("rejects other user", async () => {
+  it("GET rejects foreign Origin when present", async () => {
     const { privateKey, publicKey } = await generateKeyPair("RS256")
     const jwk = await exportJWK(publicKey)
     jwk.alg = "RS256"
     jwk.kid = "t1"
-    const v = createTerminalAccessVerifier(
-      {
-        terminal: {
-          enabled: true,
-          accessTeamDomain: "team.cloudflareaccess.com",
-          audience: "aud-test",
-          allowedUsers: ["allowed@test"],
-        },
-        publicBaseUrl: "https://app.example",
-      },
-      { testJwks: { keys: [jwk] } },
-    )
-    const jwt = await new SignJWT({ email: "other@test" })
-      .setProtectedHeader({ alg: "RS256", kid: "t1" })
-      .setIssuer("https://team.cloudflareaccess.com")
-      .setAudience("aud-test")
-      .setExpirationTime("2h")
-      .sign(privateKey)
-    const r = await v.verifyHttp({ "Cf-Access-Jwt-Assertion": jwt }, "https://app.example")
+    const v = createTerminalAccessVerifier(baseConfig, { testJwks: { keys: [jwk] } })
+    const jwt = await sign(privateKey)
+    const r = await v.verifyHttpGet({ "Cf-Access-Jwt-Assertion": jwt }, "https://evil.example")
     expect(r).toMatchObject({ status: 403 })
+  })
+
+  it("POST requires Origin", async () => {
+    const { privateKey, publicKey } = await generateKeyPair("RS256")
+    const jwk = await exportJWK(publicKey)
+    jwk.alg = "RS256"
+    jwk.kid = "t1"
+    const v = createTerminalAccessVerifier(baseConfig, { testJwks: { keys: [jwk] } })
+    const jwt = await sign(privateKey)
+    const r = await v.verifyHttpWrite({ "Cf-Access-Jwt-Assertion": jwt }, undefined)
+    expect(r).toMatchObject({ status: 403, message: "origin mismatch" })
+  })
+
+  it("empty allowlist denies everyone", async () => {
+    const { privateKey, publicKey } = await generateKeyPair("RS256")
+    const jwk = await exportJWK(publicKey)
+    jwk.alg = "RS256"
+    jwk.kid = "t1"
+    const v = createTerminalAccessVerifier(
+      { ...baseConfig, terminal: { ...baseConfig.terminal, allowedUsers: [] } },
+      { testJwks: { keys: [jwk] } },
+    )
+    const jwt = await sign(privateKey)
+    const r = await v.verifyHttpWrite({ "Cf-Access-Jwt-Assertion": jwt }, "https://app.example")
+    expect(r).toMatchObject({ status: 403 })
+  })
+
+  it("rejects token without exp", async () => {
+    const { privateKey, publicKey } = await generateKeyPair("RS256")
+    const jwk = await exportJWK(publicKey)
+    jwk.alg = "RS256"
+    jwk.kid = "t1"
+    const v = createTerminalAccessVerifier(baseConfig, { testJwks: { keys: [jwk] } })
+    const jwt = await sign(privateKey, { exp: "omit" })
+    const r = await v.verifyHttpWrite({ "Cf-Access-Jwt-Assertion": jwt }, "https://app.example")
+    expect(r).toMatchObject({ status: 401, message: "missing exp" })
   })
 })

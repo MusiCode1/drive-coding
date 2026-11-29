@@ -10,7 +10,8 @@ import { WebSocket, WebSocketServer } from "ws"
 import { safeUrlPathname } from "../delivery/url-safe.js"
 import { createAgentWsHandler } from "../delivery/ws-agent.js"
 import { createEchoWsHandler } from "../delivery/ws-echo.js"
-import { createTerminalWsHandler } from "../delivery/ws-terminal.js"
+import { createTerminalWsHandler, rejectUpgrade } from "../delivery/ws-terminal.js"
+import { TERMINAL_WS_BUSY } from "../terminal/constants.js"
 import { SCOPE_DENIED_BODY, whenScopedWriteAllowed } from "../scope-write.js"
 import { registerConnectionRoute } from "../session-host/http/index.js"
 import type { PatchesBroadcaster } from "../session-host/patches-broadcaster.js"
@@ -144,14 +145,29 @@ export function createWsStack(): WsStack {
 
       const termMatch = pathname.match(/^\/ws\/terminal\/([^/]+)$/)
       if (termMatch) {
-        terminalWss.handleUpgrade(req, socket, head, (ws) => {
-          const id = termMatch[1] ?? ""
-          if (!terminalWs) {
-            ws.close(1011, "terminal ws not ready")
-            return
-          }
-          void terminalWs.onUpgrade(req, ws, id)
-        })
+        const id = termMatch[1] ?? ""
+        if (!terminalWs) {
+          rejectUpgrade(socket, 503, "terminal ws not ready")
+          return
+        }
+        void terminalWs
+          .authenticateUpgrade(req, id)
+          .then((gate) => {
+            if (!gate.ok) {
+              rejectUpgrade(socket, gate.status, gate.message)
+              return
+            }
+            terminalWss.handleUpgrade(req, socket, head, (ws) => {
+              if (terminalWs.isBusy(id)) {
+                ws.close(TERMINAL_WS_BUSY, "busy")
+                return
+              }
+              terminalWs.attach(ws, id, gate.auth)
+            })
+          })
+          .catch(() => {
+            rejectUpgrade(socket, 500, "internal error")
+          })
         return
       }
 

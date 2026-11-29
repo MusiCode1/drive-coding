@@ -191,12 +191,11 @@ export function createTerminalRegistry(opts: {
   }
 
   function end(id: string, email: string): boolean {
-    const rec = assertOwner(id, email)
-    if (!rec) return false
+    const rec = byId.get(id)
+    if (!rec || rec.ownerEmail !== email) return false
     rec.ended = true
     const server = ensureTmux()
     tmuxKillSession(server.socketPath, rec.tmuxSession)
-    byOwnerWorktree.delete(ownerWorktreeKey(rec.ownerEmail, rec.worktreeKey))
     return true
   }
 
@@ -220,6 +219,6 @@ export function createTerminalRegistry(opts: {
     end,
     shutdown,
     tmuxSocketPath: () => ensureTmux().socketPath,
-    tmuxAttachSession: (id: string) => byId.get(id)?.tmuxSession,
+    tmuxAttachSession: (id: string) => getRecord(id)?.tmuxSession,
   }
 }

@@ -27,7 +27,7 @@ export function registerTerminalHttp(
 ): void {
   app.get("/api/agents/:agentId/terminal", async (c) => {
     if (terminalInactive(deps.config)) return c.json({ error: "not found" }, 404)
-    const auth = await deps.access.verifyHttp(headerRecord(c), c.req.header("Origin"))
+    const auth = await deps.access.verifyHttpGet(headerRecord(c), c.req.header("Origin"))
     if (!("email" in auth)) return c.json({ error: auth.message }, auth.status)
     const agentId = c.req.param("agentId")
     const snap = await deps.terminal.getForAgent(agentId, auth.email)
@@ -37,7 +37,7 @@ export function registerTerminalHttp(
 
   app.post("/api/agents/:agentId/terminal", async (c) => {
     if (terminalInactive(deps.config)) return c.json({ error: "not found" }, 404)
-    const auth = await deps.access.verifyHttp(headerRecord(c), c.req.header("Origin"))
+    const auth = await deps.access.verifyHttpWrite(headerRecord(c), c.req.header("Origin"))
     if (!("email" in auth)) return c.json({ error: auth.message }, auth.status)
     const agentId = c.req.param("agentId")
     const opened = await deps.terminal.openForAgent(agentId, auth.email)
@@ -47,7 +47,7 @@ export function registerTerminalHttp(
 
   app.delete("/api/terminals/:id", async (c) => {
     if (terminalInactive(deps.config)) return c.json({ error: "not found" }, 404)
-    const auth = await deps.access.verifyHttp(headerRecord(c), c.req.header("Origin"))
+    const auth = await deps.access.verifyHttpWrite(headerRecord(c), c.req.header("Origin"))
     if (!("email" in auth)) return c.json({ error: auth.message }, auth.status)
     const id = c.req.param("id")
     const ok = deps.terminal.end(id, auth.email)

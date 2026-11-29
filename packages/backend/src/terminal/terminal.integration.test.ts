@@ -96,6 +96,12 @@ describe.skipIf(!linuxBun)("terminal HTTP integration", () => {
     const del = await app.request(`/api/terminals/${opened.id}`, { method: "DELETE", headers })
     expect(del.status).toBe(204)
 
+    const afterEnd = await app.request(`/api/agents/${agent.id}/terminal`, {
+      headers: { "Cf-Access-Jwt-Assertion": token },
+    })
+    const endedSnap = (await afterEnd.json()) as { state: string }
+    expect(endedSnap.state).toBe("ended")
+
     terminal.shutdown()
   })
 
