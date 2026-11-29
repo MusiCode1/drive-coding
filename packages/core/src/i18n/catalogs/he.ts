@@ -411,6 +411,21 @@ export const he: Catalog = {
   // ─── app-title ─── (slice app-title-build-env)
   "appTitle.settings": "הגדרות",
   "appTitle.sessions": "סשנים",
+  "appTitle.terminal": "טרמינל",
+  // ─── standalone terminal ─── (slice standalone-terminal-frontend)
+  "terminal.menu.section": "טרמינל",
+  "terminal.menu.openTab": "פתח טרמינל בלשונית חדשה",
+  "terminal.menu.openHere": "פתח כאן",
+  "terminal.page.backToChat": "חזרה לצ׳אט",
+  "terminal.page.loading": "מתחבר…",
+  "terminal.page.busy": "הטרמינל בשימוש בלשונית אחרת.",
+  "terminal.page.available": "עדיין לא פועלת מעטפת.",
+  "terminal.page.ended": "מעטפת הטרמינל הסתיימה.",
+  "terminal.page.openShell": "הפעל טרמינל",
+  "terminal.page.end": "סיים טרמינל",
+  "terminal.page.error": "חיבור הטרמינל נכשל",
+  "terminal.page.authExpired": "פג תוקף ההתחברות — התחבר מחדש",
+  "terminal.page.retry": "נסה שוב",
   // ─── slash commands ─── (slice-slash-commands)
   "slash.commandsList": "רשימת פקודות slash",
   // ─── session budget meter ─── (slice session-budget-meter)

@@ -44,7 +44,9 @@ describe("agent-api gate helpers", () => {
     const keys = documentableRouteKeys(REPO_ROOT)
     expect(keys.has("get /api/health")).toBe(true)
     expect(keys.has("get /*")).toBe(false)
-    // 42 since fix-session-url-hijack C1: GET /api/sessions/:cliKind/:sessionId
-    expect(keys.size).toBe(42)
+    expect(keys.has("get /api/agents/:agentId/terminal")).toBe(true)
+    expect(keys.has("post /api/agents/:agentId/terminal")).toBe(true)
+    expect(keys.has("delete /api/terminals/:id")).toBe(true)
+    expect(keys.size).toBe(45)
   })
 })

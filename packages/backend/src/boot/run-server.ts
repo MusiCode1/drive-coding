@@ -9,21 +9,29 @@ import { removeInstance, setSelfBaseUrl, writeInstance } from "../instances.js"
 import { resolveTls } from "../tls.js"
 import { buildApp } from "./app.js"
 import { createAppWithCors } from "./create-app.js"
-import { createDeps } from "./deps.js"
+import { type CreateDepsOpts, createDeps } from "./deps.js"
 import { prepareBoot } from "./prepare-boot.js"
 import { registerShutdownHandlers } from "./shutdown.js"
 import { createWsStack } from "./ws.js"
 
 const log = createLogger("backend.server")
 
-export async function startBackendServer(): Promise<void> {
+export type StartBackendServerOptions = {
+  /** Harness may pass terminalAccess JWKS seams; production bin passes nothing. */
+  createDepsOpts?: CreateDepsOpts
+}
+
+export async function startBackendServer(options?: StartBackendServerOptions): Promise<void> {
   const { config, bootDeadlineAt } = await prepareBoot()
 
   preferPathClaudeExecutable()
 
   const app = createAppWithCors(config)
 
-  const { deps, disposables } = await createDeps(config, process.env, app, { bootDeadlineAt })
+  const { deps, disposables } = await createDeps(config, process.env, app, {
+    bootDeadlineAt,
+    ...options?.createDepsOpts,
+  })
 
   const ws = createWsStack()
 
@@ -75,6 +83,7 @@ export async function startBackendServer(): Promise<void> {
       disposables,
       echoWss: ws.echoWss,
       agentWss: ws.agentWss,
+      terminalWss: ws.terminalWss,
       httpServer,
       boundPort,
       removeInstance: (p) => removeInstance(p, deps.env),

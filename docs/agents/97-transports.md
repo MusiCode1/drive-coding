@@ -15,10 +15,13 @@ routes:
   - DELETE /api/mcp
   - POST /api/agents/:id/subscribe
   - DELETE /api/agents/:id/connection
+  - GET /api/agents/:agentId/terminal
+  - POST /api/agents/:agentId/terminal
+  - DELETE /api/terminals/:id
 mcp_tools:
   - session_subscribe
-docs_version: 1.10.3
-updated: 2026-11-21
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # Transports
@@ -71,6 +74,23 @@ Prefer MCP for **`session_*`** tools when your CLI already speaks MCP; prefer HT
 ## WebSocket (browser FE)
 
 **`/ws/agent/:id`** and **`/ws/echo`** exist for the drive-first PWA (`boot/ws.ts:96`, `boot/ws.ts:103`). They are **intentionally omitted** from `openapi.json` and from `routes:` here — coding agents on the same host should use HTTP/MCP, not impersonate the browser WS client.
+
+## Standalone terminal
+
+The terminal is disabled by default. When enabled, it requires Linux, Bun, tmux,
+an approved workspace root, an HTTPS origin and a verified Cloudflare Access user.
+The shell is scoped to that user and the agent's Git worktree. For directories
+outside Git, it is scoped to the agent's resolved working directory.
+
+| Route | Success |
+|---|---|
+| `GET /api/agents/:agentId/terminal` | `200` with `state` of `available`, `running`, or `ended`. A running shell also includes a `terminal` descriptor. |
+| `POST /api/agents/:agentId/terminal` | `200` with `{ id, machine, cwd }` for the existing or newly opened shell. |
+| `DELETE /api/terminals/:id` | `204` after the owner ends the shell. |
+
+The browser uses `/ws/terminal/:id` for terminal input, resizing and output. It
+connects independently of the chat transport. The server allows one interactive
+connection per shell and keeps the shell available for reconnection after a drop.
 
 ## DELETE /api/agents/:id/connection
 

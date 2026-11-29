@@ -18,8 +18,8 @@ routes:
   - POST /api/client-log
   - POST /api/reload-config
   - GET /api/options
-docs_version: 1.9.1
-updated: 2026-10-27
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # Diagnostics and operations
@@ -100,3 +100,16 @@ Three **`CONFIG_SPECS`** keys set the escalation default per action group (cross
 **Parsing:** config-file / reload path uses **`CONFIG_SPECS[].parse`**: trim; empty → omitted; non-empty must be exact lowercase enum via **`parseScopePolicyValue`** — otherwise the spec parser falls back to **`configDefault`** (`ask`). Raw ENV reads (escalation, no override) use **`parseScopePolicyValue` only** — invalid values (e.g. `ALLOW`) are treated as unset and the resolver falls through to default. **`permissionTimeoutMs`** is unrelated — it bounds permission UI wait time, not scope selectors.
 
 **Lifetime / hot reload:** the three ENV names are in **`HOT_KEYS`** (`packages/backend/src/config/runtime-config.ts`). **`POST /api/reload-config`** reapplies effective config → **`process.env`** for them (same as other hot keys). Snapshot resolution order is unchanged: in-memory **`PATCH /api/scope-policy`** override wins when set (`sources.override`); reload **does not** clear overrides. Without override, escalation re-reads ENV per use. **Backend restart** drops PATCH overrides; effective policy is then override (none) → ENV → config file → default. For immediate UI/API changes without editing config files, use **`PATCH /api/scope-policy`** (`60-identity-and-scopes.md`).
+
+## Standalone terminal (boot config)
+
+| Config key | Environment variable | Purpose |
+|---|---|---|
+| `terminal.enabled` | `TERMINAL_ENABLED` | Enables terminal startup. Defaults to false. |
+| `terminal.allowedRoot` | `TERMINAL_ALLOWED_ROOT` | Workspace root for eligible agent directories. |
+| `terminal.accessTeamDomain` | `TERMINAL_ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain used to verify tokens. |
+| `terminal.audience` | `TERMINAL_AUDIENCE` | Audience of the Cloudflare Access application. |
+| `terminal.allowedUsers` | `TERMINAL_ALLOWED_USERS` | Allowed user emails. Separate entries with commas in the environment variable. |
+
+Set `publicBaseUrl` to the application's HTTPS origin and serve terminal pages
+and API endpoints from that origin. These settings take effect at backend startup.

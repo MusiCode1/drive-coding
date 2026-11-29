@@ -10,8 +10,8 @@ tags: [ui]
 surface: [ui]
 stability: transitional
 routes: []
-docs_version: 1.10.0
-updated: 2026-11-18
+docs_version: 1.10.6
+updated: 2026-11-29
 ---
 
 # UI reference
@@ -148,6 +148,17 @@ the current session alongside message history.
 
 On **mobile width**, the same panel content sits behind **Drag to open** instead of staying
 visible; the header **Menu** button may be absent in favor of that drag affordance.
+
+## Terminal (`/terminal/<agentId>`)
+
+When the current agent has a terminal available, **Open terminal in new tab** in the session
+panel opens a new browser tab. **Open here** opens the same page in the current tab
+and is useful in the PWA. The terminal page shows the machine and starting directory
+and includes a link back to chat.
+
+The shell keeps running when the page closes or the connection drops. Return to
+the terminal to resume it. **End terminal** stops the shell. After it ends, opening
+a new shell requires a user action.
 
 ## Settings (`/settings`)
 

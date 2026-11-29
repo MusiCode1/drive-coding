@@ -54,6 +54,7 @@ export type ConfigDefaultKey =
   | "scopeMessagePolicy"
   | "scopeUpdatePolicy"
   | "scopeClosePolicy"
+  | "terminal.enabled"
 
 export type ConfigDefaults = {
   port: number
@@ -64,6 +65,7 @@ export type ConfigDefaults = {
   scopeMessagePolicy: "ask" | "allow" | "deny"
   scopeUpdatePolicy: "ask" | "allow" | "deny"
   scopeClosePolicy: "ask" | "allow" | "deny"
+  "terminal.enabled": boolean
 }
 
 /** Read a product default. Throws if the key has none — that is a catalog bug. */
@@ -210,6 +212,26 @@ export const CONFIG_SPECS = [
     env: "LOG_FORMAT",
     parse: (raw: string) =>
       raw === "pretty" || raw === "json" || raw === "both" ? raw : undefined,
+  },
+  {
+    key: "terminal.enabled",
+    env: "TERMINAL_ENABLED",
+    parse: (raw: string) => raw === "1" || raw.toLowerCase() === "true",
+    serialize: (v: unknown) => (v ? "1" : "0"),
+    default: false,
+  },
+  { key: "terminal.allowedRoot", env: "TERMINAL_ALLOWED_ROOT" },
+  { key: "terminal.accessTeamDomain", env: "TERMINAL_ACCESS_TEAM_DOMAIN" },
+  { key: "terminal.audience", env: "TERMINAL_AUDIENCE" },
+  {
+    key: "terminal.allowedUsers",
+    env: "TERMINAL_ALLOWED_USERS",
+    parse: (raw: string) =>
+      raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    serialize: (v: unknown) => (v as readonly string[]).join(","),
   },
 ] as const satisfies ReadonlyArray<ConfigSpec>
 

@@ -36,6 +36,8 @@ import { sessionPathWithTransport } from "$lib/session/session-url"
 import { filterSessions } from "$lib/util/filter-sessions"
 import DisplayOptionsRow from "./DisplayOptionsRow.svelte"
 import SessionActionsRow from "./SessionActionsRow.svelte"
+import SessionTerminalLinks from "./SessionTerminalLinks.svelte"
+import SessionThinkingTokensSelect from "./SessionThinkingTokensSelect.svelte"
 
 const t = getI18n().t
 const session = getSession()
@@ -78,31 +80,6 @@ async function onDeleteSession(id: string) {
 // ─── slice leave-running-background: יציאה בלי להרוג ───
 
 // ⚙ toggle (מובייל): ב-/settings → חזרה ל-/chat, אחרת → פתיחה + סגירת ה-sheet.
-
-// ─── slice FEAT-thinking-live: thinking tokens control ───
-
-/** ערכי thinking: off=null, low=4000, medium=8000, high=16000 */
-const THINKING_VALUES: Record<string, number | null> = {
-  off: null,
-  low: 4000,
-  medium: 8000,
-  high: 16000,
-}
-
-let thinkingLevel = $state<string>("off")
-
-async function onThinkingChange(v: string) {
-  thinkingLevel = v
-  const n = THINKING_VALUES[v] ?? null
-  await session.setThinkingTokens(n)
-}
-
-const thinkingOptions = $derived([
-  { value: "off", label: t("agentOptions.thinking.off") },
-  { value: "low", label: t("agentOptions.thinking.low") },
-  { value: "medium", label: t("agentOptions.thinking.medium") },
-  { value: "high", label: t("agentOptions.thinking.high") },
-])
 
 // ─── helper — flatten select options (groups → flat list) ───
 type SelectOpt = { value: string; name: string; description?: string | null }
@@ -247,6 +224,8 @@ $effect(() => {
      שורת הפעולות מעל נשארת קבועה (shrink-0); מתגי התצוגה נגללים — במובייל הם אוכלים גובה. -->
 <div class="flex flex-col gap-4 flex-1 min-h-0 overflow-y-auto chat-scroll -mx-1 px-1">
 
+<SessionTerminalLinks />
+
 {#if hasSession}
 <SessionTitleField />
 <SessionFieldsList />
@@ -334,19 +313,7 @@ $effect(() => {
       {/if}
     </div>
 
-    <!-- thinking-tokens — gated על capabilities -->
-    {#if session.supports.thinkingTokens}
-    <label class="flex flex-col gap-1">
-      <span class="text-[11px] px-1" style="color:var(--fg-dim)">{t("agentOptions.thinking.label")}</span>
-      <Select
-        value={thinkingLevel}
-        options={thinkingOptions}
-        title={t("agentOptions.thinking.label")}
-        ariaLabel={t("agentOptions.thinking.label")}
-        onchange={onThinkingChange}
-      />
-    </label>
-    {/if}
+    <SessionThinkingTokensSelect />
 
     <!-- שאר configOptions (לא הבורר הראשי של mode/model; כולל אחים באותה קטגוריה — #63) -->
     {#each extraOptions as opt (opt.id)}

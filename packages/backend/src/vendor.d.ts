@@ -30,9 +30,38 @@ declare module "@musicode1/codex-acp/lib" {
  * which pollutes globalThis and breaks @types/node's fetch types.
  */
 declare namespace Bun {
-  export function file(path: string | URL): import("node:buffer").Blob
-}
+  export class Terminal {
+    constructor(opts?: {
+      cols?: number
+      rows?: number
+      name?: string
+      data?: (terminal: Terminal, data: Uint8Array) => void
+      drain?: (terminal: Terminal) => void
+    })
+    write(data: string | Uint8Array): void
+    resize(cols: number, rows: number): void
+    close(): void
+    setRawMode(raw: boolean): void
+    ref(): void
+    unref(): void
+  }
 
-declare var Bun: {
-  file: typeof Bun.file
+  export function which(cmd: string): string | null
+
+  export function file(path: string | URL): import("node:buffer").Blob
+  export function spawn(
+    cmd: string[],
+    opts?: {
+      cwd?: string
+      env?: Record<string, string>
+      terminal?:
+        | Bun.Terminal
+        | {
+            cols?: number
+            rows?: number
+            data?: (t: Bun.Terminal, d: Uint8Array) => void
+            drain?: (t: Bun.Terminal) => void
+          }
+    },
+  ): { terminal: Bun.Terminal | null; exited: Promise<number>; kill: (code?: number) => void }
 }

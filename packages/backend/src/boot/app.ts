@@ -34,6 +34,7 @@ import { registerProxyHttp } from "../delivery/http-proxy.js"
 import { registerReloadConfigHttp } from "../delivery/http-reload-config.js"
 import { registerHttpScopePolicy } from "../delivery/http-scope-policy.js"
 import { registerSessionLookupHttp } from "../delivery/http-session-lookup.js"
+import { registerTerminalHttp } from "../delivery/http-terminal.js"
 import { registerTokenUsageHttp } from "../delivery/http-token-usage.js"
 import { registerTtsCapabilitiesHttp } from "../delivery/http-tts-capabilities.js"
 import { registerUsageHttp } from "../delivery/http-usage.js"
@@ -117,6 +118,11 @@ export async function buildApp(
   registerSessionLookupHttp(app, { sessionHistoryStore })
   registerCliUsageHttp(app, { sessionHistoryStore })
   registerCliAvailabilityHttp(app, env)
+  registerTerminalHttp(app, {
+    terminal: deps.terminalRegistry,
+    access: deps.terminalAccess,
+    config,
+  })
 
   // Extended: the same event also re-resolves config.jsonc + secrets.json and
   // applies the values that are safe to change while the process is running.

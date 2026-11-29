@@ -31,15 +31,14 @@ describe("openapi and RPC doc coupling", () => {
     expect(mentioned).toHaveLength(10)
   })
 
-  it("openapi.json carries 42 HTTP operations", () => {
+  it("openapi.json carries 45 HTTP operations", () => {
     const spec = JSON.parse(fs.readFileSync(OPENAPI, "utf8")) as {
       paths?: Record<string, Record<string, unknown>>
     }
     const ops = Object.values(spec.paths ?? {}).flatMap((item) =>
       Object.keys(item).filter((k) => !k.startsWith("x-") && k !== "parameters"),
     )
-    // 42 since fix-session-url-hijack C1: GET /api/sessions/:cliKind/:sessionId
-    expect(ops).toHaveLength(42)
+    expect(ops).toHaveLength(45)
   })
 
   it("McpToolName union has thirteen members (includes notify_parent)", () => {
@@ -48,7 +47,7 @@ describe("openapi and RPC doc coupling", () => {
     expect(names).toContain("notify_parent")
   })
 
-  it("openapi.json status codes match agent HTTP handlers for four core operations", () => {
+  it("openapi.json status codes match agent HTTP handlers", () => {
     const spec = JSON.parse(fs.readFileSync(OPENAPI, "utf8")) as {
       paths: Record<string, Record<string, { responses?: Record<string, unknown> }>>
     }
@@ -56,9 +55,18 @@ describe("openapi and RPC doc coupling", () => {
       Object.keys(spec.paths[path]?.[method]?.responses ?? {}).sort()
 
     expect(keys("post", "/api/agents/:id/rpc")).toEqual(["200", "202", "400", "404", "409", "503"])
-    expect(keys("post", "/api/agents/:id/subscribe")).toEqual(["204", "400", "404"])
+    expect(keys("post", "/api/agents/:id/subscribe")).toEqual(["204", "400", "403", "404"])
     expect(keys("post", "/api/agents")).toEqual(["201", "400", "500"])
     expect(keys("delete", "/api/agents/:id")).toEqual(["204", "404"])
+    expect(keys("get", "/api/agents/:agentId/terminal")).toEqual(["200", "401", "403", "404"])
+    expect(keys("post", "/api/agents/:agentId/terminal")).toEqual([
+      "200",
+      "401",
+      "403",
+      "404",
+      "500",
+    ])
+    expect(keys("delete", "/api/terminals/:id")).toEqual(["204", "401", "403", "404"])
   })
 
   it("openapi.json status codes match agent docs HTTP handlers", () => {

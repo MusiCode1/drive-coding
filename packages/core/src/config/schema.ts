@@ -47,6 +47,18 @@ export const DriveCodingConfig = type({
   "https?": type("boolean").or({ key: "string", cert: "string" }),
   // cliSpecs: per-CLI override map. Per-entry validation stays in cli-config-file.ts.
   "cliSpecs?": "Record<string, unknown>",
+  /** Standalone browser terminal (Bun.Terminal + tmux). Off unless terminal.enabled. */
+  "terminal?": {
+    "enabled?": "boolean",
+    /** Only realpath(cwd)s under this root may host a shell. */
+    "allowedRoot?": "string",
+    /** Cloudflare Access team host, e.g. `myteam.cloudflareaccess.com` (issuer + JWKS). */
+    "accessTeamDomain?": "string",
+    /** Access application AUD tag — verified on every request. */
+    "audience?": "string",
+    /** Emails (Cf-Access identity) allowed to open a terminal. */
+    "allowedUsers?": "string[]",
+  },
 })
 
 export type DriveCodingConfig = typeof DriveCodingConfig.infer

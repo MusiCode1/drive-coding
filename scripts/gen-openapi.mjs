@@ -175,7 +175,65 @@ const rpcRequestBody = {
 }
 
 /** Per-operation overrides keyed by `method path`. */
+const terminalDescriptor = {
+  type: "object",
+  required: ["id", "machine", "cwd"],
+  properties: {
+    id: { type: "string" },
+    machine: { type: "string" },
+    cwd: { type: "string" },
+  },
+}
+
+const terminalAccessErrors = {
+  401: jsonErrorResponse("Cloudflare Access authentication required"),
+  403: jsonErrorResponse("Terminal access denied"),
+  404: jsonErrorResponse("Terminal feature or requested resource unavailable"),
+}
+
 const SPECIAL = {
+  "get /api/agents/:agentId/terminal": {
+    responses: {
+      200: {
+        description: "Terminal availability for the agent",
+        content: {
+          "application/json": {
+            schema: {
+              oneOf: [
+                {
+                  type: "object",
+                  required: ["state"],
+                  properties: { state: { enum: ["available", "ended"] } },
+                },
+                {
+                  type: "object",
+                  required: ["state", "terminal"],
+                  properties: { state: { const: "running" }, terminal: terminalDescriptor },
+                },
+              ],
+            },
+          },
+        },
+      },
+      ...terminalAccessErrors,
+    },
+  },
+  "post /api/agents/:agentId/terminal": {
+    responses: {
+      200: {
+        description: "New or existing terminal",
+        content: { "application/json": { schema: terminalDescriptor } },
+      },
+      ...terminalAccessErrors,
+      500: jsonErrorResponse("Terminal could not be started"),
+    },
+  },
+  "delete /api/terminals/:id": {
+    responses: {
+      ...noContentResponse("Terminal ended"),
+      ...terminalAccessErrors,
+    },
+  },
   "post /api/agents": {
     requestBody: requestBodyFromSchema("#/components/schemas/CreateAgentInputFull"),
     responses: {
@@ -533,8 +591,8 @@ if (!docsVersion) {
 }
 
 const { paths, count } = buildPaths()
-if (count !== 42) {
-  console.error(`🔴 expected 42 documentable operations, got ${count}`)
+if (count !== 45) {
+  console.error(`🔴 expected 45 documentable operations, got ${count}`)
   process.exit(1)
 }
 

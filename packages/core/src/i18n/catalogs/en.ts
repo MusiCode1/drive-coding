@@ -415,6 +415,21 @@ export const en: Catalog = {
   // ─── app-title ─── (slice app-title-build-env)
   "appTitle.settings": "Settings",
   "appTitle.sessions": "Sessions",
+  "appTitle.terminal": "Terminal",
+  // ─── standalone terminal ─── (slice standalone-terminal-frontend)
+  "terminal.menu.section": "Terminal",
+  "terminal.menu.openTab": "Open terminal in new tab",
+  "terminal.menu.openHere": "Open here",
+  "terminal.page.backToChat": "Back to chat",
+  "terminal.page.loading": "Connecting…",
+  "terminal.page.busy": "Terminal is in use in another tab.",
+  "terminal.page.available": "No shell is running yet.",
+  "terminal.page.ended": "This terminal session has ended.",
+  "terminal.page.openShell": "Start terminal",
+  "terminal.page.end": "End terminal",
+  "terminal.page.error": "Terminal connection failed",
+  "terminal.page.authExpired": "Session expired — sign in again",
+  "terminal.page.retry": "Try again",
   // ─── slash commands ─── (slice-slash-commands)
   "slash.commandsList": "Slash commands",
   // ─── session budget meter ─── (slice session-budget-meter)

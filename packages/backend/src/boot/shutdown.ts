@@ -14,6 +14,7 @@ export type ShutdownOpts = {
   disposables: Disposable[]
   echoWss: WebSocketServer
   agentWss: WebSocketServer
+  terminalWss?: WebSocketServer
   httpServer: ServerType
   boundPort: number
   removeInstance: (port: number) => void
@@ -37,6 +38,7 @@ export async function gracefulShutdown(opts: ShutdownOpts): Promise<void> {
     }
     opts.echoWss.close()
     opts.agentWss.close()
+    opts.terminalWss?.close()
     await new Promise<void>((r) => opts.httpServer.close(() => r()))
   } catch (e) {
     procLog.error({ err: e }, "error during shutdown")

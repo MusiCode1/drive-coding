@@ -1,5 +1,5 @@
 {
-  "docsVersion": "1.10.5",
+  "docsVersion": "1.10.6",
   "docs": [
     {
       "id": "orientation",
@@ -205,7 +205,7 @@
       "tags": ["ui"],
       "surface": ["ui"],
       "stability": "transitional",
-      "docs_version": "1.10.0",
+      "docs_version": "1.10.6",
       "routes": [],
       "mcp_tools": [],
       "path": "docs/agents/46-ui-reference.md",
@@ -214,6 +214,7 @@
         "Connect (`/`)",
         "Deep link — new session (`/chat/<cliKind>/new?cwd=<path>`)",
         "Chat (`/chat/<cliKind>/<sessionId>`)",
+        "Terminal (`/terminal/<agentId>`)",
         "Settings (`/settings`)",
         "Usage (`/usage`)",
         "Answering common questions",
@@ -398,7 +399,7 @@
       "tags": ["diagnostics"],
       "surface": ["http"],
       "stability": "stable",
-      "docs_version": "1.9.1",
+      "docs_version": "1.10.6",
       "routes": [
         "GET /api/diag",
         "GET /api/usage/summary",
@@ -419,7 +420,8 @@
         "POST /api/reload-config",
         "Hot-reload timeout keys",
         "GET /api/options",
-        "Scope action policy (boot config)"
+        "Scope action policy (boot config)",
+        "Standalone terminal (boot config)"
       ]
     },
     {
@@ -484,13 +486,16 @@
       "tags": ["transports"],
       "surface": ["http", "mcp"],
       "stability": "stable",
-      "docs_version": "1.10.3",
+      "docs_version": "1.10.6",
       "routes": [
         "GET /api/mcp",
         "POST /api/mcp",
         "DELETE /api/mcp",
         "POST /api/agents/:id/subscribe",
-        "DELETE /api/agents/:id/connection"
+        "DELETE /api/agents/:id/connection",
+        "GET /api/agents/:agentId/terminal",
+        "POST /api/agents/:agentId/terminal",
+        "DELETE /api/terminals/:id"
       ],
       "mcp_tools": ["session_subscribe"],
       "path": "docs/agents/97-transports.md",
@@ -502,6 +507,7 @@
         "The same bus over MCP — `session_subscribe`",
         "MCP Streamable HTTP — `/api/mcp`",
         "WebSocket (browser FE)",
+        "Standalone terminal",
         "DELETE /api/agents/:id/connection"
       ]
     },
