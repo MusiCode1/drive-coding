@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer"
 import type { Context } from "hono"
 import { CONNECTION_ID_HEADER, VIEWER_ID_HEADER } from "./connection-id.js"
 
@@ -54,7 +55,14 @@ export function readViewerId(input: ViewerIdInput): ViewerIdResult {
     ...input.query.getAll("connectionId"),
     ...headerValues(input, CONNECTION_ID_HEADER),
   ]
-  return candidates.every((value) => value === viewerId) ? { ok: true, viewerId } : { ok: false }
+  if (!candidates.every((value) => value === viewerId)) return { ok: false }
+
+  // Bun may decode a Latin-1 query ID into a wide string that Headers rejects.
+  // Rebuild its bytes after validation to keep the same value on both runtimes.
+  const headerValue = /[^\x20-\x7e]/.test(viewerId)
+    ? Buffer.from(viewerId, "latin1").toString("latin1")
+    : viewerId
+  return { ok: true, viewerId: headerValue }
 }
 
 export function readHttpViewerId(c: Context): ViewerIdResult {

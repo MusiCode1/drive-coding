@@ -278,16 +278,9 @@ export function createConnectionRegistry(opts?: {
     listHttpViewers(agentId) {
       const e = map.get(agentId)
       if (!e) return []
-      const out: Array<{
-        viewerId: string
-        lastSeenAt: number
-        stream?: ReadableStream<unknown>
-      }> = []
-      for (const [viewerId, row] of e.viewers) {
-        if (row.via === "http")
-          out.push({ viewerId, lastSeenAt: row.lastSeenAt, stream: row.stream })
-      }
-      return out
+      return [...e.viewers]
+        .filter(([, row]) => row.via === "http")
+        .map(([viewerId, { lastSeenAt, stream }]) => ({ viewerId, lastSeenAt, stream }))
     },
 
     listViewerRows(agentId) {

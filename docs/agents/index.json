@@ -1,5 +1,5 @@
 {
-  "docsVersion": "1.18.0",
+  "docsVersion": "1.19.0",
   "docs": [
     {
       "id": "orientation",
@@ -39,7 +39,7 @@
       "tags": ["connect"],
       "surface": ["http", "mcp", "cli"],
       "stability": "stable",
-      "docs_version": "1.12.0",
+      "docs_version": "1.19.0",
       "routes": ["GET /api/health"],
       "mcp_tools": [],
       "path": "docs/agents/10-connect.md",
@@ -50,7 +50,8 @@
         "Environment variables injected into agents",
         "Loopback base versus public origin",
         "HTTP versus MCP versus CLI (connect angle)",
-        "When connect fails"
+        "When connect fails",
+        "Discover viewer support"
       ]
     },
     {
@@ -65,7 +66,7 @@
       "tags": ["session", "ownership", "turnstate"],
       "surface": ["http", "mcp"],
       "stability": "stable",
-      "docs_version": "1.17.2",
+      "docs_version": "1.19.0",
       "routes": [
         "GET /api/agents",
         "POST /api/agents",
@@ -225,7 +226,7 @@
       "tags": ["ui"],
       "surface": ["ui"],
       "stability": "transitional",
-      "docs_version": "1.16.0",
+      "docs_version": "1.19.0",
       "routes": [],
       "mcp_tools": [],
       "path": "docs/agents/46-ui-reference.md",
@@ -471,7 +472,7 @@
       "tags": ["errors", "rpc"],
       "surface": ["http", "mcp"],
       "stability": "stable",
-      "docs_version": "1.18.0",
+      "docs_version": "1.19.0",
       "routes": [],
       "mcp_tools": [],
       "path": "docs/agents/95-errors.md",
@@ -522,14 +523,15 @@
       "tags": ["transports"],
       "surface": ["http", "mcp"],
       "stability": "stable",
-      "docs_version": "1.18.0",
+      "docs_version": "1.19.0",
       "routes": [
         "GET /api/mcp",
         "POST /api/mcp",
         "DELETE /api/mcp",
         "POST /api/agents/:id/subscribe",
         "DELETE /api/agents/:id/subscribe",
-        "DELETE /api/agents/:id/connection"
+        "DELETE /api/agents/:id/connection",
+        "DELETE /api/agents/:id/viewer"
       ],
       "mcp_tools": ["session_subscribe", "agent_subscribe", "agent_unsubscribe"],
       "path": "docs/agents/97-transports.md",
@@ -542,7 +544,7 @@
         "Stop receiving agent events",
         "MCP Streamable HTTP — `/api/mcp`",
         "WebSocket — session channel",
-        "DELETE /api/agents/:id/connection"
+        "DELETE /api/agents/:id/viewer"
       ]
     },
     {
