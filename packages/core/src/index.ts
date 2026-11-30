@@ -12,3 +12,6 @@ export * from "./voice/translation-prompt"
 export * from "./image/resize-plan"
 // ─── system ───
 export * from "./system/machine-stats"
+export * from "./system/process-diag-schema"
+// ─── linux ─── (slice local-agent-process-metrics)
+export * from "./linux/proc-parse"

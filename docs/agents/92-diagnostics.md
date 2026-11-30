@@ -12,13 +12,14 @@ surface: [http]
 stability: stable
 routes:
   - GET /api/diag
+  - GET /api/diag/processes
   - GET /api/usage/summary
   - GET /api/usage/clis
   - GET /api/usage/tokens
   - POST /api/client-log
   - POST /api/reload-config
   - GET /api/options
-docs_version: 1.9.1
+docs_version: 1.10.0
 updated: 2026-10-27
 ---
 
@@ -34,6 +35,14 @@ updated: 2026-10-27
 | `GET /api/diag` | `200` JSON (short cache — `http-cache`) | `http-health.ts:57`, `http-health.ts:108` |
 
 If the event loop is fully frozen, this handler never runs and the fetch times out — that timeout is itself a signal (`http-health.ts:7-9`).
+
+## Process CPU and RSS
+
+| Route | Status | Anchor |
+|-------|--------|--------|
+| `GET /api/diag/processes` | `200` JSON (`no-store`) | `http-diag-processes.ts` |
+
+Read-only snapshot of backend RSS/CPU plus per-agent process rows when ownership is verified (systemd unit + cgroup on Linux). `warming` means the first CPU delta has not been taken yet; `unavailable` carries a structured `reason` (`timeout`, `unverified`, `unsupported`, …). Local deployment only (`source: local`). Calls within two seconds share a sample. `sampledAt` timestamps the agent sample and `backendSampledAt` timestamps the backend independently. CPU is a percentage of one logical core. Process RSS and unit memory are reported separately in bytes.
 
 ## Session history storage
 

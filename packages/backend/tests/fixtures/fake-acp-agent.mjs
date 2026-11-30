@@ -5,7 +5,55 @@
  * run a turn: `initialize`, `session/new`, `session/prompt` (which streams one
  * chunk and ends the turn), plus `_test/exit`. Deterministic and offline, so a
  * test can assert on exact text without a model in the loop.
+ *
+ * With DC_PROCESS_FIXTURE=1, spawns a child + CPU/RSS grandchild for process metrics preview.
  */
+import { spawn } from "node:child_process"
+import { createInterface } from "node:readline"
+
+const PROCESS_FIXTURE =
+  process.env.DC_PROCESS_FIXTURE === "1" || process.argv.includes("--process-fixture")
+
+const loadScript = `
+const memory = new Uint8Array(8 * 1024 * 1024).fill(37)
+setInterval(() => {
+  const deadline = performance.now() + 6
+  while (performance.now() < deadline) memory[0]++
+}, 60)
+setTimeout(() => process.exit(0), 300_000)
+`
+
+async function startProcessFixture() {
+  if (!PROCESS_FIXTURE) return
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      `
+    const { spawn } = await import("node:child_process")
+    const grandchild = spawn(process.execPath, ["-e", ${JSON.stringify(loadScript)}], {
+      stdio: "ignore",
+    })
+    console.log(grandchild.pid)
+    ${loadScript}
+  `,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  )
+  const output = createInterface({ input: child.stdout })
+  try {
+    for await (const line of output) {
+      const grandchildPid = Number(line)
+      if (Number.isSafeInteger(grandchildPid) && grandchildPid > 0) return
+    }
+  } finally {
+    output.close()
+    child.stdout?.destroy()
+  }
+}
+
+void startProcessFixture()
+
 let buf = ""
 const send = (o) => process.stdout.write(`${JSON.stringify(o)}\n`)
 

@@ -21,7 +21,9 @@ import { registerCliUsageHttp } from "../delivery/http-cli-usage.js"
 import { registerClientLogHttp } from "../delivery/http-client-log.js"
 import { registerDocsHttp } from "../delivery/http-docs.js"
 import { registerFsFileHttp } from "../delivery/http-fs-file.js"
+import { registerDiagProcessesHttp } from "../delivery/http-diag-processes.js"
 import { registerHealthHttp } from "../delivery/http-health.js"
+import { hasSystemdUser } from "../agents/agent-launcher.js"
 import {
   registerFsBrowseHttp,
   registerProjectsHttp,
@@ -103,6 +105,10 @@ export async function buildApp(
   registerDocsHttp(app)
   agentDocFiles()
   registerHealthHttp(app, { registry, connectionRegistry })
+  registerDiagProcessesHttp(app, {
+    connectionRegistry,
+    systemdUser: hasSystemdUser(env),
+  })
   registerProjectsHttp(app, { sessionHistoryStore })
   registerRecordingsHttp(app, { recordingsStore })
   registerRecordingsPostHttp(app, { recordingsStore })

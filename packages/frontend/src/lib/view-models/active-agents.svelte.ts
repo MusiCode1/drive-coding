@@ -8,6 +8,7 @@
  */
 import type { AgentPublic } from "@drive-coding/core"
 import { listAgents, deleteAgent, setAgentPersistent } from "$lib/adapters/agents-api"
+import { ProcessDiagVM } from "./process-diag-vm.svelte"
 
 export type AgentGroup = { root: AgentPublic; children: AgentPublic[] }
 
@@ -15,6 +16,9 @@ export class ActiveAgents {
   agents = $state<AgentPublic[]>([])
   loading = $state(false)
   error = $state<string | null>(null)
+
+  /** GET /api/diag/processes — owned here because layout creates this VM once (FE golden rule #2). */
+  processDiag = new ProcessDiagVM()
 
   refresh = async (): Promise<void> => {
     this.loading = true
@@ -36,6 +40,10 @@ export class ActiveAgents {
   kill = async (id: string): Promise<void> => {
     await deleteAgent(id)
     await this.refresh()
+  }
+
+  attachProcessMetricsPolling(intervalMs: number): () => void {
+    return this.processDiag.attachPolling(intervalMs)
   }
 
   /** slice agent-tree-display: קיבוץ סוכני-משנה תחת ההורה (רמה אחת, §3 בבריף). */

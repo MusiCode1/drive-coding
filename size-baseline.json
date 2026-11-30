@@ -644,10 +644,10 @@
       "codeLines": 135
     },
     "packages/frontend/src/lib/components/connect/ActiveProcessesPanel.svelte": {
-      "metric": 133,
-      "impurity": 4,
+      "metric": 74,
+      "impurity": 3,
       "class": "mixed",
-      "codeLines": 592
+      "codeLines": 265
     },
     "packages/frontend/src/lib/components/connect/CwdPathCombo.svelte": {
       "metric": 97,

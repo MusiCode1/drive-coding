@@ -13,6 +13,10 @@
 import { createLogger } from "@drive-coding/core/log"
 import { decodeWireLine, type ProviderConnection } from "@drive-coding/provider/connection"
 import type { SpawnBridgeInput } from "@drive-coding/provider/spawn"
+import {
+  captureAgentProcessIdentity,
+  clearAgentProcessIdentity,
+} from "../adapters/agent-process-identity.js"
 import { httpCacheInvalidateAll } from "../delivery/http-cache.js"
 import type { WireRecorder, WireSession } from "../delivery/wire-recorder.js"
 import type { SidecarConnectOpts } from "./connect-via-sidecar.js"
@@ -22,7 +26,7 @@ import {
   getConnCharter,
 } from "./connection-registry-charter.js"
 import { deriveLastSeenAt, deriveVia, syncAttached } from "./connection-registry-rows.js"
-import { openProviderConnection } from "./open-connection.js"
+import { openProviderConnection, selectProviderRoute } from "./open-connection.js"
 
 const wireLog = createLogger("backend.acp.wire")
 
@@ -119,6 +123,7 @@ export function createConnectionRegistry(opts?: {
       }
     }
     entry.rec.close()
+    clearAgentProcessIdentity(agentId)
     map.delete(agentId)
   }
 
@@ -179,6 +184,9 @@ export function createConnectionRegistry(opts?: {
           cliKind,
           ...connCharterAtConnect(conn, connectOpts.systemPrompt),
         })
+        if (selectProviderRoute(cliKind) === "sidecar") {
+          captureAgentProcessIdentity(agentId, conn.pid)
+        }
         return conn
       } finally {
         pending.delete(agentId)

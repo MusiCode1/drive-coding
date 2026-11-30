@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "drive-coding HTTP API",
-    "version": "1.17.0",
+    "version": "1.18.0",
     "description": "Documentable Hono routes on the drive-coding backend. Generated from code — run `bun scripts/gen-openapi.mjs` to refresh."
   },
   "paths": {
@@ -1296,6 +1296,24 @@
       "get": {
         "operationId": "get_api_cli_availability",
         "summary": "GET /api/cli-availability",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/diag/processes": {
+      "get": {
+        "operationId": "get_api_diag_processes",
+        "summary": "GET /api/diag/processes",
         "responses": {
           "200": {
             "description": "OK",
