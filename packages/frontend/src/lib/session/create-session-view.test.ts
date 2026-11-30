@@ -77,7 +77,7 @@ describe("Record target identity", () => {
       })
       if (transport === "ws") {
         const socket = sockets.latest()
-        expect(socket.url).toContain(owner.replace(/^http/, "ws") + "/ws/session/record-target?")
+        expect(socket.url).toContain(owner.replace(/^http/, "ws") + "/ws/agent/record-target?")
         socket.connect()
         socket.receive(encodeWsFrame(snapshot))
       }
@@ -143,7 +143,7 @@ describe("reply failure through RemoteSessionView", () => {
       expect(fetchReply).toHaveBeenCalledWith(
         expect.stringContaining("/reply"),
         expect.objectContaining({
-          headers: expect.objectContaining({ "Acp-Connection-Id": "tab / 1" }),
+          headers: expect.objectContaining({ "X-Drive-Coding-Viewer-Id": "tab / 1" }),
         }),
       )
     } finally {
@@ -151,7 +151,7 @@ describe("reply failure through RemoteSessionView", () => {
     }
   })
 
-  it("WS rejects the same reply and uses the HTTP connection ID in the query", async () => {
+  it("WS rejects the same reply and uses the supplied viewer ID in the canonical query", async () => {
     const sockets = fakeSessionSockets()
     let historyFetches = 0
     const unexpectedFetch = vi.fn(async (_url: string) => {
@@ -175,10 +175,10 @@ describe("reply failure through RemoteSessionView", () => {
     void connected.catch(() => {})
     const socket = sockets.latest()
     const url = new URL(socket.url)
-    expect(url.origin + url.pathname).toBe("wss://be.local/ws/session/agent-1")
+    expect(url.origin + url.pathname).toBe("wss://be.local/ws/agent/agent-1")
     expect([...url.searchParams.entries()]).toEqual(
       expect.arrayContaining([
-        ["connectionId", "tab / 1"],
+        ["viewerId", "tab / 1"],
         ["snapshot", "meta"],
       ]),
     )

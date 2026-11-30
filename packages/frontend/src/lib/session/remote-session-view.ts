@@ -18,6 +18,7 @@ import {
   type Patch,
   type SessionListQuery,
   type SessionState,
+  type ViewerTarget,
 } from "@drive-coding/core/session"
 import type { PromptBlocks } from "@drive-coding/provider/client"
 import { registerView, type ViewDebugInfo } from "$lib/debug/session-registry"
@@ -42,13 +43,16 @@ import {
   remoteSetMode,
   remoteSetSessionModel,
 } from "./remote-session-view-rpc"
-import type { SessionView, ViewEmission, ViewTerminal } from "./session-view.js"
+import type { SessionView, ViewCloseIntent, ViewEmission, ViewTerminal } from "./session-view.js"
 import { FrameReader } from "./wire/frame-reader"
 import type { SessionPipe } from "./wire/pipe"
 import type { SSEReaderOptions } from "./wire/reader-types"
 
 export type RemoteViewOptions = Pick<SSEReaderOptions, "_sleep" | "_now" | "_fetch"> & {
   connectionId?: string
+  viewerId?: string
+  viewerTarget?: ViewerTarget
+  detach?: () => Promise<void>
   baseUrl?: string
   targetBackendBaseUrl?: string
   /** Called after a reconnect replaces the view state. */
@@ -65,7 +69,8 @@ export class RemoteSessionView implements SessionView {
   readonly #sleep: (ms: number) => Promise<void>
   readonly #agentMetadataOptions: Parameters<typeof readTerminalEmission>[2]
   readonly #targetBackendBaseUrl?: string
-  readonly connectionId?: string
+  readonly viewerTarget?: ViewerTarget
+  readonly #detach?: () => Promise<void>
 
   #state: SessionState
   #sessionId: string | null = null
@@ -82,7 +87,8 @@ export class RemoteSessionView implements SessionView {
   constructor(agentId: string, pipe: SessionPipe, opts: RemoteViewOptions = {}) {
     this.#agentId = agentId
     this.#pipe = pipe
-    this.connectionId = opts.connectionId
+    this.viewerTarget = opts.viewerTarget
+    this.#detach = opts.detach
     this.#agentMetadataOptions = { baseUrl: opts.baseUrl, fetcher: opts._fetch }
     this.#targetBackendBaseUrl = opts.targetBackendBaseUrl
     registerView(this) // תצפית בלבד — ר' debug/session-registry.ts
@@ -108,7 +114,9 @@ export class RemoteSessionView implements SessionView {
           this.#sessionId = state.sessionId
         },
         emit: (emission) => this.#enqueue(emission),
-        onReconnected: () => this.#onSseReconnected?.(),
+        onReconnected: () => {
+          if (!this.#lifetime.signal.aborted) this.#onSseReconnected?.()
+        },
         resetReadMark: () => {
           this.#lastReadMessageId = null
           this.#lastReadSegmentIndex = 0
@@ -223,14 +231,17 @@ export class RemoteSessionView implements SessionView {
     })
   }
 
-  async close(): Promise<void> {
+  async close(intent: ViewCloseIntent = "close-agent"): Promise<void> {
+    if (this.#lifetime.signal.aborted) return
     this.#lifetime.abort()
     await closeRemoteSession(this, {
+      intent,
       state: this.#state,
       setState: (s) => {
         this.#state = s
       },
-      respond: this.respond.bind(this),
+      respond: (id, result) => remoteRespond(this.#rpcDeps(), id, result),
+      detach: this.#detach,
       history: this.#history,
       reader: this.#reader,
       pipe: this.#pipe,
@@ -291,8 +302,9 @@ export class RemoteSessionView implements SessionView {
     remoteSetConfigOption(this.#rpcDeps(), key, value)
   setSessionModel = (model: string) => remoteSetSessionModel(this.#rpcDeps(), model)
   extMethod = (method: string, params: unknown) => remoteExtMethod(this.#rpcDeps(), method, params)
-  respond = (requestId: number, result: unknown) =>
-    remoteRespond(this.#rpcDeps(), requestId, result)
+  respond = async (requestId: number, result: unknown): Promise<void> => {
+    if (!this.#lifetime.signal.aborted) await remoteRespond(this.#rpcDeps(), requestId, result)
+  }
 }
 
 // ─── Re-export for convenience ───

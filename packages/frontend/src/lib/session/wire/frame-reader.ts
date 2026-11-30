@@ -115,6 +115,10 @@ export class FrameReader {
       const source = await this.#pipe.open(abortController.signal)
       const iterator = source[Symbol.asyncIterator]()
       const opening = await waitForSnapshot(iterator, this.#snapshotTimeoutMs)
+      if (abortController.signal.aborted) {
+        void iterator.return?.().catch(() => {})
+        abortController.signal.throwIfAborted()
+      }
       return { opening, frames: { [Symbol.asyncIterator]: () => iterator }, connectionId }
     } catch (error) {
       abortController.abort()

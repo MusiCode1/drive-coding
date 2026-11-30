@@ -7,9 +7,9 @@
  * banner — state נפרד מ-session.error (לא נוגע ב-crashReason / openedElsewhere).
  */
 import type { MachineStats } from "@drive-coding/core"
+import type { ViewerTarget } from "@drive-coding/core/session"
 import {
   notifySessionAttached,
-  type PresenceResponse,
   postPresence,
 } from "$lib/adapters/agents-api"
 import type { PresenceBanner } from "$lib/engines/disconnect-banner"
@@ -44,12 +44,10 @@ export class PresencePoller {
   #bannerTimer: ReturnType<typeof setTimeout> | null = null
   #failureSince: number | null = null
   #cloudflare = false
-  #inFlight = false
   #abort: AbortController | null = null
   #disposeVisibility: (() => void) | null = null
   #unsubVisible: (() => void) | null = null
-  #activeAgentId: string | null = null
-  #wasActive = false
+  #target?: ViewerTarget
 
   constructor(session: AgentSession) {
     this.#session = session
@@ -60,7 +58,7 @@ export class PresencePoller {
     if (this.#disposeVisibility) return
     this.#disposeVisibility = initPageVisibility()
     this.#unsubVisible = onPageBecameVisible(() => {
-      if (this.#wasActive && this.#activeAgentId && !isPageHidden()) {
+      if (this.#target && !isPageHidden()) {
         void this.tick("focus")
       }
     })
@@ -76,32 +74,31 @@ export class PresencePoller {
 
   /** נקרא מ-$effect ב-layout לפי מצב סשן + נראות. */
   sync(opts: { inSession: boolean; agentId: string | null; hidden: boolean }): void {
-    const active = opts.inSession && !!opts.agentId
-    if (!active) {
+    const target = this.#session.ingestView()?.viewerTarget
+    if (!opts.inSession || !target || target.agentId !== opts.agentId) {
       this.stop()
-      this.#wasActive = false
       return
     }
-    this.#activeAgentId = opts.agentId
+    const changed = target !== this.#target
+    if (changed) {
+      this.stop()
+      this.#target = target
+    }
     if (opts.hidden) {
       this.#stopInterval()
       this.#abortInFlight()
       return
     }
-
     this.#ensureInterval()
-    if (!this.#wasActive) {
-      void this.tick("initial")
-    }
-    this.#wasActive = true
+    if (changed) void this.tick("initial")
   }
 
   stop(): void {
-    this.#activeAgentId = null
-    this.#wasActive = false
+    this.#target = undefined
     this.#stopInterval()
     this.#abortInFlight()
     this.clearBanner()
+    this.machine = null
   }
 
   onSseReconnected(): void {
@@ -120,48 +117,47 @@ export class PresencePoller {
     }
   }
 
-  async tick(reason: "interval" | "focus" | "initial"): Promise<void> {
-    void reason
-    if (isPageHidden()) return
-    const agentId = this.#activeAgentId ?? this.#session.agentId
-    if (!agentId) return
-    // סבב-תיקונים liveness: טרנספורט שנפל הוא **אותו** מצב-ניתוק שהסקר נועד להציג.
-    // קודם הייתה כאן `return` סתמית, ולכן הבאנר — שאמור להיות בעל-הבית של מצב
-    // החיבור — דווקא **השתתק** ברגע שה-WS נפל, והמסך נשאר עם המחרוזת הגולמית.
-    // ה-POST עצמו מדולג (אין למי לפנות), אבל מנגנון-ההשהיה זהה: 5 שניות של
-    // חסד לפני שמטרידים את המשתמש, כדי שחזרה מהירה תעבור בשקט.
+  async tick(_reason: "interval" | "focus" | "initial"): Promise<void> {
+    const target = this.#target
+    if (!target || !this.#owns(target) || isPageHidden() || this.#abort) return
     if (this.#session.status !== "connected") {
-      this.#handleFailure(new Error("transport disconnected"))
+      this.#handleFailure(new Error("transport disconnected"), target)
       return
     }
-    if (this.#inFlight) return
 
-    this.#inFlight = true
-    this.#abort = new AbortController()
+    const sessionId = this.#session.sessionState.sessionId
+    const attempt = new AbortController()
+    this.#abort = attempt
+    const isCurrent = () => this.#abort === attempt && this.#owns(target)
     try {
-      const res = await postPresence(agentId, {
-        connectionId: this.#session.connectionId,
-        signal: this.#abort?.signal,
-      })
-      // ⚠️ הסדר קריטי: `agent === null` נבדק **לפני** clearBanner. הפוך היה
-      // מנקה את הבאנר ואז מציב אותו מחדש — הבהוב, ובחלון שביניהם "הכל תקין".
-      if (res.agent === null || res.agent === undefined) {
-        this.#handleGone()
+      const res = await postPresence(target, attempt.signal)
+      if (!isCurrent()) return
+      if (!res.agent) {
+        this.#handleGone(target.agentId)
         return
       }
       this.clearBanner()
       this.machine = res.machine
-      await this.#maybeRetakeOwnership(agentId, res.agent)
+      if (!res.agent.attached && sessionId && sessionId === this.#session.sessionState.sessionId) {
+        await notifySessionAttached(target.agentId, sessionId, {
+          replace: true, apiBase: target.apiBase, signal: attempt.signal,
+        }).catch(() => {})
+      }
     } catch (err) {
-      this.#handleFailure(err)
+      if (isCurrent()) this.#handleFailure(err, target)
     } finally {
-      this.#inFlight = false
-      this.#abort = null
+      if (this.#abort === attempt) this.#abort = null
     }
   }
 
+  #owns(target: ViewerTarget): boolean {
+    return this.#target === target &&
+      this.#session.ingestView()?.viewerTarget === target &&
+      this.#session.agentId === target.agentId
+  }
+
   async refreshPage(): Promise<void> {
-    await diagnosedRefresh(beUrl("/"))
+    await diagnosedRefresh(this.#target ? `${this.#target.apiBase}/` : beUrl("/"))
   }
 
   #ensureInterval(): void {
@@ -181,15 +177,6 @@ export class PresencePoller {
   #abortInFlight(): void {
     this.#abort?.abort()
     this.#abort = null
-    this.#inFlight = false
-  }
-
-  async #maybeRetakeOwnership(agentId: string, agent: PresenceResponse["agent"]): Promise<void> {
-    if (agent === null || agent === undefined) return // סוכן שאיננו — אין על מה לתפוס בעלות
-    if (agent.attached) return
-    const sessionId = this.#session.sessionState.sessionId
-    if (!sessionId) return
-    await notifySessionAttached(agentId, sessionId, { replace: true }).catch(() => {})
   }
 
   /**
@@ -199,9 +186,9 @@ export class PresencePoller {
    * 🔴 אל תעצור את הסקר. `sync()` קורא ל-`#ensureInterval()` ללא תנאי, והעצירה
    * אינה מחזיקה. הגארד ב-`#applyBanner` הופך סקרים חוזרים ל-no-op על הבאנר.
    */
-  #handleGone(): void {
+  #handleGone(agentId: string): void {
     if (this.banner === "gone") return
-    connWarn("presence-gone", { agentId: this.#activeAgentId })
+    connWarn("presence-gone", { agentId })
     if (this.#bannerTimer !== null) {
       clearTimeout(this.#bannerTimer)
       this.#bannerTimer = null
@@ -210,7 +197,7 @@ export class PresencePoller {
     this.banner = "gone"
   }
 
-  #handleFailure(err: unknown): void {
+  #handleFailure(err: unknown, target: ViewerTarget): void {
     const { cloudflare } = classifyPresenceError(err)
     if (cloudflare) this.#cloudflare = true
 
@@ -220,7 +207,7 @@ export class PresencePoller {
       if (this.#bannerTimer !== null) clearTimeout(this.#bannerTimer)
       this.#bannerTimer = setTimeout(() => {
         this.#bannerTimer = null
-        if (this.#failureSince !== null) this.#applyBanner()
+        if (this.#owns(target) && this.#failureSince !== null) this.#applyBanner()
       }, PRESENCE_BANNER_DELAY_MS)
       return
     }

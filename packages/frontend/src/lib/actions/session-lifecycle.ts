@@ -7,17 +7,24 @@ export function bindSessionLifecycle(deps: {
   session: AgentSession
   speaker: { stop(): void }
   orderAlloc: { clear(): void }
-  presencePoller: { onSseReconnected(): void }
+  presencePoller: { onSseReconnected(): void; stop(): void }
 }): () => void {
   const { session, speaker, orderAlloc, presencePoller } = deps
-  session.bindConnectionRelease()
+  const unbindPageHide = session.bindConnectionRelease()
   session.setSseReconnectedListener(() => presencePoller.onSseReconnected())
   const unbindScope = bindSessionScope({ session, speaker, orderAlloc })
+  const unbindPresence = session.onSessionEnd((reason) => {
+    if (reason === "navigate" || reason === "leave-running" || reason === "detach" || reason === "delete") {
+      presencePoller.stop()
+    }
+  })
   beforeNavigate((nav) => {
     onSessionRouteChange(nav.from?.url.pathname ?? "", nav.to?.url.pathname, session)
   })
   return () => {
     unbindScope()
+    unbindPresence()
+    unbindPageHide()
     session.setSseReconnectedListener(null)
   }
 }

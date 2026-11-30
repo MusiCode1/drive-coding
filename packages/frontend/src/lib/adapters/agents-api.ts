@@ -7,6 +7,7 @@
 
 import type { MachineStats } from "@drive-coding/core"
 import { withTimeout } from "@drive-coding/core/async/with-timeout"
+import { VIEWER_ID_HEADER, type ViewerTarget } from "@drive-coding/core/session"
 import { beUrl } from "$lib/util/be-url"
 
 export { getAgent, listAgents } from "./agent-read-api"
@@ -31,10 +32,11 @@ export type CreateAgentResponse = {
 export async function createAgent(
   input: CreateAgentInput,
   signal?: AbortSignal,
+  apiBase?: string,
 ): Promise<CreateAgentResponse> {
   const res = await withTimeout(
     (s) =>
-      fetch(beUrl("/api/agents"), {
+      fetch(agentsUrl(apiBase), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
@@ -54,18 +56,23 @@ export async function createAgent(
 export async function notifySessionAttached(
   agentId: string,
   sessionId: string,
-  opts?: { replace?: boolean; cwd?: string },
+  opts?: { replace?: boolean; cwd?: string; apiBase?: string; signal?: AbortSignal },
 ): Promise<void> {
-  await patchAgent(agentId, {
-    acpSessionId: sessionId,
-    ...(opts?.replace ? { replace: true } : {}),
-    ...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}),
-  })
+  await patchAgent(
+    agentId,
+    {
+      acpSessionId: sessionId,
+      ...(opts?.replace ? { replace: true } : {}),
+      ...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}),
+    },
+    opts?.signal,
+    opts?.apiBase,
+  )
 }
 
-export async function deleteAgent(agentId: string): Promise<void> {
+export async function deleteAgent(agentId: string, apiBase?: string): Promise<void> {
   const res = await withTimeout(
-    (s) => fetch(beUrl(`/api/agents/${agentId}`), { method: "DELETE", signal: s }),
+    (s) => fetch(agentsUrl(apiBase, agentId), { method: "DELETE", signal: s }),
     AGENTS_API_TIMEOUT_MS,
     { label: "deleteAgent" },
   )
@@ -95,10 +102,11 @@ export async function patchAgent(
   agentId: string,
   patch: PatchAgentBody,
   signal?: AbortSignal,
+  apiBase?: string,
 ): Promise<void> {
   const res = await withTimeout(
     (s) =>
-      fetch(beUrl(`/api/agents/${agentId}`), {
+      fetch(agentsUrl(apiBase, agentId), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
@@ -142,33 +150,39 @@ export type PresenceResponse = {
   machine: MachineStats | null
 }
 
-export const CONNECTION_ID_HEADER = "Acp-Connection-Id"
+function agentsUrl(apiBase: string | undefined, agentId?: string): string {
+  const path = agentId === undefined ? "/api/agents" : `/api/agents/${encodeURIComponent(agentId)}`
+  return apiBase === undefined ? beUrl(path) : apiBase + path
+}
 
-export async function releaseConnection(agentId: string, connectionId: string): Promise<void> {
-  await fetch(beUrl(`/api/agents/${agentId}/connection`), {
+export async function detachViewer(
+  target: ViewerTarget,
+  fetcher = (url: string, init?: RequestInit) => fetch(url, init),
+  headers = { [VIEWER_ID_HEADER]: target.viewerId },
+): Promise<void> {
+  const response = await fetcher(`${agentsUrl(target.apiBase, target.agentId)}/viewer`, {
     method: "DELETE",
-    headers: { [CONNECTION_ID_HEADER]: connectionId },
+    headers,
     keepalive: true,
   })
+  if (!response.ok) throw new Error(`detachViewer failed: ${response.status}`)
 }
 
 const PRESENCE_TIMEOUT_MS = 5000
 
 export async function postPresence(
-  agentId: string,
-  opts?: { connectionId?: string; signal?: AbortSignal },
+  target: ViewerTarget,
+  signal: AbortSignal,
 ): Promise<PresenceResponse> {
-  const headers: Record<string, string> = {}
-  if (opts?.connectionId) headers[CONNECTION_ID_HEADER] = opts.connectionId
   const res = await withTimeout(
     (s) =>
-      fetch(beUrl(`/api/agents/${agentId}/presence`), {
+      fetch(`${agentsUrl(target.apiBase, target.agentId)}/presence`, {
         method: "POST",
-        headers,
+        headers: { [VIEWER_ID_HEADER]: target.viewerId },
         signal: s,
       }),
     PRESENCE_TIMEOUT_MS,
-    { signal: opts?.signal, label: "postPresence" },
+    { signal, label: "postPresence" },
   )
   if (!res.ok) {
     const body = await res.text().catch(() => "")

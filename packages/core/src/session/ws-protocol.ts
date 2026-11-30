@@ -4,6 +4,9 @@ import type { SseFrame } from "./wire-frames"
 export type ChannelFrame = SseFrame
 export const WS_SESSION_PATH_PREFIX = "/ws/session/"
 export const WS_AGENT_PATH_PREFIX = "/ws/agent/"
+export const VIEWER_ID_HEADER = "X-Drive-Coding-Viewer-Id"
+
+export type ViewerTarget = Readonly<{ apiBase: string; agentId: string; viewerId: string }>
 
 export function viewerWsPathPrefix(pathname: string): string | undefined {
   return [WS_AGENT_PATH_PREFIX, WS_SESSION_PATH_PREFIX].find((prefix) =>

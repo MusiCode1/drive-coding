@@ -14,7 +14,7 @@ import type {
   SessionNotification,
   UsageUpdate,
 } from "@agentclientprotocol/sdk"
-import { createAgent, deleteAgent, releaseConnection } from "$lib/adapters/agents-api"
+import { deleteAgent } from "$lib/adapters/agents-api"
 import type { SessionInfo } from "$lib/adapters/sessions"
 import type { CuesEngine } from "$lib/engines/cues"
 // ─── slice leave-running-background ───
@@ -26,11 +26,9 @@ import {
   onTurnStarted,
   type TurnActivityState,
 } from "$lib/engines/turn-watchdog"
-// ─── slice view-switch C3: createRemoteView (attachRemote) ─── (additive)
-import { createRemoteView } from "$lib/session/create-session-view"
 import { findListedSession } from "$lib/session/find-listed-session"
 import type { SessionTransport } from "$lib/session/session-transport"
-import type { SessionView } from "$lib/session/session-view"
+import type { SessionView, ViewCloseIntent } from "$lib/session/session-view"
 import type { Bubble, ToolCall } from "$lib/types/bubble"
 // ─── slice-elicitation-ui: טיפוסי שאלה מובנת (view-model layer, נגזרים מ-SDK) ───
 import type { ElicitationParams, ElicitationResponse } from "$lib/types/elicitation"
@@ -39,7 +37,6 @@ import type { PermissionParams, PermissionResponse } from "$lib/types/permission
 import type { GuidanceAuthMethod } from "$lib/util/auth-guidance"
 import { connWarn } from "$lib/util/conn-log"
 import { isBypassMode } from "$lib/util/permission-mode"
-import { safeUUID } from "$lib/util/uuid"
 import {
   type ApplyConfigOptionDeps,
   applyConfigOption as applyConfigOptionExtracted,
@@ -71,6 +68,7 @@ import {
   newListedSession,
   switchListedSession,
 } from "$lib/view-models/agent-session-switch-listed-session"
+import { bindViewerPageHide, ViewerAttachAttempt, ViewerPendingReplies } from "$lib/view-models/agent-session-viewer"
 import { formatAcpError } from "$lib/view-models/format-acp-error"
 import { SessionScope } from "$lib/view-models/session-scoped-state.svelte"
 import { SessionsCacheScope } from "$lib/view-models/sessions-cache-scope.svelte"
@@ -126,6 +124,10 @@ export type AgentSessionStatus =
 /** מה המודל עושה בתור הנוכחי. מופרד מ-status (חיבור) — §1 ב-brief. */
 export type TurnState = "idle" | "waiting" | "thinking" | "responding" | "calling-tool"
 
+type ViewerInput = { cwd: string; cliKind: string; transport: SessionTransport }
+type CreateViewerInput = ViewerInput & { systemPrompt?: string | null }
+type AdoptViewerInput = ViewerInput & { agentId: string } & ManualTitleInput
+
 /**
  * ─── עיצוב תוספתי בטוח למקביליות ───
  *
@@ -143,6 +145,8 @@ export class AgentSession {
   readonly #settings?: Settings
   // ─── slice session-view-port C3: SessionView DI (אופציונלי — C4 יעביר אל זה בכל attach/loadSession) ───
   #view: SessionView | null = null
+  #attachAttempt?: ViewerAttachAttempt
+  #ending = false
   #sessionTransport: SessionTransport = "ws"
 
   get sessionTransport(): SessionTransport {
@@ -371,8 +375,6 @@ export class AgentSession {
   // ─── slice subagent-identity-gate: ניתוב תעתיק + שער זהות (חילוץ מ-VM) ───
   #subagentTranscript: SubagentTranscriptRouter
   /** slice connection-set C2: one id per VM lifetime — SSE header, presence, WS query, DELETE. */
-  readonly #connectionId = safeUUID()
-  #pageHideReleaseBound = false
   #sessionId = $state<string | null>(null)
 
   /**
@@ -445,15 +447,7 @@ export class AgentSession {
    */
   #errorSurfaced = false
 
-  // ─── slice view-switch C3-ו: guard-זהות ל-pending (remote) ─── (additive)
-  /**
-   * ה-id שזה עתה נענה, פר-סוג — סוגר patch-מעופש (BE שרת פותר pending, ולכן patch
-   * שהגיע אחרי שכבר עניתי הוא "reply שהוקדם" — no-op). ❌ אין #openPermissionId: "מה
-   * פתוח כרגע" נקרא מהמקור היחיד (pendingPermission?.requestId), לא ממצב-מראה שני.
-   * ⚠️ requestId הוא פר-host ומתחיל מ-0 בכל agent חדש — מאופס ב-attachRemote וב-#cleanup.
-   */
-  #answeredPermissionId: number | null = null
-  #answeredElicitationId: number | null = null
+  #pendingReplies = new ViewerPendingReplies()
 
   // ─── slice ws-reconnect-infra: reconnect internals ───
   /** ה-cliKind של ה-attach/loadSession האחרון — נדרש ל-cold reconnect.
@@ -493,75 +487,20 @@ export class AgentSession {
     this.#noteAgentActivity()
     syncViewMetadata(this, viewState, (state) => this.#setTurnState(state))
     this.#capabilities = (viewState.capabilities as NormalizedCapabilities) ?? this.#capabilities
-    this.#syncPendingPermission(viewState.pending.permission, view)
-    this.#syncPendingElicitation(viewState.pending.elicitation, view)
+    const replies = {
+      view,
+      isCurrent: () => this.#view === view,
+      onFailure: () => {
+        this.error = "reply failed"
+      },
+    }
+    this.pendingPermission = this.#pendingReplies.permission.sync(
+      viewState.pending.permission, this.pendingPermission, replies,
+    )
+    this.pendingElicitation = this.#pendingReplies.elicitation.sync(
+      viewState.pending.elicitation, this.pendingElicitation, replies,
+    )
     this.#errorFromTurn = syncViewTurnError(this, viewState, this.#errorFromTurn)
-  }
-
-  /**
-   * מסנכן pending.permission — ארבעה מצבים, בסדר הזה (slice view-switch C3-ו.1):
-   *   null                                → pendingPermission = null
-   *   requestId === #answeredPermissionId → patch מעופש, דלג
-   *   requestId === pendingPermission?.requestId → כבר פתוח, אל תבנה מחדש
-   *   אחרת                                 → בנה { requestId, params, resolve }
-   */
-  #syncPendingPermission(incoming: SessionState["pending"]["permission"], view: SessionView): void {
-    if (incoming === null) {
-      this.pendingPermission = null
-      return
-    }
-    if (incoming.requestId === this.#answeredPermissionId) return
-    if (incoming.requestId === this.pendingPermission?.requestId) return
-    const id = incoming.requestId
-    this.pendingPermission = {
-      requestId: id,
-      params: incoming.params as unknown as PermissionParams,
-      resolve: (r: PermissionResponse) => {
-        try {
-          this.#answeredPermissionId = id // אופטימי — חוסם patch מעופש
-          void view.respond(id, r).catch(() => {
-            // ⚠️ מכומת בזהות ובזמן: #cleanup קורא pending.resolve(...) ואז מוחק את
-            // ה-agent באותו tick ⇒ ה-respond מובטח להידחות. בלי הכימות, זה היה כותב
-            // #answeredPermissionId/error לתוך הסשן שיהיה נוכחי כשזה נפתר (רפאים).
-            if (this.#view !== view) return
-            this.#answeredPermissionId = null // ביטול הסימון — יוכל להיפתח שוב
-            this.error = "reply failed"
-          })
-        } catch {
-          // ה-shim לעולם לא זורק — #cleanup קורא לו בלי try/catch מסביב
-        }
-      },
-    }
-  }
-
-  /** מקביל ל-#syncPendingPermission — אותם ארבעה מצבים, אותו נימוק, לסוג elicitation. */
-  #syncPendingElicitation(
-    incoming: SessionState["pending"]["elicitation"],
-    view: SessionView,
-  ): void {
-    if (incoming === null) {
-      this.pendingElicitation = null
-      return
-    }
-    if (incoming.requestId === this.#answeredElicitationId) return
-    if (incoming.requestId === this.pendingElicitation?.requestId) return
-    const id = incoming.requestId
-    this.pendingElicitation = {
-      requestId: id,
-      params: incoming.params as unknown as ElicitationParams,
-      resolve: (r: ElicitationResponse) => {
-        try {
-          this.#answeredElicitationId = id
-          void view.respond(id, r).catch(() => {
-            if (this.#view !== view) return
-            this.#answeredElicitationId = null
-            this.error = "reply failed"
-          })
-        } catch {
-          // ה-shim לעולם לא זורק
-        }
-      },
-    }
   }
 
   // ─── DEV-only test helpers (tree-shaken from prod) ───
@@ -594,26 +533,7 @@ export class AgentSession {
 
   /** Fires session-end with reason "navigate". No-op when status is "idle" (never opened, or already torn down). */
   notifySessionNavigatedAway(): void {
-    if (this.status === "idle") return
-    void this.#leaveSession("navigate", true).catch((e) => {
-      this.error = formatAcpError(e)
-    })
-  }
-
-  // slice http-live-side-effects: onSseReconnected אינו אופציונלי יותר — הגוף מספק אותו תמיד.
-  async #connectRemoteView(agentId: string) {
-    const view = await createRemoteView({
-      agentId,
-      transport: this.#sessionTransport,
-      headers: { "Acp-Connection-Id": this.#connectionId },
-      onSseReconnected: () => this._onSseReconnectedForTest(),
-    })
-    const { sessionId } = view.state
-    if (sessionId == null) {
-      await view.close()
-      throw new Error("remote mode: backend did not provide a sessionId")
-    }
-    return { view, sessionId }
+    this.#leaveSession("navigate", "detach-viewer")
   }
 
   /**
@@ -625,24 +545,8 @@ export class AgentSession {
     this.#sseReconnectedListener?.()
   }
 
-  get connectionId(): string {
-    return this.#connectionId
-  }
-
-  releaseConnection(): void {
-    const agentId = this.agentId
-    if (!agentId) return
-    void releaseConnection(agentId, this.#connectionId)
-  }
-
-  bindConnectionRelease(): void {
-    if (typeof window === "undefined" || this.#pageHideReleaseBound) return
-    this.#pageHideReleaseBound = true
-    window.addEventListener("pagehide", this.#onPageHideRelease)
-  }
-
-  #onPageHideRelease = (): void => {
-    this.releaseConnection()
+  bindConnectionRelease(): () => void {
+    return bindViewerPageHide(() => this.notifySessionNavigatedAway())
   }
 
   /** @internal */ _setStatusForTest(s: AgentSessionStatus): void {
@@ -672,7 +576,7 @@ export class AgentSession {
     this.#cliKind = ctx.cliKind
   }
 
-  #beginRemoteAttach(input: { cwd: string; cliKind: string; transport: SessionTransport }): void {
+  #beginRemoteAttach(input: { cwd: string; cliKind: string; transport: SessionTransport }): ViewerAttachAttempt {
     // Reject a second attach before cleanup can close the current connection.
     if (this.status === "connecting" || this.status === "connected") {
       throw new Error(`cannot attach in status ${this.status}`)
@@ -687,84 +591,53 @@ export class AgentSession {
     this.cwd = input.cwd
     this.#cliKind = input.cliKind
     this.#sessionTransport = input.transport
+    this.#attachAttempt = new ViewerAttachAttempt()
+    return this.#attachAttempt
   }
 
   /** Starts a new backend-owned session and connects its view. */
-  attachRemote = async (input: {
-    cwd: string
-    cliKind: string
-    systemPrompt?: string | null
-    transport: SessionTransport
-  }): Promise<void> => {
-    this.#beginRemoteAttach(input)
+  attachRemote = (input: CreateViewerInput): Promise<void> => this.#attachViewer(input)
 
+  /** Connects a view to an existing backend agent. */
+  attachRemoteToLiveAgent = (input: AdoptViewerInput): Promise<void> => this.#attachViewer(input)
+
+  async #attachViewer(input: CreateViewerInput | AdoptViewerInput): Promise<void> {
+    const attempt = this.#beginRemoteAttach(input)
+    const adopt = "agentId" in input
     try {
-      // 3. HTTP בלבד. מיד אחריו: agentId מוצב — #cleanup מוחק לפיו; אם ההשמה נדחית
-      // לשלב 6, הניקוי בשלב 5 או 8 לא יקבל את המזהה,
-      // וה-agent+host+child שנוצרו כאן מדליפים.
-      const { agentId } = await createAgent({
-        cwd: input.cwd,
-        cliKind: input.cliKind,
-        systemPrompt: input.systemPrompt,
-      })
+      const agentId = adopt ? input.agentId : (await attempt.createAgent({
+        cwd: input.cwd, cliKind: input.cliKind, systemPrompt: input.systemPrompt,
+      })).agentId
+      if (this.#attachAttempt !== attempt) {
+        if (!adopt && attempt.intent === "close-agent") attempt.deleteAgent(agentId)
+        return
+      }
       this.agentId = agentId
-
-      const { view, sessionId } = await this.#connectRemoteView(agentId)
-      this.#enterSession(sessionId)
-
-      // 6.
+      const view = await attempt.connect(agentId, input.transport, (view) => {
+        this.#view = view
+      }, () => {
+        if (this.#attachAttempt === attempt && !this.#ending) this._onSseReconnectedForTest()
+      })
+      if (this.#attachAttempt !== attempt) return
       this.#view = view
+      const { sessionId } = view.state
+      if (sessionId == null) {
+        await view.close()
+        throw new Error("remote mode: backend did not provide a sessionId")
+      }
+      this.#enterSession(sessionId)
+      if (adopt) applyManualTitleFromAttach(this, input, false)
       void this.#consumeViewPatches(view)
       this.#setStatus("connected")
     } catch (e) {
-      // 8. כל שלבים 3-6 עטופים — createAgent/connect() שנדחים לא ישאירו status="connecting" לנצח
-      this.#cleanup()
+      if (this.#attachAttempt !== attempt) return
+      this.#cleanup(adopt ? "detach-viewer" : "close-agent")
       Object.assign(this, sessionAttachFailure(e))
       this.#errorSurfaced = true
       this.#setStatus("error")
       return
     }
-    // Restoring preferences is best-effort and must not tear down an attached agent.
-    try {
-      await this.#applyRememberedConfig()
-    } catch {
-      // The session is already connected.
-    }
-  }
-
-  // ─── slice remote-warm-reconnect C3: attachRemoteToLiveAgent ───
-
-  /** Connects a view to an existing backend agent. */
-  attachRemoteToLiveAgent = async (
-    input: {
-      agentId: string
-      cwd: string
-      cliKind: string
-      transport: SessionTransport
-    } & ManualTitleInput,
-  ): Promise<void> => {
-    this.#beginRemoteAttach(input)
-    this.agentId = input.agentId
-
-    try {
-      const { view, sessionId } = await this.#connectRemoteView(input.agentId)
-      this.#enterSession(sessionId)
-      if (this.agentId === input.agentId) applyManualTitleFromAttach(this, input, false)
-
-      // 5. #consumeViewPatches מכמת בזהות (this.#view !== view → break) — כמו attachRemote.
-      this.#view = view
-      void this.#consumeViewPatches(view)
-
-      // 6.
-      this.#setStatus("connected")
-    } catch (e) {
-      // 8. כל השלבים עטופים — כשל לא משאיר status:"connecting" לנצח. keepAgent:true —
-      // ר' שלב 4: הסוכן החי ב-BE שורד גם כשל-חולף (רשת/503), המשתמשת יכולה לנסות שוב.
-      this.#cleanup({ keepAgent: true })
-      Object.assign(this, sessionAttachFailure(e))
-      this.#errorSurfaced = true
-      this.#setStatus("error")
-    }
+    if (!adopt) await this.#applyRememberedConfig().catch(() => {})
   }
 
   detach = (): void => {
@@ -772,28 +645,26 @@ export class AgentSession {
   }
 
   #detachWith(reason: SessionEndReason): void {
-    this.#leaveSession(reason, false).catch((e) => {
-      this.error = formatAcpError(e)
-      this.#errorSurfaced = true
-    })
+    this.#leaveSession(reason, "close-agent")
   }
 
-  async #leaveSession(reason: SessionEndReason, keepAgent: boolean): Promise<void> {
-    this.#endSessionScope(reason)
-    if (keepAgent && (this.pendingPermission || this.pendingElicitation)) {
-      this.#resolvePendingPermission({ outcome: { outcome: "cancelled" } })
-      this.#resolvePendingElicitation({ action: "cancel" })
-      await new Promise((resolve) => setTimeout(resolve, 0))
+  #leaveSession(reason: SessionEndReason, intent: ViewCloseIntent): void {
+    if (this.#ending || (this.status === "idle" && !this.#view && !this.agentId)) return
+    this.#ending = true
+    try {
+      this.#endSessionScope(reason)
+      this.#cleanup(intent)
+      this.#setStatus("idle")
+      this.error = null
+      this.bubbles = []
+    } finally {
+      this.#ending = false
     }
-    this.#cleanup(keepAgent ? { keepAgent: true } : undefined)
-    this.#setStatus("idle")
-    this.error = null
-    this.bubbles = []
   }
 
-  /** Leave session without killing the BE agent — child survives for reconnect / process list. */
+  /** Releases this viewer while the backend agent and its pending requests continue. */
   leaveRunning = async (): Promise<void> => {
-    await this.#leaveSession("leave-running", true)
+    this.#leaveSession("leave-running", "detach-viewer")
   }
 
   /** האם הסשן הנוכחי במצב עקיפת-הרשאות (claude בלבד כרגע — ראה permission-mode.ts).
@@ -1066,7 +937,7 @@ export class AgentSession {
     } catch {
       // Cancellation is best-effort.
     }
-    this.#setTurnState("idle")
+    if (this.#view === view) this.#setTurnState("idle")
   }
 
   setManualTitle(title: string): void {
@@ -1168,27 +1039,26 @@ export class AgentSession {
     captureSessionConfig(this.#captureSessionConfigDeps(), result)
   }
 
-  #cleanup(opts?: { keepAgent?: boolean }): void {
-    // לכוד את ה-agentId לפני האיפוס — צריך אותו ל-deleteAgent.
-    const agentId = this.agentId
+  #cleanup(intent: ViewCloseIntent = "close-agent"): void {
+    const { agentId } = this
+    const attempt = this.#attachAttempt
+    if (attempt) attempt.intent = intent
+    this.#attachAttempt = undefined
     // watchdog §2 — אין תור בלי סשן.
     this.#stopStallWatch()
     this.#turnActivity = onTurnEnded()
     this.turnStalled = false
-    this.#resolvePendingPermission({ outcome: { outcome: "cancelled" } })
-    this.#resolvePendingElicitation({ action: "cancel" })
-    if (opts?.keepAgent && this.#view) this.releaseConnection()
-    // ─── slice view-switch C3-ח: teardown ה-view (remote) — נקודת-הפירוק היחידה ───
-    // close() אינו זול (ממתין לשני round-trips של POST /reply לביטול pending) —
-    // void חובה (אחרת #cleanup הסינכרונית הייתה צריכה להפוך ל-async). ה-.catch הוא
-    // חגורת-ביטחון בלבד — close() תופס בפנים את שתי קריאות ה-respond.
-    void this.#view?.close().catch(() => {})
+    if (intent === "close-agent") {
+      this.#resolvePendingPermission({ outcome: { outcome: "cancelled" } })
+      this.#resolvePendingElicitation({ action: "cancel" })
+    }
+    this.pendingPermission = null
+    this.pendingElicitation = null
+    const view = this.#view
     this.#view = null
+    void view?.close(intent).catch(() => {})
     this.sessionsCache.reset()
-    // ─── slice view-switch C3-ו: מרחב-ה-ids של pending הוא פר-host, לא פר-VM ───
-    // בלי איפוס — הדיאלוג הראשון של הסשן המרוחק הבא באותו טאב מדוכא בשקט (id 0 "כבר נענה").
-    this.#answeredPermissionId = null
-    this.#answeredElicitationId = null
+    this.#pendingReplies = new ViewerPendingReplies()
     this.#capabilities = null // slice FE-normalization: נקה capabilities (חיבור חדש = caps חדשים)
     this.contextUsage = null // slice session-budget-meter: נקה context-usage (חיבור חדש = caps חדשים)
     this.quota = null // slice session-budget-meter Commit 4: נקה quota
@@ -1204,7 +1074,10 @@ export class AgentSession {
     this.agentNotes = ""
     this.agentFields = {}
     this.#historyState.resetFields()
-    if (!opts?.keepAgent && agentId) void deleteAgent(agentId).catch(() => {})
+    if (intent === "close-agent" && agentId) {
+      if (attempt) attempt.deleteAgent(agentId)
+      else void deleteAgent(agentId).catch(() => {})
+    }
   }
 
   #loadMockSessionDeps(): LoadMockSessionDeps {

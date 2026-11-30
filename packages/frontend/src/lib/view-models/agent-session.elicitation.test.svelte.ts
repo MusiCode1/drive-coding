@@ -5,7 +5,7 @@ import { AgentSession } from "./agent-session.svelte"
 
 vi.mock("$lib/adapters/agents-api", () => ({
   deleteAgent: vi.fn().mockResolvedValue(undefined),
-  releaseConnection: vi.fn().mockResolvedValue(undefined),
+  detachViewer: vi.fn().mockResolvedValue(undefined),
 }))
 
 describe("AgentSession elicitation via the session host", () => {
@@ -69,13 +69,22 @@ describe("AgentSession elicitation via the session host", () => {
     expect(host.replies).toEqual([])
   })
 
-  it.each(["detach", "leaveRunning"] as const)("cancels a pending request on %s", async (leave) => {
+  it("leaves a pending request with the host on viewer departure", async () => {
     await request(1)
-    await session[leave]()
+    await session.leaveRunning()
+    await host.settle()
+    expect(host.replies).toEqual([])
+    expect(session.pendingElicitation).toBeNull()
+    expect(deleteAgent).not.toHaveBeenCalled()
+  })
+
+  it("cancels a pending request on explicit detach", async () => {
+    await request(1)
+    session.detach()
     await host.settle()
     expectReply(1, { action: "cancel" })
     expect(session.pendingElicitation).toBeNull()
-    if (leave === "leaveRunning") expect(deleteAgent).not.toHaveBeenCalled()
+    expect(deleteAgent).toHaveBeenCalledOnce()
   })
 
   it("cancels a pending request when stopping the turn", async () => {

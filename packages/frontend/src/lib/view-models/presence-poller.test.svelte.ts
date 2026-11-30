@@ -23,10 +23,11 @@ vi.mock("$lib/adapters/agents-api", () => ({
 }))
 
 function makeSession(overrides: Record<string, unknown> = {}) {
+  const view = { viewerTarget: { apiBase: "https://be.example/prefix", agentId: "agent-1", viewerId: "viewer-1" } }
   return {
     status: "connected",
     agentId: "agent-1",
-    connectionId: "conn-test-1",
+    ingestView: () => view,
     sessionState: { sessionId: "sess-1" },
     ...overrides,
   } as import("./agent-session.svelte.js").AgentSession
@@ -110,6 +111,8 @@ describe("PresencePoller", () => {
 
     expect(mocks.notifySessionAttached).toHaveBeenCalledWith("agent-1", "sess-1", {
       replace: true,
+      apiBase: "https://be.example/prefix",
+      signal: expect.any(AbortSignal),
     })
   })
 

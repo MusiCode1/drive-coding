@@ -2,15 +2,18 @@ import type { SessionState } from "@drive-coding/core/session"
 import { type DebuggableView, unregisterView } from "$lib/debug/session-registry"
 import type { HistorySync } from "./history-sync"
 import { cancelPendingOnViewClose } from "./remote-session-stream"
+import type { ViewCloseIntent } from "./session-view"
 import type { FrameReader } from "./wire/frame-reader"
 import type { SessionPipe } from "./wire/pipe"
 
 export async function closeRemoteSession(
   view: DebuggableView,
   opts: {
+    intent: ViewCloseIntent
     state: SessionState
     setState: (s: SessionState) => void
     respond: (requestId: number, result: unknown) => Promise<void>
+    detach?: () => Promise<void>
     history: HistorySync
     reader: FrameReader
     pipe: SessionPipe
@@ -18,7 +21,7 @@ export async function closeRemoteSession(
   },
 ): Promise<void> {
   const pending = opts.state.pending
-  if (pending.permission || pending.elicitation) {
+  if (opts.intent === "close-agent" && (pending.permission || pending.elicitation)) {
     await cancelPendingOnViewClose(pending, opts.respond)
   }
   opts.setState({ ...opts.state, pending: { permission: null, elicitation: null } })
@@ -31,4 +34,5 @@ export async function closeRemoteSession(
   } catch {
     // already closed
   }
+  if (opts.intent === "detach-viewer") void opts.detach?.().catch(() => {})
 }

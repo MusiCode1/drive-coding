@@ -12,6 +12,7 @@ import type {
   SessionListQuery,
   SessionMessage,
   SessionState,
+  ViewerTarget,
 } from "@drive-coding/core/session"
 import type { PromptBlocks } from "@drive-coding/provider/client"
 import type { SessionListPage } from "$lib/adapters/sessions"
@@ -84,6 +85,7 @@ export function readViewEmission(
 export interface SessionView {
   /** מצב הסשן העכשווי — כולל כל שדות SessionState מ-C1 (status, turnState, pending, ...). */
   readonly state: SessionState
+  readonly viewerTarget?: ViewerTarget
   /** The connection namespace and the session ID used by prompt routing. */
   readonly targetIdentity?: Readonly<{ backendBaseUrl: string; sessionId: string | null }>
 
@@ -153,9 +155,11 @@ export interface SessionView {
   /** מחליף מודל לסשן הפעיל. */
   setSessionModel(model: string): Promise<void>
 
-  /** סוגר את החיבור ומפנה משאבים. מבטל pending permission/elicitation כ-cancelled. */
-  close(): Promise<void>
+  /** Releases local resources. Explicit close cancels pending requests. Viewer detach leaves them with the host. */
+  close(intent?: ViewCloseIntent): Promise<void>
 
   /** Tail/history window control (slice fast-session-open-1). */
   readonly history: HistoryController
 }
+
+export type ViewCloseIntent = "close-agent" | "detach-viewer"
