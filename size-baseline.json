@@ -38,10 +38,10 @@
       "codeLines": 143
     },
     "packages/backend/src/acp/connection-registry.ts": {
-      "metric": 336,
-      "impurity": 6,
+      "metric": 327,
+      "impurity": 5,
       "class": "mixed",
-      "codeLines": 277
+      "codeLines": 271
     },
     "packages/backend/src/agents/registry.ts": {
       "metric": 64,
