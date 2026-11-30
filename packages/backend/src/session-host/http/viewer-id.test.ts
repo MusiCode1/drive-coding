@@ -48,6 +48,7 @@ describe("viewer ID at the presence boundary", () => {
     ["", { "X-Drive-Coding-Viewer-Id": "A, A" }],
     ["?viewerId=%20A", {}],
     ["?viewerId=A%00", {}],
+    ["?viewerId=A%0A", {}],
     ["?viewerId=%E2%82%AC", {}],
   ] as const)("rejects ambiguous or unserializable input %s %j before touch", async (query, headers) => {
     const { request, touch } = setup()

@@ -5,15 +5,14 @@ import { INVALID_VIEWER_ID, readHttpViewerId } from "./viewer-id.js"
 export function registerViewerDetachRoute(
   app: Hono,
   connectionRegistry: ConnectionRegistry,
-  canDetach: (c: Context) => Promise<boolean>,
+  canDetach: (c: Context, agentId: string) => Promise<boolean>,
   deniedBody: { error: string },
 ): void {
-  async function detach(c: Context): Promise<Response> {
-    if (!(await canDetach(c))) return c.json(deniedBody, 403)
+  async function detach(c: Context, agentId: string): Promise<Response> {
+    if (!(await canDetach(c, agentId))) return c.json(deniedBody, 403)
 
     const identity = readHttpViewerId(c)
     if (!identity.ok) return c.json(INVALID_VIEWER_ID, 400)
-    const agentId = c.req.param("id")
     if (!connectionRegistry.get(agentId)) return c.body(null, 404)
 
     if (identity.viewerId !== undefined) {
@@ -22,6 +21,6 @@ export function registerViewerDetachRoute(
     return c.body(null, 204)
   }
 
-  app.delete("/api/agents/:id/viewer", detach)
-  app.delete("/api/agents/:id/connection", detach)
+  app.delete("/api/agents/:id/viewer", (c) => detach(c, c.req.param("id")))
+  app.delete("/api/agents/:id/connection", (c) => detach(c, c.req.param("id")))
 }

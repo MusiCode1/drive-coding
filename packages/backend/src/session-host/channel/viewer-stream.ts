@@ -81,20 +81,24 @@ export async function openViewer(
   const { host, broadcaster } = result.entry
 
   let reader: ReadableStreamDefaultReader<Patch> | undefined
-  let cancelled = false
+  let stopReason: "cancelled" | "ended" | undefined
   let started = false
   let finished = false
 
-  function cancel(): void {
-    if (cancelled || finished) return
-    cancelled = true
+  function stop(reason: "cancelled" | "ended"): void {
+    if (stopReason !== undefined || finished) return
+    stopReason = reason
     void reader?.cancel().catch(() => {
       // The transport is already closing. run() still releases all viewer resources.
     })
   }
 
+  function cancel(): void {
+    stop("cancelled")
+  }
+
   async function run(sink: FrameSink): Promise<ViewerEnd> {
-    if (cancelled) return "cancelled"
+    if (stopReason !== undefined) return stopReason
     if (started) return "failed"
     started = true
 
@@ -141,12 +145,12 @@ export async function openViewer(
         )
       }
 
-      connectionRegistry.attachViewer(agentId, viewerId, via, patchStream, cancel)
+      connectionRegistry.attachViewer(agentId, viewerId, via, patchStream, () => stop("ended"))
       const currentEpoch = registry.getEpoch(agentId)
 
       // Keepalives go through the sink. Only inbound presence renews ownership.
       const keepalive = timers.setInterval(() => {
-        if (cancelled || finished) return
+        if (stopReason !== undefined || finished) return
         void write({
           event: STREAM_ALIVE_EVENT,
           data: JSON.stringify({ jsonrpc: "2.0", method: STREAM_ALIVE_METHOD, params: {} }),
@@ -156,9 +160,9 @@ export async function openViewer(
 
       let view = snapshot
       await write(_snapshotFrame(snapshot, currentEpoch, snapshotMode))
-      while (!cancelled) {
+      while (stopReason === undefined) {
         const { done, value: patch } = await reader.read()
-        if (cancelled) break
+        if (stopReason !== undefined) break
         if (done) break
         // Wire mapping needs the state directly after this patch. The live
         // host may already have applied a reset or changed the target message.
@@ -181,7 +185,7 @@ export async function openViewer(
         )
       }
     }
-    return end === "failed" ? end : cancelled ? "cancelled" : end
+    return end === "failed" ? end : (stopReason ?? end)
   }
 
   return { ok: true, run, cancel }

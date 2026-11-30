@@ -66,9 +66,9 @@ export function createWsStack(): WsStack {
     registerViewerDetachRoute(
       app,
       connectionRegistry,
-      (c) =>
+      (c, targetId) =>
         whenScopedWriteAllowed((name) => c.req.header(name), {
-          targetId: c.req.param("id"),
+          targetId,
           verb: "detach",
           registry: deps.registry,
           sessionRegistry: agentSessionRegistry,

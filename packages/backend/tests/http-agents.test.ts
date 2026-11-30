@@ -1265,6 +1265,13 @@ describe("HTTP /api/agents", () => {
       expect(agentData.pid).toBe(12345)
       expect(agentData.attached).toBe(true)
       expect(agentData.attachedVia).toBe("ws")
+      expect(agentData.viewerCount).toBe(1)
+      expect(agentData.connectionCount).toBe(1)
+      expect(res.headers.get("X-Drive-Coding-Viewer-Api")).toBe("1")
+      const cached = await app.request("/api/agents")
+      expect(cached.headers.get("X-Drive-Coding-Viewer-Api")).toBe("1")
+      expect(await cached.json()).toEqual(body)
+      expect(bridgeManager.getViewerCount).toHaveBeenCalledOnce()
     })
 
     it("includes runtime fields with defaults when bridgeManager not provided", async () => {

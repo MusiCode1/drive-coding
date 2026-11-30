@@ -5,6 +5,7 @@ export type ViewerIdInput = {
   query: URLSearchParams
   header(name: string): string | undefined
   rawHeaders?: readonly string[]
+  legacyQuery: string | undefined
   transport: "http" | "ws"
 }
 
@@ -31,15 +32,14 @@ export function readViewerId(input: ViewerIdInput): ViewerIdResult {
   const canonical = [...input.query.getAll("viewerId"), ...headerValues(input, VIEWER_ID_HEADER)]
   const viewerId = canonical[0]
   if (viewerId === undefined) {
-    const legacyQuery = input.query.get("connectionId") ?? undefined
     const legacyId = input.transport === "ws"
-      ? legacyQuery
-      : input.header(CONNECTION_ID_HEADER) || legacyQuery || undefined
+      ? input.legacyQuery
+      : input.header(CONNECTION_ID_HEADER) || input.legacyQuery || undefined
     return { ok: true, viewerId: legacyId }
   }
 
   // Reject combined headers and bytes that cannot round-trip in SSE response headers.
-  if (!/^[\x20-\x7e\xa0-\xff]+$/.test(viewerId) || viewerId.includes(",") ||
+  if (!viewerId || /[^\x20-\x7e\xa0-\xff]/.test(viewerId) || viewerId.includes(",") ||
       viewerId.startsWith(" ") || viewerId.endsWith(" ")) {
     return { ok: false }
   }
@@ -58,6 +58,7 @@ export function readHttpViewerId(c: Context): ViewerIdResult {
     query: new URL(c.req.url).searchParams,
     header: (name) => c.req.header(name),
     rawHeaders: env?.incoming?.rawHeaders,
+    legacyQuery: c.req.query("connectionId"),
     transport: "http",
   })
 }

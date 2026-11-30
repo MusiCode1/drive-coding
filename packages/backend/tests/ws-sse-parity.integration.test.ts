@@ -6,6 +6,7 @@ import {
   createInitialSessionState,
   decodeWsServerMessage,
   encodeWsClientRequest,
+  encodeWsControl,
   reduce,
   type SessionState,
   type SnapshotPayload,
@@ -125,8 +126,12 @@ async function setup(opts: { snapshotState?: SessionState; authError?: Error } =
   const end = new AbortController()
   const sockets: WebSocket[] = []
 
-  function connectWs(headers?: Record<string, string>, epoch?: number) {
-    const url = new URL(`ws://127.0.0.1:${address.port}/ws/session/${agentId}`)
+  function connectWs(
+    headers?: Record<string, string>,
+    epoch?: number,
+    path = `/ws/session/${agentId}`,
+  ) {
+    const url = new URL(path, base.replace("http:", "ws:"))
     if (epoch !== undefined) url.searchParams.set("epoch", String(epoch))
     const ws = new WebSocket(url, { headers })
     sockets.push(ws)
@@ -145,6 +150,7 @@ async function setup(opts: { snapshotState?: SessionState; authError?: Error } =
       frames,
       closed,
       close: () => ws.close(),
+      detach: () => ws.send(encodeWsControl("$/detach")),
       async request(method: WsClientRequest["method"], params: unknown) {
         const id = nextId++
         ws.send(encodeWsClientRequest({ jsonrpc: "2.0", id, method, params }))
@@ -161,8 +167,10 @@ async function setup(opts: { snapshotState?: SessionState; authError?: Error } =
 
   return {
     connectWs,
-    events: (epoch?: number, signal?: AbortSignal) => {
-      const url = new URL(`${route}/events`)
+    detach: (path: string, headers?: Record<string, string>) =>
+      fetch(`${route}/${path}`, { method: "DELETE", headers, signal: AbortSignal.timeout(5_000) }),
+    events: (epoch?: number, signal?: AbortSignal, query = "") => {
+      const url = new URL(`${route}/events${query}`)
       if (epoch !== undefined) url.searchParams.set("epoch", String(epoch))
       return fetch(url, {
         signal: AbortSignal.any([
@@ -173,6 +181,8 @@ async function setup(opts: { snapshotState?: SessionState; authError?: Error } =
       })
     },
     connectionCount: () => connectionRegistry.getViewerCount(agentId),
+    epoch: () => connectionRegistry.getEpoch(agentId),
+    rows: () => connectionRegistry.listViewerRows(agentId),
     deleteAgent: () =>
       createAgentOrchestrator({
         registry,
@@ -261,6 +271,84 @@ it("shares a viewer epoch across transports, rejects stale epochs and ends strea
     expect(ws.frames.map((frame) => frame.event)).toEqual(["snapshot"])
   } finally {
     await fixture.stop()
+  }
+})
+
+it("replaces one viewer across both transports and ignores old stream cleanup", async () => {
+  const h = await setup()
+  try {
+    const old = h.connectWs(undefined, undefined, `/ws/session/${agentId}?connectionId=same`)
+    await vi.waitFor(() => expect(old.frames[0]?.event).toBe("snapshot"))
+    const oldStream = h.rows()[0]?.stream
+    expect(oldStream).toBeDefined()
+    const sse = await h.events(undefined, undefined, "?viewerId=same")
+    expect(sse.headers.get("X-Drive-Coding-Viewer-Id")).toBe("same")
+    expect(sse.headers.get("Acp-Connection-Id")).toBe("same")
+    if (!sse.body) throw new Error("Missing SSE response body")
+    const next = readSse(sse.body)
+    expect((await next()).event).toBe("snapshot")
+
+    expect((await old.closed)[0]).toBe(1000)
+    expect(h.rows()).toHaveLength(1)
+    const sseStream = h.rows()[0]?.stream
+    expect(sseStream).toBeDefined()
+    expect(sseStream).not.toBe(oldStream)
+    expect(h.epoch()).toBe(1)
+
+    const replacement = h.connectWs(undefined, undefined, `/ws/agent/${agentId}?viewerId=same`)
+    await vi.waitFor(() => expect(replacement.frames[0]?.event).toBe("snapshot"))
+    await expect(next()).rejects.toThrow("SSE stream ended")
+    expect(h.rows()).toHaveLength(1)
+    expect(h.rows()[0]?.stream).not.toBe(sseStream)
+    expect(h.epoch()).toBe(1)
+
+    replacement.detach()
+    expect((await replacement.closed)[0]).toBe(1000)
+    await vi.waitFor(() => expect(h.rows()).toHaveLength(0))
+    expect(h.host.state.sessionId).toBe(sessionId)
+  } finally {
+    await h.stop()
+  }
+})
+
+it("rejects mixed viewer identities and denied detach before modifying live rows", async () => {
+  const h = await setup()
+  vi.stubEnv("SCOPE_MESSAGE_POLICY", "deny")
+  try {
+    const a = h.connectWs(undefined, undefined, `/ws/agent/${agentId}?connectionId=A`)
+    const b = h.connectWs({ "X-Drive-Coding-Viewer-Id": "B" })
+    await vi.waitFor(() => {
+      expect(a.frames[0]?.event).toBe("snapshot")
+      expect(b.frames[0]?.event).toBe("snapshot")
+    })
+    const before = h.rows()
+    expect(before.map((row) => row.viewerId)).toEqual(["A", "B"])
+    const denied = { "X-Drive-Coding-Scope": issueToken("out-of-subtree") }
+    const badQuery = "?viewerId=A&connectionId=B"
+
+    for (const path of ["viewer", "connection"]) {
+      expect((await h.detach(path + badQuery, denied)).status).toBe(403)
+      expect((await h.detach(path + badQuery)).status).toBe(400)
+      expect((await h.detach(path + "?viewerId=A", denied)).status).toBe(403)
+    }
+    for (const path of ["agent", "session"]) {
+      const rejected = h.connectWs(undefined, undefined, `/ws/${path}/${agentId}${badQuery}`)
+      expect((await rejected.closed)[0]).toBe(4400)
+      expect(rejected.frames).toEqual([])
+    }
+    expect(h.rows()).toEqual(before)
+    expect(h.epoch()).toBe(1)
+
+    expect((await h.detach("connection?viewerId=A")).status).toBe(204)
+    expect((await a.closed)[0]).toBe(1000)
+    expect(h.rows()).toEqual([before[1]])
+    expect((await b.request(WS_RPC_METHOD, { method: "session/list", params: {} })).status).toBe(200)
+    expect((await h.detach("viewer?connectionId=A")).status).toBe(204)
+    expect(h.rows()).toEqual([before[1]])
+    expect(h.epoch()).toBe(1)
+  } finally {
+    vi.unstubAllEnvs()
+    await h.stop()
   }
 })
 

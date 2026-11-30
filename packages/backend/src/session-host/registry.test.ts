@@ -1,3 +1,4 @@
+import type { Patch } from "@drive-coding/core/session"
 /**
  * registry.test.ts — TDD tests for AgentSessionRegistry (C1).
  *

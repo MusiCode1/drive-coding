@@ -68,6 +68,47 @@ describe("openapi and RPC doc coupling", () => {
     expect(notes.properties).not.toHaveProperty("agentFields")
   })
 
+  it("publishes the scope, identity parameters, aliases and capability for viewers", () => {
+    const spec = JSON.parse(fs.readFileSync(OPENAPI, "utf8"))
+    const events = spec.paths["/api/agents/:id/events"].get
+    const presence = spec.paths["/api/agents/:id/presence"].post
+    const canonical = spec.paths["/api/agents/:id/viewer"].delete
+    const legacy = spec.paths["/api/agents/:id/connection"].delete
+
+    expect(canonical.operationId).toBe("delete_api_agents_id_viewer")
+    expect(legacy.operationId).toBe("delete_api_agents_id_connection")
+    expect(legacy.deprecated).toBe(true)
+    expect(canonical.responses).toEqual(legacy.responses)
+    expect(Object.keys(canonical.responses).sort()).toEqual(["204", "400", "403", "404"])
+    expect(Object.keys(events.responses).sort()).toEqual(["200", "400", "401", "404", "409"])
+    expect(Object.keys(presence.responses).sort()).toEqual(["200", "400"])
+    for (const { parameters } of [canonical, legacy, events, presence]) {
+      expect(parameters).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: "id", in: "path", required: true }),
+        expect.objectContaining({ name: "viewerId", in: "query" }),
+        expect.objectContaining({ name: "X-Drive-Coding-Viewer-Id", in: "header" }),
+        expect.objectContaining({ name: "connectionId", in: "query", deprecated: true }),
+        expect.objectContaining({ name: "Acp-Connection-Id", in: "header", deprecated: true }),
+      ]))
+    }
+    expect(events.responses[200].headers).toMatchObject({
+      "X-Drive-Coding-Viewer-Id": { schema: { type: "string" } },
+      "Acp-Connection-Id": { deprecated: true, schema: { type: "string" } },
+    })
+    for (const { headers } of [
+      spec.paths["/api/agents"].get.responses[200],
+      spec.paths["/api/agents"].post.responses[201],
+    ]) {
+      expect(headers["X-Drive-Coding-Viewer-Api"].schema.const).toBe("1")
+    }
+    expect(spec.components.schemas.AgentListRow.properties).toMatchObject({
+      viewerCount: { type: "number" },
+      connectionCount: { deprecated: true, type: "number" },
+      agentFields: { type: "object" },
+      agentNotes: { type: "string" },
+    })
+  })
+
   it("keeps both MCP vocabularies and all four single-name tools", () => {
     const names = mcpToolNamesFromSource()
     const suffixes = [

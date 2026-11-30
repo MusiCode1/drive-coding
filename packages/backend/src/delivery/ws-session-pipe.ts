@@ -81,6 +81,7 @@ export function createSessionWsHandler({
       query: url.searchParams,
       header: caller.header,
       rawHeaders: req.rawHeaders,
+      legacyQuery: url.searchParams.get("connectionId") ?? undefined,
       transport: "ws",
     })
     if (!identity.ok) {
