@@ -31,6 +31,7 @@ import type { BootDeps } from "../src/boot/deps.js"
 import { createWsStack } from "../src/boot/ws.js"
 import { setSelfBaseUrlForTests } from "../src/instances.js"
 import { registerEventsRoute } from "../src/session-host/http/events.js"
+import { registerPresenceRoute } from "../src/session-host/http/presence.js"
 import { registerReplyRoute } from "../src/session-host/http/reply.js"
 import { registerRpcRoute } from "../src/session-host/http/rpc.js"
 import { createAgentSessionRegistry } from "../src/session-host/registry.js"
@@ -110,6 +111,7 @@ async function setup(opts: { snapshotState?: SessionState; authError?: Error } =
   })
   const app = new Hono()
   registerEventsRoute(app, agentSessionRegistry, connectionRegistry)
+  registerPresenceRoute(app, agentSessionRegistry)
   registerRpcRoute(app, agentSessionRegistry, registry)
   registerReplyRoute(app, agentSessionRegistry)
 
@@ -169,6 +171,8 @@ async function setup(opts: { snapshotState?: SessionState; authError?: Error } =
     connectWs,
     detach: (path: string, headers?: Record<string, string>) =>
       fetch(`${route}/${path}`, { method: "DELETE", headers, signal: AbortSignal.timeout(5_000) }),
+    presence: (query: string, headers?: Record<string, string>) =>
+      fetch(`${route}/presence${query}`, { method: "POST", headers, signal: end.signal }),
     events: (epoch?: number, signal?: AbortSignal, query = "") => {
       const url = new URL(`${route}/events${query}`)
       if (epoch !== undefined) url.searchParams.set("epoch", String(epoch))
@@ -283,7 +287,7 @@ it("replaces one viewer across both transports and ignores old stream cleanup", 
     expect(oldStream).toBeDefined()
     const sse = await h.events(undefined, undefined, "?viewerId=same")
     expect(sse.headers.get("X-Drive-Coding-Viewer-Id")).toBe("same")
-    expect(sse.headers.get("Acp-Connection-Id")).toBe("same")
+    expect(sse.headers.get("Acp-Connection-Id")).toBeNull()
     if (!sse.body) throw new Error("Missing SSE response body")
     const next = readSse(sse.body)
     expect((await next()).event).toBe("snapshot")
@@ -306,6 +310,68 @@ it("replaces one viewer across both transports and ignores old stream cleanup", 
     expect((await replacement.closed)[0]).toBe(1000)
     await vi.waitFor(() => expect(h.rows()).toHaveLength(0))
     expect(h.host.state.sessionId).toBe(sessionId)
+  } finally {
+    await h.stop()
+  }
+})
+
+it("keeps a whitespace-bearing legacy viewer separate from the canonical viewer", async () => {
+  const h = await setup()
+  try {
+    const canonicalHeader = "X-Drive-Coding-Viewer-Id"
+    const legacyHeader = "Acp-Connection-Id"
+    const canonical = await h.events(undefined, undefined, "?viewerId=pad&connectionId=pad")
+    const originalLegacyQuery = "?connectionId=%20pad"
+    const legacy = await h.events(undefined, undefined, originalLegacyQuery)
+    expect(canonical.status).toBe(200)
+    expect(legacy.status).toBe(200)
+    expect(canonical.headers.get(legacyHeader)).toBeNull()
+    expect(legacy.headers.get(canonicalHeader)).toBeNull()
+    expect(legacy.headers.get(legacyHeader)).toBe("pad")
+    const canonicalId = canonical.headers.get(canonicalHeader)
+    expect(canonicalId).toBe("pad")
+    if (!canonicalId || !canonical.body || !legacy.body) {
+      throw new Error("Missing SSE identity or body")
+    }
+    const canonicalNext = readSse(canonical.body)
+    const legacyNext = readSse(legacy.body)
+    for (const snapshot of [await canonicalNext(), await legacyNext()]) {
+      expect(snapshot.event).toBe("snapshot")
+      expect(JSON.parse(snapshot.data)).toMatchObject({ epoch: 1 })
+    }
+    const [canonicalRow, legacyRow] = h.rows()
+    expect(canonicalRow?.viewerId).toBe("pad")
+    expect(legacyRow?.viewerId).toBe(" pad")
+
+    expect((await h.events(undefined, undefined, "?viewerId=%20pad")).status).toBe(400)
+    expect(h.rows()).toEqual([canonicalRow, legacyRow])
+
+    expect((await h.presence(originalLegacyQuery)).status).toBe(200)
+    expect(h.rows()[0]).toEqual(canonicalRow)
+    expect(h.rows()[1]?.lastSeenAt).toBeGreaterThan(legacyRow?.lastSeenAt ?? Infinity)
+    const canonicalIdentity = { [canonicalHeader]: canonicalId }
+    const afterLegacyTouch = h.rows()[1]
+    expect((await h.presence("", canonicalIdentity)).status).toBe(200)
+    expect(h.rows()[0]?.lastSeenAt).toBeGreaterThan(canonicalRow?.lastSeenAt ?? Infinity)
+    expect(h.rows()[1]).toEqual(afterLegacyTouch)
+
+    expect((await h.detach(`connection${originalLegacyQuery}`)).status).toBe(204)
+    await expect(legacyNext()).rejects.toThrow("SSE stream ended")
+    expect(h.rows().map((row) => row.viewerId)).toEqual(["pad"])
+    const notify = h.callbacks.onUpdate
+    if (!notify) throw new Error("Missing onUpdate")
+    notify({
+      sessionId,
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "still here" } },
+    })
+    const update = await canonicalNext()
+    expect(update.event).toBe("update")
+    expect(update.data).toContain("still here")
+    expect(h.epoch()).toBe(1)
+
+    expect((await h.detach("viewer", canonicalIdentity)).status).toBe(204)
+    await expect(canonicalNext()).rejects.toThrow("SSE stream ended")
+    expect(h.rows()).toEqual([])
   } finally {
     await h.stop()
   }
@@ -411,6 +477,10 @@ it("streams identical frames including epoch, permission and canonical tool outp
   try {
     const response = await h.events()
     expect(response.status).toBe(200)
+    expect(response.headers.get("X-Drive-Coding-Viewer-Id")).toBeNull()
+    expect(response.headers.get("Acp-Connection-Id")).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    )
     if (!response.body) throw new Error("Missing SSE body")
     const nextSse = readSse(response.body)
     const sse = [await nextSse()]

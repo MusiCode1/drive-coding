@@ -61,13 +61,7 @@ describe("viewer CORS", () => {
     app.get("/fixture", (c) => c.json({ ok: true }))
     const response = await app.request("/fixture", { headers: { Origin: origin } })
     const headers = response.headers.get("Access-Control-Expose-Headers")?.split(/,\s*/)
-    expect(headers).toEqual(
-      expect.arrayContaining([
-        "X-Drive-Coding-Viewer-Api",
-        "X-Drive-Coding-Viewer-Id",
-        "Acp-Connection-Id",
-      ]),
-    )
+    expect(headers).toEqual(["X-Drive-Coding-Viewer-Id", "Acp-Connection-Id"])
     const denied = await app.request("/fixture", { headers: { Origin: "https://foreign.example" } })
     expect(denied.headers.get("Access-Control-Allow-Origin")).toBeNull()
   })

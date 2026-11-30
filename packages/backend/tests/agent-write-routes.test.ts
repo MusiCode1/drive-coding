@@ -197,7 +197,7 @@ describe("scope decisions on the production agent write routes", () => {
 
     const allowed = await create(issueToken(caller), caller)
     expect(allowed.status).toBe(201)
-    expect(allowed.headers.get("X-Drive-Coding-Viewer-Api")).toBe("1")
+    expect(allowed.headers.get("X-Drive-Coding-Viewer-Api")).toBeNull()
     const { agentId } = (await allowed.json()) as { agentId: string }
     expect(deps.agentEventBus.subscribersOf(agentId)).toEqual([caller])
     expect(deps.agentEventBus.optionsOf(agentId, caller)).toEqual({

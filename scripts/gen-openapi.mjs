@@ -6,12 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { CreateAgentInputFull } from "../packages/backend/src/delivery/create-agent-input.ts"
 import { PatchAgentInput } from "../packages/backend/src/delivery/http-agents.ts"
-import {
-  CONNECTION_ID_HEADER,
-  VIEWER_API_HEADER,
-  VIEWER_API_VERSION,
-  VIEWER_ID_HEADER,
-} from "../packages/backend/src/session-host/http/connection-id.ts"
+import { CONNECTION_ID_HEADER, VIEWER_ID_HEADER } from "../packages/backend/src/session-host/http/connection-id.ts"
 import {
   CancelParams,
   DeleteSessionParams,
@@ -220,9 +215,6 @@ const viewerIdentityParameters = [
   { name: "connectionId", in: "query", deprecated: true, schema: { type: "string" } },
   { name: CONNECTION_ID_HEADER, in: "header", deprecated: true, schema: { type: "string" } },
 ]
-const viewerApiHeaders = {
-  [VIEWER_API_HEADER]: { schema: { type: "string", const: VIEWER_API_VERSION } },
-}
 const viewerIdentityError = jsonErrorResponse("Invalid or conflicting viewer ID")
 const viewerDetach = {
   parameters: viewerIdentityParameters,
@@ -240,7 +232,6 @@ const SPECIAL = {
     responses: {
       200: {
         description: "Agents and their current viewer counts",
-        headers: viewerApiHeaders,
         content: {
           "application/json": {
             schema: {
@@ -258,7 +249,7 @@ const SPECIAL = {
   "post /api/agents": {
     requestBody: requestBodyFromSchema("#/components/schemas/CreateAgentInputFull"),
     responses: {
-      201: { ...jsonResponse("Created", "201")[201], headers: viewerApiHeaders },
+      ...jsonResponse("Created", "201"),
       400: jsonErrorResponse("Invalid create input"),
       403: jsonErrorResponse("notifyOnDone subscriber scope denied"),
       500: jsonErrorResponse("Agent spawn failed"),
@@ -527,10 +518,20 @@ const SPECIAL = {
     ],
     responses: {
       200: {
-        description: "Server-Sent Events stream",
+        description:
+          "Server-Sent Events stream. Exactly one viewer identity header is returned. Requests with a canonical identity name use X-Drive-Coding-Viewer-Id. Legacy-only requests and requests without an identity use Acp-Connection-Id.",
         headers: {
-          [VIEWER_ID_HEADER]: { schema: { type: "string" } },
-          [CONNECTION_ID_HEADER]: { deprecated: true, schema: { type: "string" } },
+          [VIEWER_ID_HEADER]: {
+            description:
+              "The only identity response header when the request supplies viewerId or X-Drive-Coding-Viewer-Id. Its value is the exact registered ID.",
+            schema: { type: "string" },
+          },
+          [CONNECTION_ID_HEADER]: {
+            description:
+              "The only identity response header for legacy-only requests and requests without an identity. Reuse an original connectionId query value if HTTP header whitespace handling changes its representation.",
+            deprecated: true,
+            schema: { type: "string" },
+          },
         },
         content: {
           "text/event-stream": {

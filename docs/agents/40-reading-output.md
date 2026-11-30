@@ -16,8 +16,8 @@ routes:
   - GET /api/agents/:id/state
   - POST /api/agents/:id/rpc
 mcp_tools: [session_send, session_state, agent_send, agent_state, agent_cancel]
-docs_version: 1.17.2
-updated: 2026-11-26
+docs_version: 1.19.0
+updated: 2026-11-30
 ---
 
 # Reading output
@@ -99,6 +99,16 @@ GET /api/agents/:id/events?snapshot=full
 GET /api/agents/:id/events?snapshot=meta
 ```
 
+The shared events route returns one identity header on a successful stream.
+A request with `viewerId` or `X-Drive-Coding-Viewer-Id` returns only
+`X-Drive-Coding-Viewer-Id`, with the exact ID to reuse for presence and detach.
+A request using only legacy names, or omitting the ID, returns only
+`Acp-Connection-Id`. When the ID is omitted, the server allocates one.
+For a legacy `connectionId` query with leading or trailing HTTP whitespace,
+reuse the original query value for presence and detach. HTTP header handling
+can trim that whitespace while the registered ID retains it.
+See [Transports](97-transports.md) for identity rules and detach routes.
+
 - **`snapshot=meta`** — opening frame omits message history and includes `historyOmitted: { messageCount }`; updates after `session/load` prepend `_drive/reset` plus session tail only (no messages in that frame). **Replay after a load still arrives as live per-message updates** on the same stream — clients that want an empty transcript until they fetch pages must hold a window or reload (slice 1 FE: `HistorySync`). Same contract on the [session WebSocket](97-transports.md) via `?snapshot=meta`. Invalid values → **400**; WebSocket closes with **4400**. On `/events`, invalid `snapshot` is checked before **404** (unknown agent still gets **400**); empty `snapshot=` is treated as `full`.
 - Missing or empty `snapshot` → **full** (backward compatible).
 
@@ -113,6 +123,7 @@ Protocol (event names):
 
 Status codes:
 
+- **400** — invalid snapshot mode or invalid or conflicting canonical viewer identity.
 - **401** — the agent requires authentication (`kind: "auth_required"`, with `authMethods`).
 - **404** — the connection is missing or dead.
 - **409** — `?epoch=` lower than current epoch (stale reconnect) **before** attach.

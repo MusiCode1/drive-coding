@@ -68,7 +68,7 @@ describe("openapi and RPC doc coupling", () => {
     expect(notes.properties).not.toHaveProperty("agentFields")
   })
 
-  it("publishes the scope, identity parameters, aliases and capability for viewers", () => {
+  it("publishes the scope, identity parameters and exclusive SSE response headers", () => {
     const spec = JSON.parse(fs.readFileSync(OPENAPI, "utf8"))
     const events = spec.paths["/api/agents/:id/events"].get
     const presence = spec.paths["/api/agents/:id/presence"].post
@@ -94,14 +94,24 @@ describe("openapi and RPC doc coupling", () => {
       )
     }
     expect(events.responses[200].headers).toMatchObject({
-      "X-Drive-Coding-Viewer-Id": { schema: { type: "string" } },
-      "Acp-Connection-Id": { deprecated: true, schema: { type: "string" } },
+      "X-Drive-Coding-Viewer-Id": {
+        description: expect.stringContaining("The only identity response header when"),
+        schema: { type: "string" },
+      },
+      "Acp-Connection-Id": {
+        description: expect.stringContaining("The only identity response header for legacy-only"),
+        deprecated: true,
+        schema: { type: "string" },
+      },
     })
+    expect(events.responses[200].description).toContain(
+      "Exactly one viewer identity header is returned.",
+    )
     for (const { headers } of [
       spec.paths["/api/agents"].get.responses[200],
       spec.paths["/api/agents"].post.responses[201],
     ]) {
-      expect(headers["X-Drive-Coding-Viewer-Api"].schema.const).toBe("1")
+      expect(headers ?? {}).not.toHaveProperty("X-Drive-Coding-Viewer-Api")
     }
     expect(spec.components.schemas.AgentListRow.properties).toMatchObject({
       viewerCount: { type: "number" },

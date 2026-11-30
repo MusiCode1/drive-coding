@@ -1,6 +1,5 @@
 import { type Agent, type AgentPublic, type AgentRegistry, toAgentPublic } from "@drive-coding/core"
 import type { Hono } from "hono"
-import { VIEWER_API_HEADER, VIEWER_API_VERSION } from "../session-host/http/connection-id.js"
 import { httpCacheGet, httpCacheSet } from "./http-cache.js"
 
 export type AgentListRuntime = {
@@ -30,7 +29,6 @@ export function registerAgentPublicList(
 ): void {
   app.get("/api/agents", async (c) => {
     c.header("Cache-Control", "no-store")
-    c.header(VIEWER_API_HEADER, VIEWER_API_VERSION)
     const cached = httpCacheGet("agents")
     if (cached !== undefined) return c.json(cached)
     const all = await registry.list()

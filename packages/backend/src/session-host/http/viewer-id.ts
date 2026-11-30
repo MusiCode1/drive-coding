@@ -10,7 +10,10 @@ export type ViewerIdInput = {
   transport: "http" | "ws"
 }
 
-type ViewerIdResult = { ok: true; viewerId: string | undefined } | { ok: false }
+type ViewerIdResult =
+  | { ok: true; viewerId: string; responseHeader: typeof VIEWER_ID_HEADER }
+  | { ok: true; viewerId: string | undefined; responseHeader: typeof CONNECTION_ID_HEADER }
+  | { ok: false }
 
 export const INVALID_VIEWER_ID = { error: "invalid or conflicting viewer ID" }
 
@@ -37,7 +40,7 @@ export function readViewerId(input: ViewerIdInput): ViewerIdResult {
       input.transport === "ws"
         ? input.legacyQuery
         : input.header(CONNECTION_ID_HEADER) || input.legacyQuery || undefined
-    return { ok: true, viewerId: legacyId }
+    return { ok: true, viewerId: legacyId, responseHeader: CONNECTION_ID_HEADER }
   }
 
   // Reject combined headers and bytes that cannot round-trip in SSE response headers.
@@ -62,7 +65,7 @@ export function readViewerId(input: ViewerIdInput): ViewerIdResult {
   const headerValue = /[^\x20-\x7e]/.test(viewerId)
     ? Buffer.from(viewerId, "latin1").toString("latin1")
     : viewerId
-  return { ok: true, viewerId: headerValue }
+  return { ok: true, viewerId: headerValue, responseHeader: VIEWER_ID_HEADER }
 }
 
 export function readHttpViewerId(c: Context): ViewerIdResult {

@@ -8,7 +8,6 @@ import type { ConnectionRegistry } from "../../acp/connection-registry.js"
 import { parseSnapshotMode } from "../channel/snapshot-mode.js"
 import { openViewer } from "../channel/viewer-stream.js"
 import type { AgentSessionRegistry } from "../registry.js"
-import { CONNECTION_ID_HEADER, VIEWER_ID_HEADER } from "./connection-id.js"
 import { INVALID_VIEWER_ID, readHttpViewerId } from "./viewer-id.js"
 
 export type RegisterEventsRouteOptions = {
@@ -46,8 +45,7 @@ export function registerEventsRoute(
     const viewerId = identity.viewerId ?? randomUUID()
 
     // Preserve legacy serialization errors before creating a host or a subscription.
-    const identityHeaders = new Headers({ [CONNECTION_ID_HEADER]: viewerId })
-    identityHeaders.set(VIEWER_ID_HEADER, viewerId)
+    const identityHeaders = new Headers({ [identity.responseHeader]: viewerId })
     const requestSignal = c.req.raw.signal
     const socket = (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket
     let disconnected = false

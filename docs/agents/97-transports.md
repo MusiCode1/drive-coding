@@ -23,7 +23,7 @@ mcp_tools:
   - agent_subscribe
   - agent_unsubscribe
 docs_version: 1.19.0
-updated: 2026-11-26
+updated: 2026-11-30
 ---
 
 # Transports
@@ -100,9 +100,13 @@ and reuse it for that viewer's presence and detach requests. `epoch` and
 
 For HTTP events, presence, and detach, use the `viewerId` query parameter or the
 `X-Drive-Coding-Viewer-Id` header. Legacy `connectionId` and `Acp-Connection-Id`
-remain available. A successful SSE response includes both headers with the
-assigned ID. A WebSocket client that can set headers may send the canonical
-header. A legacy-only WS request uses the first `connectionId` query value.
+remain available. On successful SSE, a request with a canonical identity name
+receives only `X-Drive-Coding-Viewer-Id` with its exact registered ID. Legacy-only
+requests and requests without an identity receive only `Acp-Connection-Id`.
+See [Reading output](40-reading-output.md#sse-live-stream) for legacy query
+values with HTTP whitespace. A WebSocket client that can set headers may send
+the canonical header. A legacy-only WS request uses the first `connectionId`
+query value.
 Legacy-only HTTP uses a nonempty header first, then a nonempty first query value.
 
 When supplying a canonical ID, every supplied identity value must agree. Use a
