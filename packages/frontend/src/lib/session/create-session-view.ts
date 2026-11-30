@@ -106,7 +106,7 @@ export async function createRemoteView(
     await view.connect()
     return view
   } catch (error) {
-    if (!onViewCreated) await view.close("detach-viewer")
+    if (!onViewCreated) void view.close("discard-opening-view")
     throw error
   }
 }

@@ -1,4 +1,4 @@
-import { beforeNavigate } from "$app/navigation"
+import { onNavigate } from "$app/navigation"
 import type { AgentSession } from "$lib/view-models/agent-session.svelte"
 import { bindSessionScope } from "./session-scope"
 import { onSessionRouteChange } from "./session-scope-nav"
@@ -18,7 +18,7 @@ export function bindSessionLifecycle(deps: {
       presencePoller.stop()
     }
   })
-  beforeNavigate((nav) => {
+  onNavigate((nav) => {
     onSessionRouteChange(nav.from?.url.pathname ?? "", nav.to?.url.pathname, session)
   })
   return () => {

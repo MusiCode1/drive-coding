@@ -10,10 +10,14 @@ import {
 import { createRemoteSessionView } from "$lib/session/create-session-view"
 
 /** A fake host using the production reducer and SSE framing. */
-export function hostSessionView(initial: Partial<SessionState> = {}) {
+export function hostSessionView(
+  initial: Partial<SessionState> = {},
+  detachResponse = () => Promise.resolve(new Response(null, { status: 204 })),
+) {
   let state = { ...createInitialSessionState({ sessionId: "test-session" }), ...initial }
   const encoder = new TextEncoder()
   const replies: unknown[] = []
+  const detaches: { url: string; init?: RequestInit }[] = []
   let output: ReadableStreamDefaultController<Uint8Array> | undefined
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -34,6 +38,10 @@ export function hostSessionView(initial: Partial<SessionState> = {}) {
       if (path.endsWith("/reply") && typeof init?.body === "string") {
         replies.push(JSON.parse(init.body))
         return Response.json({ ok: true })
+      }
+      if (path.endsWith("/viewer") && init?.method === "DELETE") {
+        detaches.push({ url, init })
+        return detachResponse()
       }
       throw new Error(`Unexpected test host request: ${url}`)
     },
@@ -56,5 +64,5 @@ export function hostSessionView(initial: Partial<SessionState> = {}) {
   // Drain the in-memory SSE stream and the view's patch stream before asserting.
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
-  return { view, send, settle, replies }
+  return { view, send, settle, replies, detaches }
 }

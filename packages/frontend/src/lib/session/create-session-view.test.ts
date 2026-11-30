@@ -39,7 +39,7 @@ describe("Record target identity", () => {
     ["http", "", "https://page.local"],
     ["http", "http://explicit.local/prefix/", "http://explicit.local/prefix"],
     ["ws", undefined, "https://configured.local/proxy"],
-    ["ws", "", "https://configured.local/proxy"],
+    ["ws", "", "https://page.local"],
     ["ws", "http://explicit.local/prefix/", "http://explicit.local/prefix"],
   ] as const)(
     "binds %s identity to the connection (base %s)",
@@ -77,15 +77,14 @@ describe("Record target identity", () => {
       })
       if (transport === "ws") {
         const socket = sockets.latest()
-        expect(socket.url).toContain(owner.replace(/^http/, "ws") + "/ws/agent/record-target?")
+        expect(socket.url).toContain(`${owner.replace(/^http/, "ws")}/ws/agent/record-target?`)
         socket.connect()
         socket.receive(encodeWsFrame(snapshot))
       }
       const view = await connected
       try {
-        const historyBase = baseUrl === "" ? "" : owner
         expect(fetcher.mock.calls.map(([url]) => url.split("?")[0])).toContain(
-          historyBase + "/api/agents/record-target/history",
+          `${owner}/api/agents/record-target/history`,
         )
         setBeUrlBase("https://different.local")
         expect(view.targetIdentity).toEqual({ backendBaseUrl: owner, sessionId: "sess-1" })
@@ -94,10 +93,8 @@ describe("Record target identity", () => {
         await vi.advanceTimersByTimeAsync(1000)
         if (transport === "ws") sockets.latest().close(closeCodeForStatus(404))
         await vi.advanceTimersByTimeAsync(0)
-        const terminalBase =
-          transport === "ws" && baseUrl === undefined ? "https://different.local" : historyBase
         expect(fetcher.mock.calls.map(([url]) => url)).toContain(
-          terminalBase + "/api/agents/record-target",
+          `${owner}/api/agents/record-target`,
         )
       } finally {
         await view.close()

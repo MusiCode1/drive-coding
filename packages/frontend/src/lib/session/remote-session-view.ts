@@ -302,9 +302,10 @@ export class RemoteSessionView implements SessionView {
     remoteSetConfigOption(this.#rpcDeps(), key, value)
   setSessionModel = (model: string) => remoteSetSessionModel(this.#rpcDeps(), model)
   extMethod = (method: string, params: unknown) => remoteExtMethod(this.#rpcDeps(), method, params)
-  respond = async (requestId: number, result: unknown): Promise<void> => {
-    if (!this.#lifetime.signal.aborted) await remoteRespond(this.#rpcDeps(), requestId, result)
-  }
+  respond = (requestId: number, result: unknown): Promise<void> =>
+    this.#lifetime.signal.aborted
+      ? Promise.resolve()
+      : remoteRespond(this.#rpcDeps(), requestId, result)
 }
 
 // ─── Re-export for convenience ───

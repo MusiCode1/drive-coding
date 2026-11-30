@@ -162,4 +162,4 @@ export interface SessionView {
   readonly history: HistoryController
 }
 
-export type ViewCloseIntent = "close-agent" | "detach-viewer"
+export type ViewCloseIntent = "close-agent" | "detach-viewer" | "discard-opening-view"

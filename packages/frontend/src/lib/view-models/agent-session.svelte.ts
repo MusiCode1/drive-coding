@@ -69,7 +69,6 @@ import {
   switchListedSession,
 } from "$lib/view-models/agent-session-switch-listed-session"
 import { bindViewerPageHide, ViewerAttachAttempt, ViewerPendingReplies } from "$lib/view-models/agent-session-viewer"
-import { formatAcpError } from "$lib/view-models/format-acp-error"
 import { SessionScope } from "$lib/view-models/session-scoped-state.svelte"
 import { SessionsCacheScope } from "$lib/view-models/sessions-cache-scope.svelte"
 import type { Settings } from "$lib/view-models/settings.svelte"
@@ -146,7 +145,7 @@ export class AgentSession {
   // ─── slice session-view-port C3: SessionView DI (אופציונלי — C4 יעביר אל זה בכל attach/loadSession) ───
   #view: SessionView | null = null
   #attachAttempt?: ViewerAttachAttempt
-  #ending = false
+  #departed = false
   #sessionTransport: SessionTransport = "ws"
 
   get sessionTransport(): SessionTransport {
@@ -382,6 +381,7 @@ export class AgentSession {
    * from the one the current scope was born for (compare `#session.sessionId`, not `#sessionId`).
    */
   #enterSession(id: string | null): void {
+    this.#departed = false
     if (this.#session.sessionId !== id) this.#session = new SessionScope(id)
     this.#sessionId = id
   }
@@ -533,7 +533,7 @@ export class AgentSession {
 
   /** Fires session-end with reason "navigate". No-op when status is "idle" (never opened, or already torn down). */
   notifySessionNavigatedAway(): void {
-    this.#leaveSession("navigate", "detach-viewer")
+    if (this.status !== "idle") this.#leaveSession("navigate", "detach-viewer")
   }
 
   /**
@@ -591,6 +591,7 @@ export class AgentSession {
     this.cwd = input.cwd
     this.#cliKind = input.cliKind
     this.#sessionTransport = input.transport
+    this.#departed = false
     this.#attachAttempt = new ViewerAttachAttempt()
     return this.#attachAttempt
   }
@@ -616,7 +617,7 @@ export class AgentSession {
       const view = await attempt.connect(agentId, input.transport, (view) => {
         this.#view = view
       }, () => {
-        if (this.#attachAttempt === attempt && !this.#ending) this._onSseReconnectedForTest()
+        if (this.#attachAttempt === attempt && !this.#departed) this._onSseReconnectedForTest()
       })
       if (this.#attachAttempt !== attempt) return
       this.#view = view
@@ -649,17 +650,13 @@ export class AgentSession {
   }
 
   #leaveSession(reason: SessionEndReason, intent: ViewCloseIntent): void {
-    if (this.#ending || (this.status === "idle" && !this.#view && !this.agentId)) return
-    this.#ending = true
-    try {
-      this.#endSessionScope(reason)
-      this.#cleanup(intent)
-      this.#setStatus("idle")
-      this.error = null
-      this.bubbles = []
-    } finally {
-      this.#ending = false
-    }
+    if (this.#departed) return
+    this.#departed = true
+    this.#endSessionScope(reason)
+    this.#cleanup(intent)
+    this.#setStatus("idle")
+    this.error = null
+    this.bubbles = []
   }
 
   /** Releases this viewer while the backend agent and its pending requests continue. */

@@ -158,7 +158,7 @@ function agentsUrl(apiBase: string | undefined, agentId?: string): string {
 export async function detachViewer(
   target: ViewerTarget,
   fetcher = (url: string, init?: RequestInit) => fetch(url, init),
-  headers = { [VIEWER_ID_HEADER]: target.viewerId },
+  headers: Record<string, string> = { [VIEWER_ID_HEADER]: target.viewerId },
 ): Promise<void> {
   const response = await fetcher(`${agentsUrl(target.apiBase, target.agentId)}/viewer`, {
     method: "DELETE",

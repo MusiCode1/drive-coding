@@ -85,7 +85,7 @@ describe.each(["http", "ws"] as const)("%s authentication guidance", (transport)
     expect(session.error).toBe(authRequired.error)
     expect(session.authMethods).toEqual(methods)
     if (live) expect(deleteAgent).not.toHaveBeenCalled()
-    else expect(deleteAgent).toHaveBeenCalledWith("new-agent")
+    else expect(deleteAgent).toHaveBeenCalledWith("new-agent", "http://localhost:3000")
 
     const target = document.createElement("div")
     const component = mount(AuthGuidance, {

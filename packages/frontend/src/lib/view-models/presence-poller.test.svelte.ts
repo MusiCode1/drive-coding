@@ -215,7 +215,7 @@ describe("PresencePoller — agent:null הוא סוכן שאיננו", () => {
   test("🔴 200 עם agent:null ⇒ באנר 'gone', ולא ניקוי-באנר", async () => {
     mocks.postPresence.mockResolvedValue({ ok: true, agent: null, machine: null })
 
-    poller.sync({ inSession: true, agentId: "ghost", hidden: false })
+    poller.sync({ inSession: true, agentId: "agent-1", hidden: false })
     await Promise.resolve()
     await Promise.resolve()
 
@@ -225,7 +225,7 @@ describe("PresencePoller — agent:null הוא סוכן שאיננו", () => {
   test("אינו מנסה לתפוס בעלות על סוכן-רפאים", async () => {
     mocks.postPresence.mockResolvedValue({ ok: true, agent: null, machine: null })
 
-    poller.sync({ inSession: true, agentId: "ghost", hidden: false })
+    poller.sync({ inSession: true, agentId: "agent-1", hidden: false })
     await Promise.resolve()
     await Promise.resolve()
 
@@ -261,7 +261,7 @@ describe("PresencePoller — agent:null הוא סוכן שאיננו", () => {
     const p = new PresencePoller(session)
     p.init()
     mocks.postPresence.mockResolvedValue({ ok: true, agent: null, machine: null })
-    p.sync({ inSession: true, agentId: "ghost", hidden: false })
+    p.sync({ inSession: true, agentId: "agent-1", hidden: false })
     await Promise.resolve()
     await Promise.resolve()
     expect(p.banner).toBe("gone")
@@ -275,7 +275,7 @@ describe("PresencePoller — agent:null הוא סוכן שאיננו", () => {
 
   test("ממשיך לסקור אחרי gone — הסקר לא נעצר", async () => {
     mocks.postPresence.mockResolvedValue({ ok: true, agent: null, machine: null })
-    poller.sync({ inSession: true, agentId: "ghost", hidden: false })
+    poller.sync({ inSession: true, agentId: "agent-1", hidden: false })
     await Promise.resolve()
     await Promise.resolve()
     mocks.postPresence.mockClear()
@@ -351,4 +351,74 @@ describe("PresencePoller — machine stats", () => {
 
     expect(poller.machine).toEqual(SAMPLE_MACHINE)
   })
+})
+
+describe("presence results are owned by the specific view and request", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    _resetPageVisibilityForTest()
+    mocks.postPresence.mockReset()
+    mocks.notifySessionAttached.mockReset()
+    mocks.notifySessionAttached.mockResolvedValue(undefined)
+  })
+
+  afterEach(() => vi.useRealTimers())
+
+  test.each(["retake", "gone", "success", "rejection", "challenge"] as const)(
+    "ignores a late %s after A → B → A, even when fetch ignores abort",
+    async (result) => {
+      const session = makeSession()
+      const a = { viewerTarget: { apiBase: "https://be.example/a", agentId: "agent-1", viewerId: "a" } }
+      const b = { viewerTarget: { ...a.viewerTarget, apiBase: "https://be.example/b", viewerId: "b" } }
+      const a2 = { viewerTarget: { ...a.viewerTarget, viewerId: "a2" } }
+      let view = a
+      session.ingestView = () => view as unknown as ReturnType<typeof session.ingestView>
+      const stale = Promise.withResolvers<unknown>()
+      const current = Promise.withResolvers<unknown>()
+      const healthy = { ok: true, agent: { attached: true }, machine: SAMPLE_MACHINE }
+      mocks.postPresence
+        .mockReturnValueOnce(stale.promise)
+        .mockResolvedValueOnce(healthy)
+        .mockReturnValueOnce(current.promise)
+      const poller = new PresencePoller(session)
+      const sync = () => poller.sync({ inSession: true, agentId: session.agentId, hidden: false })
+      try {
+        sync()
+        const firstSignal = mocks.postPresence.mock.calls[0]?.[1] as AbortSignal
+        view = b
+        sync()
+        await Promise.resolve()
+        expect(poller.machine).toEqual(SAMPLE_MACHINE)
+        view = a2
+        sync()
+        expect(firstSignal.aborted).toBe(true)
+        expect(mocks.postPresence.mock.calls.map(([target]) => target)).toEqual([
+          a.viewerTarget, b.viewerTarget, a2.viewerTarget,
+        ])
+
+        if (result === "rejection") stale.reject(new Error("network error"))
+        else if (result === "challenge") stale.reject(new Error("postPresence failed: 403 Just a moment"))
+        else stale.resolve({
+          ...healthy,
+          agent: result === "gone" ? null : { attached: result !== "retake" },
+        })
+
+        await vi.advanceTimersByTimeAsync(PRESENCE_BANNER_DELAY_MS)
+        expect(poller.banner).toBeNull()
+        expect(poller.machine).toBeNull()
+        expect(mocks.notifySessionAttached).not.toHaveBeenCalled()
+        await poller.tick("focus")
+        expect(mocks.postPresence).toHaveBeenCalledTimes(3)
+        current.resolve({ ...healthy, agent: { attached: false } })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(poller.machine).toEqual(SAMPLE_MACHINE)
+        expect(mocks.notifySessionAttached).toHaveBeenCalledWith(
+          a2.viewerTarget.agentId, "sess-1",
+          { replace: true, apiBase: a2.viewerTarget.apiBase, signal: expect.any(AbortSignal) },
+        )
+      } finally {
+        poller.dispose()
+      }
+    },
+  )
 })
