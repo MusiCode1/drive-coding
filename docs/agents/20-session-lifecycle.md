@@ -34,7 +34,7 @@ mcp_tools:
   - agent_field_set
   - session_field_delete
   - agent_field_delete
-docs_version: 1.17.2
+docs_version: 1.19.0
 updated: 2026-11-26
 ---
 
@@ -172,9 +172,16 @@ MCP close checks write scope before checking the agent and turn state. See [iden
 
 ## Viewer groups and liveness
 
-SSE and WebSocket viewers can share a session. Each viewer renews its own connection
-row with **`POST /api/agents/:id/presence`** (empty body) and its
-**`Acp-Connection-Id`** header.
+SSE and WebSocket viewers can share a session. Each viewer renews its own
+registration with **`POST /api/agents/:id/presence`** (empty body) and
+**`X-Drive-Coding-Viewer-Id`**. The legacy **`Acp-Connection-Id`** is also supported.
+
+Use **`DELETE /api/agents/:id/viewer`** to end one viewer stream and let the agent
+continue. Pending permission and input requests remain with the session host.
+A remaining or returning viewer can answer a request while it is pending.
+`GET /api/agents` reports the same live count in `viewerCount` and the legacy
+`connectionCount` field. Existing session links and the legacy detach route
+remain available. See [Transports](97-transports.md).
 
 Both transports use **`HTTP_OWNER_TTL_MS`** (config key `httpOwnerTtlMs`, default
 600000 ms or 10 minutes). Expiry ends the stale viewer's stream and removes its

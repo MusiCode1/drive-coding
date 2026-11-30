@@ -6,16 +6,16 @@ import { Hono } from "hono"
 import { describe, expect, it, vi } from "vitest"
 import type { ConnectionRegistry } from "../../acp/connection-registry.js"
 import { CONNECTION_ID_HEADER } from "./connection-id.js"
-import { registerConnectionRoute } from "./connection.js"
+import { registerViewerDetachRoute } from "./connection.js"
 
 function makeReg(overrides: Partial<ConnectionRegistry> = {}): ConnectionRegistry {
   return {
     get: vi.fn(() => ({}) as never),
-    removeConnection: vi.fn(),
-    addConnection: vi.fn(),
-    touchConnection: vi.fn(),
-    clearAllConnections: vi.fn(),
-    getConnectionCount: vi.fn(() => 0),
+    detachViewer: vi.fn(),
+    attachViewer: vi.fn(),
+    touchViewer: vi.fn(),
+    clearViewers: vi.fn(),
+    getViewerCount: vi.fn(() => 0),
     connect: vi.fn(),
     getCwd: vi.fn(),
     getCharter: vi.fn(() => undefined),
@@ -26,7 +26,7 @@ function makeReg(overrides: Partial<ConnectionRegistry> = {}): ConnectionRegistr
     getEpoch: vi.fn(() => 0),
     getRuntimeInfo: vi.fn(() => null),
     getLastSeenAt: vi.fn(() => null),
-    listHttpConnectionIds: vi.fn(() => []),
+    listHttpViewers: vi.fn(() => []),
     listViewerRows: vi.fn(() => []),
     close: vi.fn(),
     onCrash: vi.fn(() => () => {}),
@@ -38,17 +38,17 @@ describe("DELETE /api/agents/:id/connection", () => {
   it("returns 404 when agent is not in connection registry", async () => {
     const reg = makeReg({ get: vi.fn(() => undefined) })
     const app = new Hono()
-    registerConnectionRoute(app, reg)
+    registerViewerDetachRoute(app, reg, async () => true, { error: "scope-denied" })
 
     const res = await app.request("/api/agents/missing/connection", { method: "DELETE" })
     expect(res.status).toBe(404)
   })
 
   it("returns 204 and removes row when header present", async () => {
-    const removeConnection = vi.fn()
-    const reg = makeReg({ removeConnection })
+    const detachViewer = vi.fn()
+    const reg = makeReg({ detachViewer })
     const app = new Hono()
-    registerConnectionRoute(app, reg)
+    registerViewerDetachRoute(app, reg, async () => true, { error: "scope-denied" })
 
     const res = await app.request("/api/agents/agent-1/connection", {
       method: "DELETE",
@@ -56,17 +56,17 @@ describe("DELETE /api/agents/:id/connection", () => {
     })
 
     expect(res.status).toBe(204)
-    expect(removeConnection).toHaveBeenCalledWith("agent-1", "conn-a")
+    expect(detachViewer).toHaveBeenCalledWith("agent-1", "conn-a")
   })
 
   it("returns 204 no-op when header missing on registered agent", async () => {
-    const removeConnection = vi.fn()
-    const reg = makeReg({ removeConnection })
+    const detachViewer = vi.fn()
+    const reg = makeReg({ detachViewer })
     const app = new Hono()
-    registerConnectionRoute(app, reg)
+    registerViewerDetachRoute(app, reg, async () => true, { error: "scope-denied" })
 
     const res = await app.request("/api/agents/agent-1/connection", { method: "DELETE" })
     expect(res.status).toBe(204)
-    expect(removeConnection).not.toHaveBeenCalled()
+    expect(detachViewer).not.toHaveBeenCalled()
   })
 })

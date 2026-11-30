@@ -4,7 +4,7 @@
 
 import type { ServerMessage } from "@drive-coding/core"
 import { createLogger } from "@drive-coding/core/log"
-import { WS_SESSION_PATH_PREFIX } from "@drive-coding/core/session"
+import { viewerWsPathPrefix } from "@drive-coding/core/session"
 import type { ServerType } from "@hono/node-server"
 import type { Hono } from "hono"
 import { WebSocket, WebSocketServer } from "ws"
@@ -12,8 +12,7 @@ import { safeUrlPathname } from "../delivery/url-safe.js"
 import { createEchoWsHandler } from "../delivery/ws-echo.js"
 import { createSessionWsHandler } from "../delivery/ws-session-pipe.js"
 import { SCOPE_DENIED_BODY, whenScopedWriteAllowed } from "../scope-write.js"
-import { registerConnectionRoute } from "../session-host/http/index.js"
-import type { PatchesBroadcaster } from "../session-host/patches-broadcaster.js"
+import { registerViewerDetachRoute } from "../session-host/http/index.js"
 import type { BootDeps } from "./deps.js"
 
 const log = createLogger("backend.server")
@@ -64,30 +63,18 @@ export function createWsStack(): WsStack {
     })
 
     const echoHandler = createEchoWsHandler()
-    app.use("/api/agents/:id/connection", (c, next) => {
-      if (c.req.method !== "DELETE") return next()
-      return whenScopedWriteAllowed((name) => c.req.header(name), {
-        targetId: c.req.param("id"),
-        verb: "detach",
-        registry: deps.registry,
-        sessionRegistry: agentSessionRegistry,
-      }).then(async (allowed) => {
-        if (allowed) return next()
-        return c.json(SCOPE_DENIED_BODY, 403)
-      })
-    })
-    registerConnectionRoute(app, connectionRegistry, {
-      beforeRemoveConnection(agentId, connectionId) {
-        const row = connectionRegistry
-          .listViewerRows(agentId)
-          .find((candidate) => candidate.connectionId === connectionId)
-        if (row?.stream !== undefined) {
-          agentSessionRegistry
-            .getBroadcaster(agentId)
-            ?.unsubscribe(row.stream as Parameters<PatchesBroadcaster["unsubscribe"]>[0])
-        }
-      },
-    })
+    registerViewerDetachRoute(
+      app,
+      connectionRegistry,
+      (c) =>
+        whenScopedWriteAllowed((name) => c.req.header(name), {
+          targetId: c.req.param("id"),
+          verb: "detach",
+          registry: deps.registry,
+          sessionRegistry: agentSessionRegistry,
+        }),
+      SCOPE_DENIED_BODY,
+    )
 
     echoWss.on("connection", (ws) => {
       echoHandler(ws)
@@ -110,7 +97,7 @@ export function createWsStack(): WsStack {
         return
       }
 
-      if (pathname.startsWith(WS_SESSION_PATH_PREFIX)) {
+      if (viewerWsPathPrefix(pathname) !== undefined) {
         sessionWss.handleUpgrade(req, socket, head, (ws) => {
           sessionWss.emit("connection", ws, req)
         })

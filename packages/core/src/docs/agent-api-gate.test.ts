@@ -65,7 +65,7 @@ describe("agent-api gate helpers", () => {
     const keys = documentableRouteKeys(REPO_ROOT)
     expect(keys.has("get /api/health")).toBe(true)
     expect(keys.has("get /*")).toBe(false)
-    // 44 after adding DELETE /api/recordings/:id
-    expect(keys.size).toBe(44)
+    // 45 after adding DELETE /api/agents/:id/viewer
+    expect(keys.size).toBe(45)
   })
 })

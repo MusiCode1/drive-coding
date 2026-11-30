@@ -1245,7 +1245,7 @@ describe("HTTP /api/agents", () => {
           lastSeenAt: null,
           via: "ws" as const,
         })),
-        getConnectionCount: vi.fn(() => 1),
+        getViewerCount: vi.fn(() => 1),
       }
 
       registerAgentsHttp(app, {

@@ -10,7 +10,7 @@ tags: [ui]
 surface: [ui]
 stability: transitional
 routes: []
-docs_version: 1.16.0
+docs_version: 1.19.0
 updated: 2026-11-26
 ---
 
@@ -133,8 +133,10 @@ expanded or minimized state is remembered separately for each ACP session.
 - **Machine load** (same family as Connect).
 - **Title** text field.
 - **Agent fields** (read-only, with **No agent fields** when empty).
-- Session lifecycle: **Close agent**, **Leave — keep running**,
-  **Settings**.
+- **Close agent** ends the running agent. **Leave — keep running** returns you
+  to the connect screen and leaves the agent running. To detach a viewer from an
+  API client, see [Transports](97-transports.md).
+- **Settings** opens application settings.
 - **Audio**: **Unmute audio** — the mute/unmute control for spoken output lives here, in
   the side panel, not in Settings.
 - **Display** toggles: **Clean reading**, **Show thoughts by default**, **Show tools by

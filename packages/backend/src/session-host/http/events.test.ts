@@ -105,20 +105,20 @@ function makeMockRegistry(
     getCwd: vi.fn().mockReturnValue(undefined),
     getCliKind: vi.fn(),
     getEpoch: vi.fn().mockReturnValue(0),
-    touchConnection: vi.fn(),
+    touchViewer: vi.fn(),
     getRuntimeInfo: vi.fn().mockReturnValue(null),
-    getConnectionCount: vi.fn().mockReturnValue(0),
+    getViewerCount: vi.fn().mockReturnValue(0),
     stop: vi.fn(),
   }
 }
 
 function makeMockConnectionRegistry(): ConnectionRegistry {
   return {
-    addConnection: vi.fn(),
-    removeConnection: vi.fn(),
-    touchConnection: vi.fn(),
-    clearAllConnections: vi.fn(),
-    getConnectionCount: vi.fn(() => 0),
+    attachViewer: vi.fn(),
+    detachViewer: vi.fn(),
+    touchViewer: vi.fn(),
+    clearViewers: vi.fn(),
+    getViewerCount: vi.fn(() => 0),
     connect: vi.fn(),
     get: vi.fn(),
     getCwd: vi.fn(),
@@ -130,7 +130,7 @@ function makeMockConnectionRegistry(): ConnectionRegistry {
     getEpoch: vi.fn(() => 0),
     getRuntimeInfo: vi.fn(() => null),
     getLastSeenAt: vi.fn(() => null),
-    listHttpConnectionIds: vi.fn(() => []),
+    listHttpViewers: vi.fn(() => []),
     listViewerRows: vi.fn(() => []),
     close: vi.fn(),
     onCrash: vi.fn(() => () => {}),
@@ -838,25 +838,25 @@ describe("DELETE connection with live SSE viewers", () => {
       ])
       expect(text).toContain("event: snapshot")
       expect(keepalive).toHaveBeenCalledExactlyOnceWith(1)
-      expect(connectionRegistry.getConnectionCount(id)).toBe(1)
+      expect(connectionRegistry.getViewerCount(id)).toBe(1)
       expect(agentSessionRegistry.unregisterHost).not.toHaveBeenCalled()
       expect((await detach("unknown")).status).toBe(204)
-      expect(connectionRegistry.getConnectionCount(id)).toBe(1)
+      expect(connectionRegistry.getViewerCount(id)).toBe(1)
 
       // Keep the old snapshot write blocked while opening a replacement.
       const old = await get("first")
       expect((await detach("first")).status).toBe(204)
       const replacement = await get("first")
       const newStream = connectionRegistry
-        .listHttpConnectionIds(id)
-        .find((row) => row.connectionId === "first")?.stream
+        .listHttpViewers(id)
+        .find((row) => row.viewerId === "first")?.stream
       expect(newStream).toBeDefined()
       expect(await old.text()).toContain("event: snapshot")
-      expect(connectionRegistry.listHttpConnectionIds(id)).toContainEqual(
-        expect.objectContaining({ connectionId: "first", stream: newStream }),
+      expect(connectionRegistry.listHttpViewers(id)).toContainEqual(
+        expect.objectContaining({ viewerId: "first", stream: newStream }),
       )
       expect(keepalive.mock.calls.map(([id]) => id)).toEqual([1, 3])
-      expect(connectionRegistry.getConnectionCount(id)).toBe(2)
+      expect(connectionRegistry.getViewerCount(id)).toBe(2)
 
       const remaining = [second.text(), replacement.text()]
       await detach("second")

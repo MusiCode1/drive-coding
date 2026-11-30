@@ -209,7 +209,7 @@ export const AgentPublic = type({
   // נעיצה — ה-FE מציג/משנה. אופציונלי: literals בטסטים לא חייבים לכלול אותו.
   "persistent?": "boolean",
   // runtime enrichment (מאוכלס ב-GET /api/agents handler, לא ב-toAgentPublic):
-  "pid?": "number",
+  "pid?": "number | null",
   "attached?": "boolean",
   // slice ownership-truth C3: איזה טרנספורט מחזיק את הצינור ("ws" | "http"), או null.
   // runtime-only — מאוכלס ב-GET /api/agents handler, לא ב-toAgentPublic.
@@ -224,6 +224,7 @@ export const AgentPublic = type({
   // (attached לבדו כבר אינו מספיק — סוקט פתוח ניתן לזיוף, §2 בבריף).
   "lastSeenAt?": "number | null",
   // slice connection-set: number of live viewer rows (runtime-only).
+  "viewerCount?": "number",
   "connectionCount?": "number",
   // כותרת-הסשן (slice session-title-in-process-list): נדחפת ע"י ה-client שפתח את הסשן. runtime-only.
   "title?": "string | null",

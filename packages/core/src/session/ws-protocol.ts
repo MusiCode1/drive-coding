@@ -3,6 +3,13 @@ import type { SseFrame } from "./wire-frames"
 
 export type ChannelFrame = SseFrame
 export const WS_SESSION_PATH_PREFIX = "/ws/session/"
+export const WS_AGENT_PATH_PREFIX = "/ws/agent/"
+
+export function viewerWsPathPrefix(pathname: string): string | undefined {
+  return [WS_AGENT_PATH_PREFIX, WS_SESSION_PATH_PREFIX].find((prefix) =>
+    pathname.startsWith(prefix),
+  )
+}
 export const WS_RPC_METHOD = "_drive/rpc"
 export const WS_REPLY_METHOD = "_drive/reply"
 

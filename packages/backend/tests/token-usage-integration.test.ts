@@ -90,8 +90,8 @@ describe("token-usage-persistence C3 integration", () => {
       markOwned: vi.fn(),
       markDetached: vi.fn(),
       touchOwner: vi.fn(),
-      listHttpConnectionIds: vi.fn(() => []),
-      removeConnection: vi.fn(),
+      listHttpViewers: vi.fn(() => []),
+      detachViewer: vi.fn(),
     }
 
     const agentSessionRegistry = createAgentSessionRegistry({

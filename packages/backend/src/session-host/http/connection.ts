@@ -1,36 +1,27 @@
-/**
- * connection.ts — DELETE /api/agents/:id/connection (slice connection-set C0).
- *
- * Releases one viewer and removes its row from the connection set. Does NOT kill the agent,
- * close the broadcaster, or unregister the session host.
- */
-
-import type { Hono } from "hono"
+import type { Context, Hono } from "hono"
 import type { ConnectionRegistry } from "../../acp/connection-registry.js"
-import { readConnectionId } from "./connection-id.js"
+import { INVALID_VIEWER_ID, readHttpViewerId } from "./viewer-id.js"
 
-export type ConnectionRouteOpts = {
-  beforeRemoveConnection?: (agentId: string, connectionId: string) => void
-}
-
-export function registerConnectionRoute(
+export function registerViewerDetachRoute(
   app: Hono,
   connectionRegistry: ConnectionRegistry,
-  opts: ConnectionRouteOpts = {},
+  canDetach: (c: Context) => Promise<boolean>,
+  deniedBody: { error: string },
 ): void {
-  app.delete("/api/agents/:id/connection", (c) => {
+  async function detach(c: Context): Promise<Response> {
+    if (!(await canDetach(c))) return c.json(deniedBody, 403)
+
+    const identity = readHttpViewerId(c)
+    if (!identity.ok) return c.json(INVALID_VIEWER_ID, 400)
     const agentId = c.req.param("id")
+    if (!connectionRegistry.get(agentId)) return c.body(null, 404)
 
-    if (!connectionRegistry.get(agentId)) {
-      return c.body(null, 404)
+    if (identity.viewerId !== undefined) {
+      connectionRegistry.detachViewer(agentId, identity.viewerId)
     }
-
-    const connectionId = readConnectionId(c)
-    if (connectionId !== undefined) {
-      opts.beforeRemoveConnection?.(agentId, connectionId)
-      connectionRegistry.removeConnection(agentId, connectionId)
-    }
-
     return c.body(null, 204)
-  })
+  }
+
+  app.delete("/api/agents/:id/viewer", detach)
+  app.delete("/api/agents/:id/connection", detach)
 }

@@ -44,7 +44,7 @@ it("ends an expired SSE viewer without takeover when a WS viewer has joined", as
   const open = (connectionId: string, via: "http" | "ws") =>
     openViewer(
       { registry, connectionRegistry },
-      { agentId, connectionId, via, clientEpoch: undefined },
+      { agentId, viewerId: connectionId, via, clientEpoch: undefined },
     )
   try {
     await connectionRegistry.connect(agentId, "opencode", { cwd: process.cwd() })
@@ -62,7 +62,7 @@ it("ends an expired SSE viewer without takeover when a WS viewer has joined", as
     expect(await sseEnd).toBe("ended")
     expect(sseWrite).toHaveBeenCalledTimes(1)
     expect(connectionRegistry.getEpoch(agentId)).toBe(1)
-    expect(connectionRegistry.getConnectionCount(agentId)).toBe(1)
+    expect(connectionRegistry.getViewerCount(agentId)).toBe(1)
     ws.cancel()
     expect(await wsEnd).toBe("cancelled")
   } finally {
@@ -96,7 +96,7 @@ it("ends an expired SSE viewer without takeover even if its snapshot write overl
     const deps = { registry, connectionRegistry }
     const sse = await openViewer(deps, {
       agentId,
-      connectionId: "sse",
+      viewerId: "sse",
       via: "http",
       clientEpoch: undefined,
     })
@@ -110,7 +110,7 @@ it("ends an expired SSE viewer without takeover even if its snapshot write overl
     expect(connectionRegistry.listViewerRows(agentId)).toEqual([])
     const ws = await openViewer(deps, {
       agentId,
-      connectionId: "ws",
+      viewerId: "ws",
       via: "ws",
       clientEpoch: undefined,
     })
@@ -123,7 +123,7 @@ it("ends an expired SSE viewer without takeover even if its snapshot write overl
       const end = await sseEnd
       expect(write.mock.calls.map(([frame]) => frame.event)).toEqual(["snapshot"])
       expect(end).toBe("ended")
-      expect(connectionRegistry.listViewerRows(agentId).map((row) => row.connectionId)).toEqual([
+      expect(connectionRegistry.listViewerRows(agentId).map((row) => row.viewerId)).toEqual([
         "ws",
       ])
     } finally {
@@ -197,7 +197,7 @@ it.each(["ttl", "delete"] as const)("closes a routed WS viewer on %s", async (re
         headers: { "Acp-Connection-Id": "viewer" },
       })
       expect(result.status).toBe(204)
-      expect(connectionRegistry.getConnectionCount(agentId)).toBe(0)
+      expect(connectionRegistry.getViewerCount(agentId)).toBe(0)
     }
     const [code] = await closed
     expect(code).toBe(1000)

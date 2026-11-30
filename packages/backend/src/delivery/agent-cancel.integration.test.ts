@@ -112,8 +112,8 @@ async function makeFixture({ closeOnTurnEnd = true, initializeSession = true, wa
   })
   registerRpcRoute(app, sessionRegistry, registry)
   registerEventsRoute(app, sessionRegistry, {
-    addConnection: vi.fn(),
-    removeConnection: vi.fn(),
+    attachViewer: vi.fn(),
+    detachViewer: vi.fn(),
   } as unknown as ConnectionRegistry)
 
   const mcp = new Client({ name: "agent-cancel-fixture", version: "0.0.0" })

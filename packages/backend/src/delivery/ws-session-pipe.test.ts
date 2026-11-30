@@ -152,7 +152,7 @@ it("sends a missing agent error and closes 4404", async () => {
 it("rejects stale epoch before looking up the host", async () => {
   const h = await setup()
   try {
-    h.connectionRegistry.addConnection("agent", "existing", "http")
+    h.connectionRegistry.attachViewer("agent", "existing", "http")
     const socket = new Socket()
     await h.start(socket, "?epoch=0")
     expect(h.getOrCreateHost).not.toHaveBeenCalled()
@@ -299,7 +299,7 @@ it("answers ping without refreshing the registry row and unsubscribes on close",
   try {
     await vi.waitFor(() => expect(socket.frames[0]?.event).toBe("snapshot"))
     const [before] = h.connectionRegistry.listViewerRows("agent")
-    const touch = vi.spyOn(h.connectionRegistry, "touchConnection")
+    const touch = vi.spyOn(h.connectionRegistry, "touchViewer")
     socket.receive(encodeWsControl("$/ping"))
     await vi.waitFor(() => expect(socket.messages).toContainEqual({ kind: "pong" }))
     expect(h.connectionRegistry.listViewerRows("agent")).toEqual([before])

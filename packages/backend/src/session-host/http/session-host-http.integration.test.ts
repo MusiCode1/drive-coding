@@ -133,11 +133,11 @@ async function setup(): Promise<{
   const broadcaster = createPatchesBroadcaster(host.patches)
 
   const connectionRegistry = {
-    addConnection: vi.fn(),
-    removeConnection: vi.fn(),
-    touchConnection: vi.fn(),
-    clearAllConnections: vi.fn(),
-    getConnectionCount: vi.fn(() => 0),
+    attachViewer: vi.fn(),
+    detachViewer: vi.fn(),
+    touchViewer: vi.fn(),
+    clearViewers: vi.fn(),
+    getViewerCount: vi.fn(() => 0),
     connect: vi.fn(),
     get: vi.fn(() => ({})),
     getCwd: vi.fn(),
@@ -147,7 +147,7 @@ async function setup(): Promise<{
     getEpoch: vi.fn(() => 0),
     getRuntimeInfo: vi.fn(() => null),
     getLastSeenAt: vi.fn(() => null),
-    listHttpConnectionIds: vi.fn(() => []),
+    listHttpViewers: vi.fn(() => []),
     close: vi.fn(),
     onCrash: vi.fn(() => () => {}),
   } as unknown as ConnectionRegistry
@@ -162,9 +162,9 @@ async function setup(): Promise<{
     getCwd: (id) => (id === AGENT_ID ? "/connection/cwd" : undefined),
     getCliKind: () => undefined,
     getEpoch: (_id) => 0,
-    touchConnection: (_id, _cid) => {},
+    touchViewer: (_id, _cid) => {},
     getRuntimeInfo: (_id) => null,
-    getConnectionCount: (_id) => 0,
+    getViewerCount: (_id) => 0,
     stop: () => {},
   }
 

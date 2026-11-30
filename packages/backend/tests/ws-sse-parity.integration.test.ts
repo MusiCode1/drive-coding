@@ -172,7 +172,7 @@ async function setup(opts: { snapshotState?: SessionState; authError?: Error } =
         ]),
       })
     },
-    connectionCount: () => connectionRegistry.getConnectionCount(agentId),
+    connectionCount: () => connectionRegistry.getViewerCount(agentId),
     deleteAgent: () =>
       createAgentOrchestrator({
         registry,

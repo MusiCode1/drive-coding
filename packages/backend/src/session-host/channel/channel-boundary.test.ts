@@ -58,7 +58,7 @@ const channelMethods = new Set([
   "getOrCreateHost",
   "respondPermission",
   "respondElicitation",
-  "touchConnection",
+  "touchViewer",
 ])
 
 function pipeLogicViolations(sources: Source[]): string[] {
@@ -106,8 +106,8 @@ describe("session channel boundary", () => {
     "broadcaster.subscribe (version)",
     "host.respondPermission(id, result)",
     "host.respondElicitation(id, result)",
-    "registry.touchConnection(id, connection)",
-    'registry.addConnection(id, connection, "ws", undefined, { role: "owner" })',
+    "registry.touchViewer(id, connection)",
+    'registry.attachViewer(id, connection, "ws", undefined, { role: "owner" })',
   ])("L2 detects %s in pipe code and skips comments", (call) => {
     const path = "http/events.ts"
     expect(pipeLogicViolations([{ path, text: call }])).toEqual([path])

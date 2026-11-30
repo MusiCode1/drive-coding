@@ -25,7 +25,7 @@ import { registerReplyRoute } from "./reply.js"
 import { registerRpcRoute } from "./rpc.js"
 import { registerStateRoute } from "./state.js"
 
-export { registerConnectionRoute, type ConnectionRouteOpts } from "./connection.js"
+export { registerViewerDetachRoute } from "./connection.js"
 
 export type RegisterSessionHostHttpOpts = {
   agentSessionRegistry: ReturnType<typeof createAgentSessionRegistry>

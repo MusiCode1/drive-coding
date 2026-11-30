@@ -1,7 +1,6 @@
 import { configDefault } from "@drive-coding/core/config/specs"
 import { createLogger } from "@drive-coding/core/log"
 import type { ConnectionRegistry } from "../acp/connection-registry.js"
-import type { PatchesBroadcaster } from "./patches-broadcaster.js"
 import type { HostEntry } from "./registry.js"
 
 const log = createLogger("backend.session-host.viewer-ttl")
@@ -43,18 +42,14 @@ export function startViewerTtlSweep({
   const sweepMs = _httpSweepMs ?? 30_000
   const interval = setInterval(() => {
     const now = Date.now()
-    for (const [agentId, entry] of map) {
+    for (const agentId of map.keys()) {
       for (const row of connectionRegistry.listViewerRows(agentId)) {
         if (now - row.lastSeenAt <= ttlMs) continue
         log.info(
-          { agentId, connectionId: row.connectionId, staleMs: now - row.lastSeenAt },
+          { agentId, viewerId: row.viewerId, staleMs: now - row.lastSeenAt },
           "viewer connection stale — removing row (holder retained)",
         )
-        if (row.stream !== undefined)
-          entry.broadcaster.unsubscribe(
-            row.stream as Parameters<PatchesBroadcaster["unsubscribe"]>[0],
-          )
-        connectionRegistry.removeConnection(agentId, row.connectionId)
+        connectionRegistry.detachViewer(agentId, row.viewerId)
       }
     }
   }, sweepMs)

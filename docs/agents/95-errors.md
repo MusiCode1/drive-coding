@@ -9,7 +9,7 @@ read_when:
 tags: [errors, rpc]
 surface: [http, mcp]
 stability: stable
-docs_version: 1.18.0
+docs_version: 1.19.0
 updated: 2026-11-25
 ---
 
@@ -36,6 +36,7 @@ Use status code **and body shape** — many endpoints share **404** with differe
 
 | Status | Meaning |
 |---|---|
+| **400** | Invalid snapshot mode or invalid or conflicting viewer ID |
 | **401** | Agent authentication required, with `authMethods` |
 | **404** | Agent connection missing or dead |
 | **409** | Stale **`?epoch=`** — reconnect with current epoch or fall back to history |

@@ -7,7 +7,7 @@ describe("viewer ID at the presence boundary", () => {
   function setup() {
     const touch = vi.fn()
     const registry = {
-      touchConnection: touch,
+      touchViewer: touch,
       getRuntimeInfo: () => null,
     } as unknown as AgentSessionRegistry
     const app = new Hono()

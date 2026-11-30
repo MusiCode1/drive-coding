@@ -39,6 +39,7 @@ const decisions = {
   "DELETE /api/agents": "subtree",
   "DELETE /api/agents/:id": "scoped",
   "DELETE /api/agents/:id/connection": "scoped",
+  "DELETE /api/agents/:id/viewer": "scoped",
   "PATCH /api/agents/:id": "scoped",
   "POST /api/agents/:id/presence": "exempt",
   "POST /api/agents/:id/reply": "scoped",
@@ -124,6 +125,9 @@ describe("scope decisions on the production agent write routes", () => {
   it.each([
     { method: "DELETE", suffix: "", status: 204 },
     { method: "DELETE", suffix: "/connection", status: 404 },
+    { method: "DELETE", suffix: "/viewer", status: 404 },
+    { method: "DELETE", suffix: "/connection?viewerId=A&connectionId=B", status: 400 },
+    { method: "DELETE", suffix: "/viewer?viewerId=A&connectionId=B", status: 400 },
     { method: "PATCH", suffix: "", status: 200, body: { title: "updated" } },
     {
       method: "POST",
@@ -191,6 +195,7 @@ describe("scope decisions on the production agent write routes", () => {
 
     const allowed = await create(issueToken(caller), caller)
     expect(allowed.status).toBe(201)
+    expect(allowed.headers.get("X-Drive-Coding-Viewer-Api")).toBe("1")
     const { agentId } = (await allowed.json()) as { agentId: string }
     expect(deps.agentEventBus.subscribersOf(agentId)).toEqual([caller])
     expect(deps.agentEventBus.optionsOf(agentId, caller)).toEqual({ includeLastAssistantText: true })

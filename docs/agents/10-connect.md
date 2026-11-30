@@ -10,7 +10,7 @@ tags: [connect]
 surface: [http, mcp, cli]
 stability: stable
 routes: [GET /api/health]
-docs_version: 1.12.0
+docs_version: 1.19.0
 updated: 2026-09-28
 ---
 
@@ -113,3 +113,11 @@ when configured.
   `CORS_ORIGINS` (human config doc).
 
 See `95-errors` for agent-specific 401 authentication and 404 connection errors once you have an agent id.
+
+## Discover viewer support
+
+A successful `GET /api/agents` or `POST /api/agents` advertises the viewer API
+in `X-Drive-Coding-Viewer-Api`. The exact value `1` supports the viewer names
+and routes in [Transports](97-transports.md). When the header is unavailable,
+use the legacy names on that backend. Read discovery from the response you
+already use for listing or creating an agent.

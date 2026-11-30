@@ -146,7 +146,7 @@ function createSessionBusMcpServer(
           lastMessageAt: rt?.lastMessageAt ?? null,
           lastSeenAt: rt?.lastSeenAt ?? null,
           attachedVia: rt?.via,
-          connectionCount: deps.agentSessionRegistry.getConnectionCount(a.id),
+          connectionCount: deps.agentSessionRegistry.getViewerCount(a.id),
           turnState: host?.state.turnState,
         }
       })

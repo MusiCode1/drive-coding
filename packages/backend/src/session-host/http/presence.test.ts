@@ -23,7 +23,7 @@ function makeMockRegistry(): AgentSessionRegistry {
     getCwd: vi.fn().mockReturnValue(undefined),
     getCliKind: vi.fn(),
     getEpoch: vi.fn().mockReturnValue(0),
-    touchConnection: vi.fn(),
+    touchViewer: vi.fn(),
     getRuntimeInfo: vi.fn().mockReturnValue({
       pid: 1234,
       attached: true,
@@ -32,7 +32,7 @@ function makeMockRegistry(): AgentSessionRegistry {
       lastSeenAt: Date.now(),
       via: "http",
     }),
-    getConnectionCount: vi.fn().mockReturnValue(1),
+    getViewerCount: vi.fn().mockReturnValue(1),
     stop: vi.fn(),
   }
 }
@@ -62,21 +62,21 @@ function makeApp(registry: AgentSessionRegistry): Hono {
 }
 
 describe("POST /api/agents/:id/presence", () => {
-  it("calls touchConnection when Acp-Connection-Id header is present", async () => {
+  it("calls touchViewer when Acp-Connection-Id header is present", async () => {
     const registry = makeMockRegistry()
     const app = makeApp(registry)
 
     const res = await postPresence(app, "agent-1", { [CONNECTION_ID_HEADER]: "conn-1" })
     expect(res.status).toBe(200)
-    expect(registry.touchConnection).toHaveBeenCalledWith("agent-1", "conn-1")
+    expect(registry.touchViewer).toHaveBeenCalledWith("agent-1", "conn-1")
   })
 
-  it("does not call touchConnection without header", async () => {
+  it("does not call touchViewer without header", async () => {
     const registry = makeMockRegistry()
     const app = makeApp(registry)
 
     await postPresence(app, "agent-1")
-    expect(registry.touchConnection).not.toHaveBeenCalled()
+    expect(registry.touchViewer).not.toHaveBeenCalled()
   })
 
   it("returns { ok: true, agent, machine }", async () => {
@@ -97,7 +97,7 @@ describe("POST /api/agents/:id/presence", () => {
     expect(typeof json.machine.memPct).toBe("number")
   })
 
-  it("cache: 2 requests in window → touchConnection runs twice but getRuntimeInfo sampled once", async () => {
+  it("cache: 2 requests in window → touchViewer runs twice but getRuntimeInfo sampled once", async () => {
     const registry = makeMockRegistry()
     const app = makeApp(registry)
     const headers = { [CONNECTION_ID_HEADER]: "c1" }
@@ -105,7 +105,7 @@ describe("POST /api/agents/:id/presence", () => {
     await postPresence(app, "agent-1", headers)
     await postPresence(app, "agent-1", headers)
 
-    expect(registry.touchConnection).toHaveBeenCalledTimes(2)
+    expect(registry.touchViewer).toHaveBeenCalledTimes(2)
     expect(registry.getRuntimeInfo).toHaveBeenCalledTimes(1)
   })
 })

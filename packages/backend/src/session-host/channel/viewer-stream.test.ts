@@ -37,9 +37,9 @@ function setup(overrides: Partial<ViewerDeps> = {}) {
     entry: { host, broadcaster },
   })
   const registry = { getEpoch: () => epoch, getOrCreateHost } as unknown as AgentSessionRegistry
-  const addConnection = vi.fn()
-  const removeConnection = vi.fn()
-  const connectionRegistry = { addConnection, removeConnection } as unknown as ConnectionRegistry
+  const attachViewer = vi.fn()
+  const detachViewer = vi.fn()
+  const connectionRegistry = { attachViewer, detachViewer } as unknown as ConnectionRegistry
   const write = vi.fn<FrameSink["write"]>().mockResolvedValue(undefined)
   let tick!: () => void
   const clearInterval = vi.fn()
@@ -53,7 +53,7 @@ function setup(overrides: Partial<ViewerDeps> = {}) {
   const deps = { registry, connectionRegistry, timers, ...overrides }
   const input = {
     agentId: "agent",
-    connectionId: "viewer",
+    viewerId: "viewer",
     clientEpoch: undefined,
     via: "ws",
   } satisfies OpenViewerInput
@@ -68,13 +68,13 @@ function setup(overrides: Partial<ViewerDeps> = {}) {
     expect(clearInterval).toHaveBeenCalledExactlyOnceWith(42)
     expect(patchStream.locked).toBe(false)
     expect(unsubscribe).toHaveBeenCalledExactlyOnceWith(patchStream)
-    expect(removeConnection).toHaveBeenCalledExactlyOnceWith("agent", "viewer", {
+    expect(detachViewer).toHaveBeenCalledExactlyOnceWith("agent", "viewer", {
       onlyIfStream: patchStream,
     })
   }
 
   return {
-    addConnection,
+    attachViewer,
     cancelReader,
     deps,
     expectCleaned,
@@ -112,7 +112,7 @@ describe("openViewer", () => {
     h.setEpoch(4)
     h.patches.close()
     expect(await done).toBe("ended")
-    expect(h.addConnection).toHaveBeenCalledExactlyOnceWith("agent", "viewer", "ws", h.patchStream)
+    expect(h.attachViewer).toHaveBeenCalledExactlyOnceWith("agent", "viewer", "ws", h.patchStream, viewer.cancel)
     const frames = h.write.mock.calls.map(([frame]) => frame)
     expect(frames.map((frame) => frame.event)).toEqual(["snapshot", "update", "stream-alive"])
     expect(JSON.parse(frames[0]?.data ?? "null")).toMatchObject({
@@ -163,7 +163,7 @@ describe("openViewer", () => {
     viewer.cancel()
     expect(await viewer.run({ write: h.write })).toBe("cancelled")
     expect(h.write).not.toHaveBeenCalled()
-    expect(h.addConnection).not.toHaveBeenCalled()
+    expect(h.attachViewer).not.toHaveBeenCalled()
   })
 
   it("cleans up when the sink rejects the snapshot", async () => {

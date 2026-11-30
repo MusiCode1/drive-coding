@@ -130,9 +130,9 @@ function makeStubSessionRegistry(): AgentSessionRegistry & { hosts: Map<string, 
     getCwd: vi.fn(() => undefined),
     getCliKind: vi.fn(() => undefined),
     getEpoch: vi.fn(() => 0),
-    touchConnection: vi.fn(),
+    touchViewer: vi.fn(),
     getRuntimeInfo: vi.fn(() => null),
-    getConnectionCount: vi.fn(() => 0),
+    getViewerCount: vi.fn(() => 0),
     stop: vi.fn(),
   } as unknown as AgentSessionRegistry & { hosts: Map<string, HostStub> }
 }
@@ -2038,7 +2038,7 @@ describe("canonical agent tools over Streamable HTTP", () => {
     const caller = await registry.create({ cliKind: "cursor", cwd: "/tmp/mcp-projection" })
     await registry.update(caller.id, { userNotes: "", sessionFields: {} })
     await agentSessionRegistry.getOrCreateHost(caller.id)
-    vi.mocked(agentSessionRegistry.getConnectionCount).mockReturnValue(3)
+    vi.mocked(agentSessionRegistry.getViewerCount).mockReturnValue(3)
     const client = await connectClient(app, { [AGENT_ID_HEADER]: caller.id })
     const read = async (name: string, args = {}) => {
       const result = await client.callTool({ name, arguments: args })

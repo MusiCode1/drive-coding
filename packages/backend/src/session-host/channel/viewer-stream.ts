@@ -10,7 +10,7 @@ import {
   snapshotFrame,
   updateFrame,
 } from "@drive-coding/core/session"
-import type { ConnectionRegistry, ConnectionVia } from "../../acp/connection-registry.js"
+import type { ConnectionRegistry, ViewerVia } from "../../acp/connection-registry.js"
 import type { AgentSessionRegistry, HostResult } from "../registry.js"
 import { hostFailureResponse, hostThrowResponse } from "./host-failure.js"
 
@@ -29,9 +29,9 @@ const defaultTimers: ViewerTimers = {
 
 export type OpenViewerInput = {
   agentId: string
-  connectionId: string
+  viewerId: string
   clientEpoch: number | undefined
-  via: ConnectionVia
+  via: ViewerVia
   snapshot?: "full" | "meta"
 }
 export type ViewerEnd = "ended" | "cancelled" | "failed"
@@ -56,7 +56,7 @@ export async function openViewer(
     _snapshotFrame = snapshotFrame,
     _updateFrame = updateFrame,
   }: OpenViewerDeps,
-  { agentId, connectionId, clientEpoch, via, snapshot: snapshotMode = "full" }: OpenViewerInput,
+  { agentId, viewerId, clientEpoch, via, snapshot: snapshotMode = "full" }: OpenViewerInput,
 ): Promise<OpenViewerResult> {
   // Reject stale epochs before triggering lazy host creation.
   if (clientEpoch !== undefined) {
@@ -115,7 +115,7 @@ export async function openViewer(
         action()
       } catch (err) {
         end = "failed"
-        log.error({ err, agentId, connectionId }, "viewer cleanup failed")
+        log.error({ err, agentId, viewerId }, "viewer cleanup failed")
       }
     }
 
@@ -141,7 +141,7 @@ export async function openViewer(
         )
       }
 
-      connectionRegistry.addConnection(agentId, connectionId, via, patchStream)
+      connectionRegistry.attachViewer(agentId, viewerId, via, patchStream, cancel)
       const currentEpoch = registry.getEpoch(agentId)
 
       // Keepalives go through the sink. Only inbound presence renews ownership.
@@ -168,7 +168,7 @@ export async function openViewer(
       }
     } catch (err) {
       end = "failed"
-      log.error({ err, agentId, connectionId }, "viewer stream failed")
+      log.error({ err, agentId, viewerId }, "viewer stream failed")
     } finally {
       finished = true
       cleanUp(() => clearKeepalive?.())
@@ -177,7 +177,7 @@ export async function openViewer(
         const stream = patchStream
         cleanUp(() => broadcaster.unsubscribe(stream))
         cleanUp(() =>
-          connectionRegistry.removeConnection(agentId, connectionId, { onlyIfStream: stream }),
+          connectionRegistry.detachViewer(agentId, viewerId, { onlyIfStream: stream }),
         )
       }
     }

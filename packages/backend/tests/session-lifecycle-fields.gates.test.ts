@@ -73,12 +73,12 @@ async function makeGateServer() {
       lastSeenAt: Date.now(),
       via: "http" as const,
     })),
-    addConnection: vi.fn(),
-    removeConnection: vi.fn(),
-    touchConnection: vi.fn(),
-    clearAllConnections: vi.fn(),
-    getConnectionCount: vi.fn(() => 1),
-    listHttpConnectionIds: vi.fn(() => []),
+    attachViewer: vi.fn(),
+    detachViewer: vi.fn(),
+    touchViewer: vi.fn(),
+    clearViewers: vi.fn(),
+    getViewerCount: vi.fn(() => 1),
+    listHttpViewers: vi.fn(() => []),
     isAttached: vi.fn(() => true),
   }
 

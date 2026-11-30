@@ -69,7 +69,7 @@ async function makePolicyApp() {
       lastSeenAt: Date.now(),
       via: "http" as const,
     })),
-    getConnectionCount: vi.fn(() => 0),
+    getViewerCount: vi.fn(() => 0),
     markOwned: vi.fn(),
     markDetached: vi.fn(),
     touchOwner: vi.fn(),

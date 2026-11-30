@@ -17,11 +17,12 @@ routes:
   - POST /api/agents/:id/subscribe
   - DELETE /api/agents/:id/subscribe
   - DELETE /api/agents/:id/connection
+  - DELETE /api/agents/:id/viewer
 mcp_tools:
   - session_subscribe
   - agent_subscribe
   - agent_unsubscribe
-docs_version: 1.18.0
+docs_version: 1.19.0
 updated: 2026-11-26
 ---
 
@@ -91,11 +92,23 @@ Prefer MCP for **`session_*`** tools when your CLI already speaks MCP; prefer HT
 
 ## WebSocket — session channel
 
-**`/ws/session/:id`** is the browser's only session WebSocket. Upgrade
-**`GET /ws/session/:id?connectionId=…&epoch=…&snapshot=full|meta`** to open a viewer.
-`connectionId`, `epoch`, and `snapshot` are optional (`snapshot` defaults to `full`).
-Provide a unique `connectionId` and reuse it for that viewer's HTTP presence and detach
-requests. Invalid `snapshot` closes with **4400** (same contract as SSE).
+Upgrade **`GET /ws/agent/:agentId?viewerId=…&epoch=…&snapshot=full|meta`**
+to open a viewer. The legacy path **`/ws/session/:agentId`** accepts the same
+requests, including the existing **`connectionId`** query. Provide a unique ID
+and reuse it for that viewer's presence and detach requests. `epoch` and
+`snapshot` are optional, and the default snapshot mode is `full`.
+
+For HTTP events, presence, and detach, use the `viewerId` query parameter or the
+`X-Drive-Coding-Viewer-Id` header. Legacy `connectionId` and `Acp-Connection-Id`
+remain available. A successful SSE response includes both headers with the
+assigned ID. A WebSocket client that can set headers may send the canonical
+header. A legacy-only WS request uses the first `connectionId` query value.
+Legacy-only HTTP uses a nonempty header first, then a nonempty first query value.
+
+When supplying a canonical ID, every supplied identity value must agree. Use a
+nonempty ID that can be returned as an HTTP header. Comma-separated values,
+control characters, and leading or trailing spaces in a query ID are invalid.
+An invalid or conflicting ID returns HTTP **400** or WS **4400**.
 
 - The server sends one JSON object `{event, id?, data}` per frame. The event
   names and the contents of the `data` string match the SSE stream in
@@ -111,7 +124,7 @@ requests. Invalid `snapshot` closes with **4400** (same contract as SSE).
   The socket stays open. A matching fire-and-forget prompt returns
   `result.status: 202` with `result.body: {version}`.
 - **`POST /api/agents/:id/presence`** renews the viewer row. Send
-  `Acp-Connection-Id` with the viewer's ID. WS and SSE viewer rows use the same
+  `X-Drive-Coding-Viewer-Id` with the viewer's ID. WS and SSE viewer rows use the same
   `HTTP_OWNER_TTL_MS`.
 - Clients must send `$/ping` after opening the socket and at intervals
   shorter than 60 seconds. Each ping requests a `$/pong` and renews socket
@@ -130,24 +143,28 @@ before opening the session host.
 |---|---|
 | `1000` | Viewer released, expired, or stream ended |
 | `1006` | Abnormal closure, including server termination after missed pings |
+| `4400` | Invalid viewer identity or snapshot mode |
 | `4401` | Agent authentication is required |
 | `4404` | Agent connection is missing |
 | `4409` | Stale epoch |
 | `4500` | Internal failure |
 
-An opening failure sends an `error` frame with the HTTP error body encoded
-in `data` before closing with `4000 + HTTP status`. The `taken-over` event is
+A session-host opening failure sends an `error` frame with the HTTP error body
+encoded in `data` before closing with `4000 + HTTP status`. The `taken-over` event is
 reserved for protocol compatibility. This server never emits it.
 
 **`/ws/echo`** carries browser configuration notifications.
 
-## DELETE /api/agents/:id/connection
+## DELETE /api/agents/:id/viewer
 
-Releases the selected viewer connection and ends its SSE or WebSocket stream. The
-agent, session host, and other viewers stay active (`boot/ws.ts`, `connection.ts`).
+This request ends one viewer's SSE or WebSocket stream. The agent, session host,
+pending requests, and other viewers stay active. The legacy
+`DELETE /api/agents/:id/connection` applies the same scope check and detaches the
+same registration.
 
-| Status | When | Anchor |
-|--------|------|--------|
-| `404` | No connection registry for agent | `connection.ts:25` |
-| `403` | Viewer detach denied by scope policy | `boot/ws.ts` |
-| `204` | Viewer released or connection id absent or unknown | `connection.ts` |
+| Status | When |
+|--------|------|
+| `204` | Viewer detached or ID absent or unknown |
+| `400` | Invalid or conflicting viewer ID |
+| `403` | Viewer detach denied by scope policy |
+| `404` | No connection registry for agent |

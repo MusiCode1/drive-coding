@@ -109,9 +109,9 @@ function makeMockRegistry(
     getCwd: vi.fn(),
     getCliKind: vi.fn(),
     getEpoch: vi.fn().mockReturnValue(0),
-    touchConnection: vi.fn(),
+    touchViewer: vi.fn(),
     getRuntimeInfo: vi.fn().mockReturnValue(null),
-    getConnectionCount: vi.fn().mockReturnValue(0),
+    getViewerCount: vi.fn().mockReturnValue(0),
     stop: vi.fn(),
   }
 }

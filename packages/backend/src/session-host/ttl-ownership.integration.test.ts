@@ -32,7 +32,7 @@ import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { BridgeCrashInfo } from "@drive-coding/provider/spawn"
 import { Hono } from "hono"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { ConnectionRegistry, ConnectionRow } from "../acp/connection-registry.js"
+import type { ConnectionRegistry, ViewerRegistration } from "../acp/connection-registry.js"
 import { setSelfBaseUrlForTests } from "../instances.js"
 import { registerEventsRoute } from "./http/events.js"
 import { createAgentSessionRegistry } from "./registry.js"
@@ -98,7 +98,7 @@ function makeMockConnection(): ProviderConnection {
  * transport. The first viewer starts a new epoch, and removing rows preserves it.
  */
 function makeStatefulConnectionRegistry(conn: ProviderConnection, cwd: string): ConnectionRegistry {
-  const rows = new Map<string, ConnectionRow>()
+  const rows = new Map<string, ViewerRegistration>()
   let epoch = 0
   return {
     connect: vi.fn(),
@@ -108,20 +108,22 @@ function makeStatefulConnectionRegistry(conn: ProviderConnection, cwd: string): 
     consumeCharter: vi.fn(() => undefined),
     getCliKind: vi.fn(() => "opencode"),
     list: vi.fn(() => []),
-    addConnection: vi.fn<ConnectionRegistry["addConnection"]>((_id, cid, via, stream) => {
+    attachViewer: vi.fn<ConnectionRegistry["attachViewer"]>((_id, cid, via, stream, stop) => {
       const hadViewer = rows.size > 0
-      rows.set(cid, { via, lastSeenAt: Date.now(), stream: stream ?? rows.get(cid)?.stream })
+      rows.set(cid, { via, lastSeenAt: Date.now(), stream: stream ?? rows.get(cid)?.stream, stop })
       if (!hadViewer) epoch++
     }),
-    removeConnection: vi.fn((_id: string, cid: string) => {
+    detachViewer: vi.fn((_id: string, cid: string) => {
+      const row = rows.get(cid)
       rows.delete(cid)
+      row?.stop?.()
     }),
-    touchConnection: vi.fn((_id: string, cid: string) => {
+    touchViewer: vi.fn((_id: string, cid: string) => {
       const row = rows.get(cid)
       if (row) row.lastSeenAt = Date.now()
     }),
-    clearAllConnections: vi.fn(() => rows.clear()),
-    getConnectionCount: vi.fn(() => rows.size),
+    clearViewers: vi.fn(() => rows.clear()),
+    getViewerCount: vi.fn(() => rows.size),
     isAttached: vi.fn(() => rows.size > 0),
     getEpoch: vi.fn(() => epoch),
     getRuntimeInfo: vi.fn(() => null),
@@ -129,14 +131,14 @@ function makeStatefulConnectionRegistry(conn: ProviderConnection, cwd: string): 
       if (rows.size === 0) return null
       return Math.max(...[...rows.values()].map((r) => r.lastSeenAt))
     }),
-    listHttpConnectionIds: vi.fn(() =>
+    listHttpViewers: vi.fn(() =>
       [...rows.entries()]
         .filter(([, r]) => r.via === "http")
-        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
+        .map(([viewerId, r]) => ({ viewerId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
     ),
     listViewerRows: vi.fn(() =>
       [...rows.entries()]
-        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
+        .map(([viewerId, r]) => ({ viewerId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
     ),
     close: vi.fn().mockResolvedValue(undefined),
     onCrash: vi.fn(() => () => {}),
@@ -331,7 +333,7 @@ describe("ttl-ownership integration (real registry + real broadcaster + real SSE
     expect(registry.getHost(AGENT_ID)).toBe(host)
 
     // ── 5. ownership is released ──
-    expect(connectionRegistry.getConnectionCount(AGENT_ID)).toBe(0)
+    expect(connectionRegistry.getViewerCount(AGENT_ID)).toBe(0)
 
     // ── 6 + 7. reconnect is a continuation — same session, no second init ──
     const res2 = await req(app, `/api/agents/${AGENT_ID}/events`)
@@ -347,6 +349,6 @@ describe("ttl-ownership integration (real registry + real broadcaster + real SSE
     expect(mockClient.newSession).toHaveBeenCalledTimes(1)
 
     // ── 8. ownership is re-claimed as http ──
-    expect(connectionRegistry.getConnectionCount(AGENT_ID)).toBeGreaterThan(0)
+    expect(connectionRegistry.getViewerCount(AGENT_ID)).toBeGreaterThan(0)
   })
 })

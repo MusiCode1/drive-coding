@@ -16,7 +16,7 @@ import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { AcpClient } from "@drive-coding/provider/client"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ConnectionRegistry, ConnectionRow } from "../acp/connection-registry.js"
+import type { ConnectionRegistry, ViewerRegistration } from "../acp/connection-registry.js"
 import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import { buildAgentMcpServers } from "../agent-identity.js"
 import { setSelfBaseUrlForTests } from "../instances.js"
@@ -64,7 +64,7 @@ function makeMockConnection(): ProviderConnection {
 
 /**
  * makeTouchState — מצב-חיות אמיתי ל-mock: `touch()` כותב את הזמן הנוכחי,
- * `get()` מחזיר את מה שנכתב. בלי זה טסט "touchConnection מונע פקיעה" עובר תמיד.
+ * `get()` מחזיר את מה שנכתב. בלי זה טסט "touchViewer מונע פקיעה" עובר תמיד.
  */
 function makeTouchState(initial: number | null = null) {
   let last: number | null = initial
@@ -84,7 +84,7 @@ function makeMockConnectionRegistry(
   attached = false,
   touchState = makeTouchState(),
 ): ConnectionRegistry {
-  const rows = new Map<string, ConnectionRow>()
+  const rows = new Map<string, ViewerRegistration>()
   if (attached) {
     rows.set("mock", {
       via: "http",
@@ -99,31 +99,33 @@ function makeMockConnectionRegistry(
     getCharter: vi.fn().mockReturnValue(undefined),
     consumeCharter: vi.fn().mockReturnValue(undefined),
     list: vi.fn().mockReturnValue([]),
-    addConnection: vi.fn<ConnectionRegistry["addConnection"]>((_id, cid, via, stream) => {
-      rows.set(cid, { via, lastSeenAt: Date.now(), stream })
+    attachViewer: vi.fn<ConnectionRegistry["attachViewer"]>((_id, cid, via, stream, stop) => {
+      rows.set(cid, { via, lastSeenAt: Date.now(), stream, stop })
     }),
-    removeConnection: vi.fn((_id, cid) => {
+    detachViewer: vi.fn((_id, cid) => {
+      const row = rows.get(cid)
       rows.delete(cid)
+      row?.stop?.()
     }),
-    touchConnection: vi.fn((_id, cid) => {
+    touchViewer: vi.fn((_id, cid) => {
       const row = rows.get(cid)
       if (row) row.lastSeenAt = Date.now()
       touchState.touch()
     }),
-    clearAllConnections: vi.fn(() => rows.clear()),
-    getConnectionCount: vi.fn(() => rows.size),
+    clearViewers: vi.fn(() => rows.clear()),
+    getViewerCount: vi.fn(() => rows.size),
     getLastSeenAt: vi.fn(() => {
       if (rows.size === 0) return null
       return Math.max(...[...rows.values()].map((r) => r.lastSeenAt))
     }),
-    listHttpConnectionIds: vi.fn(() =>
+    listHttpViewers: vi.fn(() =>
       [...rows.entries()]
         .filter(([, r]) => r.via === "http")
-        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt })),
+        .map(([viewerId, r]) => ({ viewerId, lastSeenAt: r.lastSeenAt })),
     ),
     listViewerRows: vi.fn(() =>
       [...rows.entries()]
-        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
+        .map(([viewerId, r]) => ({ viewerId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
     ),
     isAttached: vi.fn(() => rows.size > 0),
     getEpoch: vi.fn().mockReturnValue(0),
@@ -135,48 +137,50 @@ function makeMockConnectionRegistry(
 }
 
 function makeStatefulConnReg(conn: ProviderConnection) {
-  const rows = new Map<string, ConnectionRow>()
+  const rows = new Map<string, ViewerRegistration>()
   let epoch = 0
-  const addConnection = vi.fn<ConnectionRegistry["addConnection"]>(
-    (_id, cid, via, stream) => {
+  const attachViewer = vi.fn<ConnectionRegistry["attachViewer"]>(
+    (_id, cid, via, stream, stop) => {
       const hadViewer = rows.size > 0
-      rows.set(cid, { via, lastSeenAt: Date.now(), stream: stream ?? rows.get(cid)?.stream })
+      rows.set(cid, { via, lastSeenAt: Date.now(), stream: stream ?? rows.get(cid)?.stream, stop })
       if (!hadViewer) epoch++
     },
   )
-  const removeConnection = vi.fn((_id: string, cid: string) => {
+  const detachViewer = vi.fn((_id: string, cid: string) => {
+    const row = rows.get(cid)
     rows.delete(cid)
+    row?.stop?.()
   })
   const reg = {
     ...makeMockConnectionRegistry(conn),
-    addConnection,
-    removeConnection,
-    getConnectionCount: vi.fn(() => rows.size),
+    attachViewer,
+    detachViewer,
+    getViewerCount: vi.fn(() => rows.size),
     getLastSeenAt: vi.fn(() => {
       if (rows.size === 0) return null
       return Math.max(...[...rows.values()].map((r) => r.lastSeenAt))
     }),
-    listHttpConnectionIds: vi.fn(() =>
+    listHttpViewers: vi.fn(() =>
       [...rows.entries()]
         .filter(([, r]) => r.via === "http")
-        .map(([connectionId, r]) => ({
-          connectionId,
+        .map(([viewerId, r]) => ({
+          viewerId,
           lastSeenAt: r.lastSeenAt,
           stream: r.stream,
         })),
     ),
     listViewerRows: vi.fn(() =>
       [...rows.entries()]
-        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
+        .map(([viewerId, r]) => ({ viewerId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
     ),
-    touchConnection: vi.fn((_id: string, cid: string) => {
+    touchViewer: vi.fn((_id: string, cid: string) => {
       const row = rows.get(cid)
       if (row) row.lastSeenAt = Date.now()
     }),
     getEpoch: vi.fn(() => epoch),
     isAttached: vi.fn(() => rows.size > 0),
   } as unknown as ConnectionRegistry
-  return { reg, addConnection, removeConnection }
+  return { reg, attachViewer, detachViewer }
 }
 
 function makeMockHost(sessionId: string | null = null): ExtendedSessionHost {
@@ -226,9 +230,9 @@ function seedHttpViewer(
   connectionRegistry: ConnectionRegistry,
   agentId: string,
   stream = new ReadableStream(),
-  connectionId = "http-viewer-1",
+  viewerId = "http-viewer-1",
 ): ReadableStream {
-  connectionRegistry.addConnection(agentId, connectionId, "http", stream)
+  connectionRegistry.attachViewer(agentId, viewerId, "http", stream)
   return stream
 }
 
@@ -482,8 +486,8 @@ describe("AgentSessionRegistry", () => {
     // 🔴 הדרישה הקשיחה: פקיעה משחררת בעלות — ולעולם לא נוגעת בסוכן.
 
     // 🔴 slice ttl-ownership: mutated. `dispose` is no longer called on expiry
-    // (holder is retained) — the signal moves to `removeConnection`/`broadcaster.close`.
-    it("http liveness: stale owner is released (removeConnection + broadcaster.close), agent NOT killed", async () => {
+    // (holder is retained) — the signal moves to `detachViewer`/`broadcaster.close`.
+    it("http liveness: stale owner is released (detachViewer + broadcaster.close), agent NOT killed", async () => {
       vi.useFakeTimers()
       try {
         const conn = makeMockConnection()
@@ -508,7 +512,7 @@ describe("AgentSessionRegistry", () => {
 
         // הבעלות שוחררה והצינור פונה — אבל host.dispose לעולם לא נקרא (הוא נשמר)
         expect(mockHost.dispose).not.toHaveBeenCalled()
-        expect(connectionRegistry.removeConnection).toHaveBeenCalled()
+        expect(connectionRegistry.detachViewer).toHaveBeenCalled()
         expect(broadcaster.close).not.toHaveBeenCalled()
         // 🔴 הגבול הקשיח — הסוכן חי
         expect(conn.close).not.toHaveBeenCalled()
@@ -517,12 +521,12 @@ describe("AgentSessionRegistry", () => {
       }
     })
 
-    // ⚠️ הטסט הזה חייב להיכשל אם touchConnection הוא no-op — לכן ה-mock מחזיק מצב
+    // ⚠️ הטסט הזה חייב להיכשל אם touchViewer הוא no-op — לכן ה-mock מחזיק מצב
     // אמיתי, ומתחיל **פקוע**. רק ה-touch מציל אותו. (כלב NO-GO)
     // 🔴 slice ttl-ownership: mutated. `dispose.not.toHaveBeenCalled()` passes
     // vacuously now (dispose is never called on expiry) — replaced with the
     // two assertions that actually detect a stale-but-touched owner being evicted.
-    it("http liveness: touchConnection keeps the owner alive past the TTL", async () => {
+    it("http liveness: touchViewer keeps the owner alive past the TTL", async () => {
       vi.useFakeTimers()
       try {
         const conn = makeMockConnection()
@@ -540,15 +544,15 @@ describe("AgentSessionRegistry", () => {
         })
 
         await registry.getOrCreateHost("agent-1")
-        registry.touchConnection("agent-1", "mock") // touch ראשון מיד — מרענן את המצב הפקוע
+        registry.touchViewer("agent-1", "mock") // touch ראשון מיד — מרענן את המצב הפקוע
 
         // נוגעים כל 40ms — מתחת ל-TTL של 100ms
         for (let i = 0; i < 6; i++) {
           await vi.advanceTimersByTimeAsync(40)
-          registry.touchConnection("agent-1", "mock")
+          registry.touchViewer("agent-1", "mock")
         }
 
-        expect(connectionRegistry.removeConnection).not.toHaveBeenCalled()
+        expect(connectionRegistry.detachViewer).not.toHaveBeenCalled()
         expect(broadcaster.close).not.toHaveBeenCalled()
       } finally {
         vi.useRealTimers()
@@ -561,7 +565,7 @@ describe("AgentSessionRegistry", () => {
       vi.useFakeTimers()
       try {
         const conn = makeMockConnection()
-        const { reg: connectionRegistry, removeConnection } = makeStatefulConnReg(conn)
+        const { reg: connectionRegistry, detachViewer } = makeStatefulConnReg(conn)
         const mockHost = makeMockHost()
         const broadcaster = makeMockBroadcaster()
 
@@ -582,9 +586,9 @@ describe("AgentSessionRegistry", () => {
         expect(registry.getHost("agent-1")).toBe(mockHost)
         expect(registry.getBroadcaster("agent-1")).toBe(broadcaster)
         // ⚠️ this is the handle makeStatefulConnReg returns (`const { reg,
-        // addConnection, removeConnection } = makeStatefulConnReg(conn)`), NOT
-        // `connectionRegistry.removeConnection`.
-        expect(removeConnection).toHaveBeenCalled()
+        // attachViewer, detachViewer } = makeStatefulConnReg(conn)`), NOT
+        // `connectionRegistry.detachViewer`.
+        expect(detachViewer).toHaveBeenCalled()
         expect(conn.close).not.toHaveBeenCalled()
       } finally {
         vi.useRealTimers()
@@ -608,7 +612,10 @@ describe("AgentSessionRegistry", () => {
         })
 
         await registry.getOrCreateHost("agent-1")
-        const stream = seedHttpViewer(connectionRegistry, "agent-1")
+        const stream = new ReadableStream<Patch>()
+        connectionRegistry.attachViewer("agent-1", "http-viewer-1", "http", stream, () =>
+          broadcaster.unsubscribe(stream),
+        )
 
         await vi.advanceTimersByTimeAsync(300)
 
@@ -649,13 +656,13 @@ describe("AgentSessionRegistry", () => {
       }
     })
 
-    it("a reconnect after expiry re-claims http ownership (addConnection), and a further reconnect while owned does not", async () => {
+    it("a reconnect after expiry re-claims http ownership (attachViewer), and a further reconnect while owned does not", async () => {
       vi.useFakeTimers()
       try {
         const conn = makeMockConnection()
-        // ⚠️ needs a STATEFUL getConnectionCount (not the static `.mockReturnValue`
-        // helper) — addConnection writes, removeConnection clears, getConnectionCount reads.
-        const { reg: connectionRegistry, addConnection } = makeStatefulConnReg(conn)
+        // ⚠️ needs a STATEFUL getViewerCount (not the static `.mockReturnValue`
+        // helper) — attachViewer writes, detachViewer clears, getViewerCount reads.
+        const { reg: connectionRegistry, attachViewer } = makeStatefulConnReg(conn)
         const mockHost = makeMockHost()
 
         const registry = createAgentSessionRegistry({
@@ -672,18 +679,18 @@ describe("AgentSessionRegistry", () => {
 
         await registry.getOrCreateHost("agent-1") // 2nd viewer — re-claims
         seedHttpViewer(connectionRegistry, "agent-1", new ReadableStream(), "http-viewer-2")
-        expect(addConnection).toHaveBeenCalledTimes(2)
+        expect(attachViewer).toHaveBeenCalledTimes(2)
 
         // 🔴 third viewer while still owned — no extra expiry between
         seedHttpViewer(connectionRegistry, "agent-1", new ReadableStream(), "http-viewer-3")
         await registry.getOrCreateHost("agent-1")
-        expect(addConnection).toHaveBeenCalledTimes(3)
+        expect(attachViewer).toHaveBeenCalledTimes(3)
       } finally {
         vi.useRealTimers()
       }
     })
 
-    it("the sweep fires at most once per expiry (removeConnection makes the next pass skip)", async () => {
+    it("the sweep fires at most once per expiry (detachViewer makes the next pass skip)", async () => {
       vi.useFakeTimers()
       try {
         const conn = makeMockConnection()
@@ -700,7 +707,10 @@ describe("AgentSessionRegistry", () => {
         })
 
         await registry.getOrCreateHost("agent-1")
-        const stream = seedHttpViewer(connectionRegistry, "agent-1")
+        const stream = new ReadableStream<Patch>()
+        connectionRegistry.attachViewer("agent-1", "http-viewer-1", "http", stream, () =>
+          broadcaster.unsubscribe(stream),
+        )
 
         await vi.advanceTimersByTimeAsync(300) // ≥10 sweep passes
 
@@ -715,7 +725,7 @@ describe("AgentSessionRegistry", () => {
       vi.useFakeTimers()
       try {
         const conn = makeMockConnection()
-        const { reg: connectionRegistry, addConnection } = makeStatefulConnReg(conn)
+        const { reg: connectionRegistry, attachViewer } = makeStatefulConnReg(conn)
         const mockHost = makeMockHost()
 
         const registry = createAgentSessionRegistry({
@@ -739,7 +749,7 @@ describe("AgentSessionRegistry", () => {
         })
 
         expect(res.status).toBe(200)
-        expect(addConnection).toHaveBeenCalledTimes(1)
+        expect(attachViewer).toHaveBeenCalledTimes(1)
       } finally {
         vi.useRealTimers()
       }
@@ -1310,7 +1320,7 @@ describe("AgentSessionRegistry", () => {
     it("doCreate does NOT register a connection row (D4 — rows from SSE/WS only)", async () => {
       const conn = makeMockConnection()
       const connectionRegistry = makeMockConnectionRegistry(conn, /* attached */ false)
-      const addConnectionSpy = connectionRegistry.addConnection as ReturnType<typeof vi.fn>
+      const addConnectionSpy = connectionRegistry.attachViewer as ReturnType<typeof vi.fn>
 
       const registry = createAgentSessionRegistry({
         connectionRegistry,
@@ -1323,10 +1333,10 @@ describe("AgentSessionRegistry", () => {
       expect(addConnectionSpy).not.toHaveBeenCalled()
     })
 
-    it("unregisterHost calls clearAllConnections", () => {
+    it("unregisterHost calls clearViewers", () => {
       const conn = makeMockConnection()
       const connectionRegistry = makeMockConnectionRegistry(conn)
-      const clearAllSpy = connectionRegistry.clearAllConnections as ReturnType<typeof vi.fn>
+      const clearAllSpy = connectionRegistry.clearViewers as ReturnType<typeof vi.fn>
 
       const registry = createAgentSessionRegistry({
         connectionRegistry,
@@ -1342,7 +1352,7 @@ describe("AgentSessionRegistry", () => {
     it("unregisterHost always clears connections for a WS viewer", () => {
       const conn = makeMockConnection()
       const connectionRegistry = makeMockConnectionRegistry(conn)
-      const clearAllSpy = connectionRegistry.clearAllConnections as ReturnType<typeof vi.fn>
+      const clearAllSpy = connectionRegistry.clearViewers as ReturnType<typeof vi.fn>
 
       const registry = createAgentSessionRegistry({
         connectionRegistry,
@@ -1358,7 +1368,7 @@ describe("AgentSessionRegistry", () => {
     it("unregisterHost clears connections even when count is zero", () => {
       const conn = makeMockConnection()
       const connectionRegistry = makeMockConnectionRegistry(conn)
-      const clearAllSpy = connectionRegistry.clearAllConnections as ReturnType<typeof vi.fn>
+      const clearAllSpy = connectionRegistry.clearViewers as ReturnType<typeof vi.fn>
 
       const registry = createAgentSessionRegistry({
         connectionRegistry,
@@ -1477,7 +1487,7 @@ describe("resolveHttpOwnerTtlMs", () => {
       await registry.getOrCreateHost("agent-1")
       await vi.advanceTimersByTimeAsync(300)
 
-      expect(connectionRegistry.removeConnection).toHaveBeenCalled()
+      expect(connectionRegistry.detachViewer).toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }
@@ -1503,7 +1513,7 @@ describe("resolveHttpOwnerTtlMs", () => {
       await registry.getOrCreateHost("agent-1")
       await vi.advanceTimersByTimeAsync(300)
 
-      expect(connectionRegistry.removeConnection).not.toHaveBeenCalled()
+      expect(connectionRegistry.detachViewer).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }

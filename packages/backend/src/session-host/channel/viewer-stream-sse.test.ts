@@ -32,8 +32,8 @@ it("preserves the snapshot, update and keepalive SSE bytes across an epoch chang
     getOrCreateHost: async () => ({ ok: true as const, entry: { host, broadcaster } }),
   } as unknown as AgentSessionRegistry
   const connectionRegistry = {
-    addConnection: vi.fn(),
-    removeConnection: vi.fn(),
+    attachViewer: vi.fn(),
+    detachViewer: vi.fn(),
   } as unknown as ConnectionRegistry
   let tick!: () => void
   const app = new Hono()

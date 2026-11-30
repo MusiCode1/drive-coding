@@ -14,7 +14,14 @@ import {
   NewSessionParams,
   PromptParams,
 } from "../packages/backend/src/session-host/http/rpc.ts"
+import {
+  CONNECTION_ID_HEADER,
+  VIEWER_API_HEADER,
+  VIEWER_API_VERSION,
+  VIEWER_ID_HEADER,
+} from "../packages/backend/src/session-host/http/connection-id.ts"
 import { PUBLISHED_CONTRACT_VERSION } from "../packages/core/src/contract-version.ts"
+import { AgentPublic } from "../packages/core/src/schemas/agent.ts"
 import {
   AgentSubscribeBody,
   AgentUnsubscribeBody,
@@ -117,8 +124,13 @@ function contractNoneRequestBody(schema = { type: "object" }) {
   }
 }
 
+const agentListRow = arkToJsonSchema(AgentPublic, "AgentPublic")
+agentListRow.properties.connectionCount.deprecated = true
+agentListRow.required.push("viewerCount", "connectionCount")
+
 const components = {
   schemas: {
+    AgentListRow: agentListRow,
     CreateAgentInputFull: arkToJsonSchema(CreateAgentInputFull, "CreateAgentInputFull"),
     PatchAgentInput: arkToJsonSchema(PatchAgentInput, "PatchAgentInput"),
     AgentSubscribeBody: arkToJsonSchema(AgentSubscribeBody, "AgentSubscribeBody"),
@@ -201,12 +213,52 @@ const rpcRequestBody = {
   },
 }
 
+const viewerIdentityParameters = [
+  ...pathParameters("/api/agents/:id"),
+  { name: "viewerId", in: "query", schema: { type: "string", minLength: 1 } },
+  { name: VIEWER_ID_HEADER, in: "header", schema: { type: "string", minLength: 1 } },
+  { name: "connectionId", in: "query", deprecated: true, schema: { type: "string" } },
+  { name: CONNECTION_ID_HEADER, in: "header", deprecated: true, schema: { type: "string" } },
+]
+const viewerApiHeaders = {
+  [VIEWER_API_HEADER]: { schema: { type: "string", const: VIEWER_API_VERSION } },
+}
+const viewerIdentityError = jsonErrorResponse("Invalid or conflicting viewer ID")
+const viewerDetach = {
+  parameters: viewerIdentityParameters,
+  responses: {
+    ...noContentResponse("Viewer detached or already absent"),
+    400: viewerIdentityError,
+    403: jsonErrorResponse("Viewer detach scope denied"),
+    404: { description: "No connection registry for agent" },
+  },
+}
+
 /** Per-operation overrides keyed by `method path`. */
 const SPECIAL = {
+  "get /api/agents": {
+    responses: {
+      200: {
+        description: "Agents and their current viewer counts",
+        headers: viewerApiHeaders,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["agents"],
+              properties: {
+                agents: { type: "array", items: { $ref: "#/components/schemas/AgentListRow" } },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
   "post /api/agents": {
     requestBody: requestBodyFromSchema("#/components/schemas/CreateAgentInputFull"),
     responses: {
-      ...jsonResponse("Created", "201"),
+      201: { ...jsonResponse("Created", "201")[201], headers: viewerApiHeaders },
       400: jsonErrorResponse("Invalid create input"),
       403: jsonErrorResponse("notifyOnDone subscriber scope denied"),
       500: jsonErrorResponse("Agent spawn failed"),
@@ -468,16 +520,50 @@ const SPECIAL = {
     },
   },
   "get /api/agents/:id/events": {
+    parameters: [
+      ...viewerIdentityParameters,
+      { name: "epoch", in: "query", schema: { type: "number" } },
+      { name: "snapshot", in: "query", schema: { enum: ["full", "meta"], default: "full" } },
+    ],
     responses: {
       200: {
         description: "Server-Sent Events stream",
+        headers: {
+          [VIEWER_ID_HEADER]: { schema: { type: "string" } },
+          [CONNECTION_ID_HEADER]: { deprecated: true, schema: { type: "string" } },
+        },
         content: {
           "text/event-stream": {
             schema: { type: "string" },
           },
         },
       },
+      400: jsonErrorResponse("Invalid snapshot mode or viewer identity"),
       401: jsonErrorResponse("Agent authentication required (auth_required, with authMethods)"),
+      404: jsonErrorResponse("Agent connection not found"),
+      409: jsonErrorResponse("Viewer epoch is older than the current ownership epoch"),
+    },
+  },
+  "post /api/agents/:id/presence": {
+    parameters: viewerIdentityParameters,
+    responses: {
+      200: {
+        description: "Viewer heartbeat and runtime state. Agent may be null.",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["ok", "agent", "machine"],
+              properties: {
+                ok: { const: true },
+                agent: { type: ["object", "null"] },
+                machine: { type: "object" },
+              },
+            },
+          },
+        },
+      },
+      400: viewerIdentityError,
     },
   },
   "post /api/recordings": {
@@ -507,13 +593,8 @@ const SPECIAL = {
       429: { description: "Rate limit exceeded" },
     },
   },
-  "delete /api/agents/:id/connection": {
-    responses: {
-      ...noContentResponse("Viewer connection released"),
-      403: jsonErrorResponse("Viewer detach scope denied"),
-      404: { description: "No connection registry for agent" },
-    },
-  },
+  "delete /api/agents/:id/viewer": viewerDetach,
+  "delete /api/agents/:id/connection": { ...viewerDetach, deprecated: true },
   "get /api/scope-policy": {
     responses: {
       200: {

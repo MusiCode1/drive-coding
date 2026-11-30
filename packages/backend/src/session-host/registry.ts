@@ -126,9 +126,9 @@ export type AgentSessionRegistry = {
    */
   getEpoch(agentId: string): number
   /**
-   * slice connection-set C0: passthrough to connectionRegistry.touchConnection.
+   * slice connection-set C0: passthrough to connectionRegistry.touchViewer.
    */
-  touchConnection(agentId: string, connectionId: string): void
+  touchViewer(agentId: string, viewerId: string): void
   /**
    * slice liveness C1: passthrough to connectionRegistry.getRuntimeInfo(agentId).
    * Used by POST …/presence to report the agent's runtime state (attached/via/pid)
@@ -142,7 +142,7 @@ export type AgentSessionRegistry = {
     lastSeenAt: number | null
     via: "ws" | "http" | null
   } | null
-  getConnectionCount(agentId: string): number
+  getViewerCount(agentId: string): number
 
   /** slice boot-layer C2: stop the viewer TTL sweep interval. */
   stop(): void
@@ -383,7 +383,7 @@ export function createAgentSessionRegistry(deps: AgentSessionRegistryDeps): Agen
 
     // Close the broadcaster synchronously so all subscribers end during unregister.
     unregisterHost(agentId: string): void {
-      connectionRegistry.clearAllConnections(agentId)
+      connectionRegistry.clearViewers(agentId)
       const entry = map.get(agentId)
       entry?.broadcaster.close()
       map.delete(agentId)
@@ -401,14 +401,14 @@ export function createAgentSessionRegistry(deps: AgentSessionRegistryDeps): Agen
     getEpoch(agentId: string): number {
       return connectionRegistry.getEpoch(agentId)
     },
-    touchConnection(agentId: string, connectionId: string): void {
-      connectionRegistry.touchConnection(agentId, connectionId)
+    touchViewer(agentId: string, viewerId: string): void {
+      connectionRegistry.touchViewer(agentId, viewerId)
     },
     getRuntimeInfo(agentId: string) {
       return connectionRegistry.getRuntimeInfo(agentId)
     },
-    getConnectionCount(agentId: string) {
-      return connectionRegistry.getConnectionCount(agentId)
+    getViewerCount(agentId: string) {
+      return connectionRegistry.getViewerCount(agentId)
     },
 
   /** slice boot-layer C2: stop the viewer TTL sweep interval. */

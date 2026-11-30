@@ -6,7 +6,7 @@
  * BE-side) + WireRecorder session.
  *
  * slice connection-set C0: single-owner model replaced by a per-viewer
- * connection set (`connections: Map<connectionId, row>`). `attached` derives
+ * connection set (`viewers: Map<viewerId, row>`). `attached` derives
  * from set size; `via` derives from row transports (ws wins over http).
  */
 
@@ -26,17 +26,18 @@ import { openProviderConnection } from "./open-connection.js"
 
 const wireLog = createLogger("backend.acp.wire")
 
-export type ConnectionVia = "ws" | "http"
+export type ViewerVia = "ws" | "http"
 
-export type ConnectionRow = {
-  via: ConnectionVia
+export type ViewerRegistration = {
+  via: ViewerVia
   lastSeenAt: number
   stream?: ReadableStream<unknown>
+  stop?: () => void
 }
 
 type ConnEntry = {
-  conn: ProviderConnection
-  connections: Map<string, ConnectionRow>
+  acpConnection: ProviderConnection
+  viewers: Map<string, ViewerRegistration>
   attached: boolean
   ownershipEpoch: number
   rec: WireSession
@@ -61,16 +62,17 @@ export type ConnectionRegistry = {
   getCliKind(agentId: string): string | undefined
   list(): string[]
 
-  addConnection(
+  attachViewer(
     agentId: string,
-    connectionId: string,
-    via: ConnectionVia,
+    viewerId: string,
+    via: ViewerVia,
     stream?: ReadableStream<unknown>,
+    stop?: () => void,
   ): void
-  removeConnection(agentId: string, connectionId: string, opts?: { onlyIfStream?: unknown }): void
-  touchConnection(agentId: string, connectionId: string): void
-  clearAllConnections(agentId: string): void
-  getConnectionCount(agentId: string): number
+  detachViewer(agentId: string, viewerId: string, opts?: { onlyIfStream?: unknown }): void
+  touchViewer(agentId: string, viewerId: string): void
+  clearViewers(agentId: string): void
+  getViewerCount(agentId: string): number
 
   isAttached(agentId: string): boolean
   getEpoch(agentId: string): number
@@ -81,16 +83,16 @@ export type ConnectionRegistry = {
     busy: boolean
     lastMessageAt: number | null
     lastSeenAt: number | null
-    via: ConnectionVia | null
+    via: ViewerVia | null
   } | null
 
   getLastSeenAt(agentId: string): number | null
-  listHttpConnectionIds(
+  listHttpViewers(
     agentId: string,
-  ): Array<{ connectionId: string; lastSeenAt: number; stream?: ReadableStream<unknown> }>
+  ): Array<{ viewerId: string; lastSeenAt: number; stream?: ReadableStream<unknown> }>
   listViewerRows(
     agentId: string,
-  ): Array<{ connectionId: string; lastSeenAt: number; stream?: ReadableStream<unknown> }>
+  ): Array<{ viewerId: string; lastSeenAt: number; stream?: ReadableStream<unknown> }>
 
   close(agentId: string): Promise<void>
   onCrash(
@@ -169,8 +171,8 @@ export function createConnectionRegistry(opts?: {
           cleanup(agentId)
         })
         map.set(agentId, {
-          conn,
-          connections: new Map(),
+          acpConnection: conn,
+          viewers: new Map(),
           attached: false,
           ownershipEpoch: 0,
           rec,
@@ -186,7 +188,7 @@ export function createConnectionRegistry(opts?: {
     },
 
     get(agentId) {
-      return map.get(agentId)?.conn
+      return map.get(agentId)?.acpConnection
     },
 
     getCwd(agentId) {
@@ -209,60 +211,54 @@ export function createConnectionRegistry(opts?: {
       return [...map.keys()]
     },
 
-    addConnection(agentId, connectionId, via, stream) {
+    attachViewer(agentId, viewerId, via, stream, stop) {
       const e = map.get(agentId)
       if (!e) return
 
-      const hadViewer = e.connections.size > 0
-      const existing = e.connections.get(connectionId)
-
-      if (existing) {
-        existing.via = via
-        existing.lastSeenAt = Date.now()
-        if (stream !== undefined) existing.stream = stream
-      } else {
-        e.connections.set(connectionId, {
-          via,
-          lastSeenAt: Date.now(),
-          ...(stream !== undefined ? { stream } : {}),
-        })
-      }
+      const hadViewer = e.viewers.size > 0
+      const existing = e.viewers.get(viewerId)
+      e.viewers.set(viewerId, {
+        via,
+        lastSeenAt: Date.now(),
+        stream: stream ?? existing?.stream,
+        stop: stream === undefined ? existing?.stop : stop,
+      })
       if (!hadViewer) e.ownershipEpoch++
-
       syncAttached(e)
       httpCacheInvalidateAll()
+      if (stream !== undefined && existing?.stream !== stream) existing?.stop?.()
     },
 
-    removeConnection(agentId, connectionId, opts) {
+    detachViewer(agentId, viewerId, opts) {
       const e = map.get(agentId)
-      if (!e) return
-      const row = e.connections.get(connectionId)
-      if (!row) return
-      if (opts?.onlyIfStream !== undefined && row.stream !== opts.onlyIfStream) return
-
-      e.connections.delete(connectionId)
+      const row = e?.viewers.get(viewerId)
+      if (!e || !row || (opts?.onlyIfStream !== undefined && row.stream !== opts.onlyIfStream)) {
+        return
+      }
+      e.viewers.delete(viewerId)
       syncAttached(e)
       httpCacheInvalidateAll()
+      row.stop?.()
     },
 
-    touchConnection(agentId, connectionId) {
+    touchViewer(agentId, viewerId) {
       const e = map.get(agentId)
       if (!e) return
-      const row = e.connections.get(connectionId)
+      const row = e.viewers.get(viewerId)
       if (!row) return
       row.lastSeenAt = Date.now()
     },
 
-    clearAllConnections(agentId) {
+    clearViewers(agentId) {
       const e = map.get(agentId)
       if (!e) return
-      e.connections.clear()
+      e.viewers.clear()
       syncAttached(e)
       httpCacheInvalidateAll()
     },
 
-    getConnectionCount(agentId) {
-      return map.get(agentId)?.connections.size ?? 0
+    getViewerCount(agentId) {
+      return map.get(agentId)?.viewers.size ?? 0
     },
 
     isAttached(agentId) {
@@ -279,24 +275,24 @@ export function createConnectionRegistry(opts?: {
       return deriveLastSeenAt(e)
     },
 
-    listHttpConnectionIds(agentId) {
+    listHttpViewers(agentId) {
       const e = map.get(agentId)
       if (!e) return []
       const out: Array<{
-        connectionId: string
+        viewerId: string
         lastSeenAt: number
         stream?: ReadableStream<unknown>
       }> = []
-      for (const [connectionId, row] of e.connections) {
+      for (const [viewerId, row] of e.viewers) {
         if (row.via === "http")
-          out.push({ connectionId, lastSeenAt: row.lastSeenAt, stream: row.stream })
+          out.push({ viewerId, lastSeenAt: row.lastSeenAt, stream: row.stream })
       }
       return out
     },
 
     listViewerRows(agentId) {
-      return [...(map.get(agentId)?.connections ?? [])].map(
-        ([connectionId, { lastSeenAt, stream }]) => ({ connectionId, lastSeenAt, stream }),
+      return [...(map.get(agentId)?.viewers ?? [])].map(
+        ([viewerId, { lastSeenAt, stream }]) => ({ viewerId, lastSeenAt, stream }),
       )
     },
 
@@ -304,10 +300,10 @@ export function createConnectionRegistry(opts?: {
       const e = map.get(agentId)
       if (!e) return null
       return {
-        pid: e.conn.pid,
+        pid: e.acpConnection.pid,
         attached: e.attached,
-        busy: e.conn.turn.isBusy(),
-        lastMessageAt: e.conn.turn.lastActivityAt(),
+        busy: e.acpConnection.turn.isBusy(),
+        lastMessageAt: e.acpConnection.turn.lastActivityAt(),
         lastSeenAt: deriveLastSeenAt(e),
         via: deriveVia(e),
       }
@@ -320,7 +316,7 @@ export function createConnectionRegistry(opts?: {
       if (!e) return
       cleanup(agentId)
       try {
-        await e.conn.close()
+        await e.acpConnection.close()
       } catch {
         /* child may already be dead */
       }

@@ -7,11 +7,11 @@ import type { AgentSessionRegistry } from "../registry.js"
 export function dispatchPresence(
   sessionRegistry: AgentSessionRegistry,
   agentId: string,
-  connectionId: string | undefined,
+  viewerId: string | undefined,
 ): ChannelResponse {
   // Only inbound presence refreshes viewer ownership, including on cache hits.
-  if (connectionId !== undefined) {
-    sessionRegistry.touchConnection(agentId, connectionId)
+  if (viewerId !== undefined) {
+    sessionRegistry.touchViewer(agentId, viewerId)
   }
   const key = `presence:${agentId}`
   const cached = httpCacheGet(key)

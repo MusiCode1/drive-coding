@@ -10,7 +10,7 @@ import {
   encodeWsFrame,
   encodeWsServerResponse,
   WS_RPC_METHOD,
-  WS_SESSION_PATH_PREFIX,
+  viewerWsPathPrefix,
   type WsClientRequest,
 } from "@drive-coding/core/session"
 import type { WebSocket } from "ws"
@@ -20,6 +20,7 @@ import { dispatchReply, replyScopeDenied } from "../session-host/channel/reply-d
 import { dispatchRpcBody } from "../session-host/channel/rpc-dispatch.js"
 import { parseSnapshotMode } from "../session-host/channel/snapshot-mode.js"
 import { openViewer, type ViewerEnd } from "../session-host/channel/viewer-stream.js"
+import { readViewerId } from "../session-host/http/viewer-id.js"
 import type { AgentSessionRegistry } from "../session-host/registry.js"
 
 const log = createLogger("backend.ws.session")
@@ -56,13 +57,13 @@ export function createSessionWsHandler({
 
   async function onConnect(ws: WebSocket, req: IncomingMessage): Promise<void> {
     const url = new URL(req.url ?? "", "http://localhost")
-    const agentId = url.pathname.slice(WS_SESSION_PATH_PREFIX.length)
-    if (!url.pathname.startsWith(WS_SESSION_PATH_PREFIX) || !agentId || agentId.includes("/")) {
+    const prefix = viewerWsPathPrefix(url.pathname)
+    const agentId = prefix === undefined ? "" : url.pathname.slice(prefix.length)
+    if (!agentId || agentId.includes("/")) {
       ws.close(closeCodeForStatus(404))
       return
     }
 
-    const connectionId = url.searchParams.get("connectionId") ?? randomUUID()
     const epochParam = url.searchParams.get("epoch")
     const epoch = epochParam?.trim() ? Number(epochParam) : NaN
     const snapshotMode = parseSnapshotMode(url.searchParams.get("snapshot") ?? undefined)
@@ -76,7 +77,18 @@ export function createSessionWsHandler({
         return Array.isArray(value) ? value[0] : value
       },
     }
-    const childLog = log.child({ agentId, connectionId })
+    const identity = readViewerId({
+      query: url.searchParams,
+      header: caller.header,
+      rawHeaders: req.rawHeaders,
+      transport: "ws",
+    })
+    if (!identity.ok) {
+      ws.close(closeCodeForStatus(400))
+      return
+    }
+    const viewerId = identity.viewerId ?? randomUUID()
+    const childLog = log.child({ agentId, viewerId })
 
     let cancelViewer: (() => void) | undefined
     let cancelled = false
@@ -165,7 +177,7 @@ export function createSessionWsHandler({
         { registry: agentSessionRegistry, connectionRegistry },
         {
           agentId,
-          connectionId,
+          viewerId,
           clientEpoch: Number.isFinite(epoch) ? epoch : undefined,
           via: "ws",
           snapshot: snapshotMode,
