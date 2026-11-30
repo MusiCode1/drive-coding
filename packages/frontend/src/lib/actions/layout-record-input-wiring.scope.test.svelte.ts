@@ -19,6 +19,7 @@ import { _resetForTests, setBeUrlBase } from "$lib/util/be-url"
 import { AgentSession } from "$lib/view-models/agent-session.svelte"
 import type { Mic } from "$lib/view-models/mic.svelte"
 import Harness from "./layout-record-input-wiring-scope-harness.svelte"
+import { bindSessionLifecycle } from "./session-lifecycle"
 
 type NavTarget = { url: URL }
 type TestNavigation = {
@@ -38,6 +39,11 @@ const fixture = vi.hoisted(() => ({
   verify: vi.fn<(owner: string | null, matched: boolean) => Promise<boolean>>(),
   remove: vi.fn<(owner: string | null, id: string) => Promise<void>>(),
 }))
+
+const committedNavigation = vi.hoisted(() =>
+  vi.fn<(hook: (nav: { from: NavTarget; to: NavTarget }) => void) => void>(),
+)
+vi.mock("$app/navigation", () => ({ onNavigate: committedNavigation }))
 
 const router = $state<{ path: string; to: NavTarget | null }>({ path: "/chat/fixture/A", to: null })
 vi.mock("$app/state", () => ({
@@ -344,25 +350,62 @@ describe("Record entry and pending capture ownership", () => {
     expect(prompts).toEqual([])
   })
 
-  it("holds a leave with pending permission through route cancellation", async () => {
+  it("keeps the permission and Record after a cancelled navigation, and detaches on commit", async () => {
     const { mic, session } = await open()
     await recordFailure(mic)
     const old = mic.bindPendingActions()
+    const saved = fixture.records.get(owner())
     const resolve = vi.fn()
-    session.pendingPermission = {
+    const pending = {
       params: { sessionId: "A", toolCall: { toolCallId: "fixture-tool" }, options: [] },
       resolve,
     }
-    const leave = navigation("/")
-    session.notifySessionNavigatedAway()
-    router.to = null
-    leave.reject()
-    await Promise.resolve()
-    expect(resolve).toHaveBeenCalledWith({ outcome: { outcome: "cancelled" } })
-    expect(session.sessionId).toBe("A")
-    expect(mic.canRetry).toBe(false)
-    expect(old.onDismiss()).toBeUndefined()
-    expect(fixture.remove).not.toHaveBeenCalled()
+    session.pendingPermission = pending
+    const ended = vi.fn()
+    const unbindEnd = session.onSessionEnd(ended)
+    const unbindLifecycle = bindSessionLifecycle({
+      session,
+      speaker: { stop: vi.fn() },
+      orderAlloc: { clear: vi.fn() },
+      presencePoller: { onSseReconnected: vi.fn(), stop: vi.fn() },
+    })
+    try {
+      expect(committedNavigation).toHaveBeenCalledOnce()
+      const onCommit = committedNavigation.mock.calls[0]?.[0]
+      if (!onCommit) throw new Error("Missing session navigation hook")
+
+      const cancelled = navigation("/")
+      expect(mic.canRetry).toBe(false)
+      expect(old.onDismiss()).toBeUndefined()
+      router.to = null
+      cancelled.reject()
+      await vi.waitFor(() => expect(mic.canRetry).toBe(true))
+      expect(session.sessionId).toBe("A")
+      expect(session.pendingPermission).toEqual(pending)
+      expect(resolve).not.toHaveBeenCalled()
+      expect(ended).not.toHaveBeenCalled()
+      expect(old.onDismiss()).toBeUndefined()
+      expect(fixture.remove).not.toHaveBeenCalled()
+
+      const committed = navigation("/")
+      const from = { url: new URL(router.path, base) }
+      if (!router.to) throw new Error("Missing navigation destination")
+      onCommit({ from, to: router.to })
+      committed.commit()
+      expect(ended.mock.calls).toEqual([["navigate"]])
+      expect(session.sessionId).toBeNull()
+      expect(session.pendingPermission).toBeNull()
+      expect(resolve).not.toHaveBeenCalled()
+      expect(mic.canRetry).toBe(false)
+      expect(old.onDismiss()).toBeUndefined()
+      expect(fixture.remove).not.toHaveBeenCalled()
+      expect(fixture.records.get(owner())).toEqual(saved)
+      expect(prompts).toEqual([])
+    } finally {
+      unbindLifecycle()
+      unbindEnd()
+      committedNavigation.mockClear()
+    }
   })
 
   it.each([false, true])(
