@@ -54,7 +54,12 @@ function makeSettingsMock(): Settings {
 
 beforeEach(() => {
   vi.unstubAllGlobals()
-  vi.stubGlobal("location", { protocol: "http:", host: "localhost:4013", origin: "http://localhost:4013", search: "" })
+  vi.stubGlobal("location", {
+    protocol: "http:",
+    host: "localhost:4013",
+    origin: "http://localhost:4013",
+    search: "",
+  })
 })
 
 afterEach(() => {

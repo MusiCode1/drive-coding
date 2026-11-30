@@ -1026,6 +1026,62 @@ describe("RemoteSessionView — close()", () => {
 
     expect(replyCalled).toBe(false)
   })
+
+  it("aborts opening history and rejects a late opening snapshot after detach", async () => {
+    const delayedStream = Promise.withResolvers<Response>()
+    const delayedHistory = Promise.withResolvers<Response>()
+    const requests = new Map<string, AbortSignal>()
+    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.signal) requests.set(url, init.signal)
+      if (url.includes("/history")) return delayedHistory.promise
+      if (url.includes("/events")) return delayedStream.promise
+      return Promise.resolve(new Response(null, { status: 204 }))
+    })
+    const view = newView("agent-1", "http://be.local", { _fetch: fetcher })
+    const connecting = view.connect()
+    const rejected = expect(connecting).rejects.toMatchObject({ name: "AbortError" })
+    await vi.waitFor(() => expect(requests.size).toBe(2))
+    await view.close("detach-viewer")
+    expect([...requests.values()].every((signal) => signal.aborted)).toBe(true)
+    delayedStream.resolve(sseResponse([{ event: "snapshot", data: JSON.stringify(makeSnapshot()) }]))
+    delayedHistory.resolve(new Response(null, { status: 404 }))
+    await rejected
+    expect(view.state.sessionId).toBeNull()
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      "/api/agents/agent-1/history",
+      "/api/agents/agent-1/events",
+      "/api/agents/agent-1/viewer",
+    ])
+  })
+
+  it("ignores a reconnect snapshot that arrives after viewer departure", async () => {
+    const late = Promise.withResolvers<Response>()
+    const reconnected = vi.fn()
+    const eventSignals: AbortSignal[] = []
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/history")) return new Response(null, { status: 404 })
+      if (!url.includes("/events")) return new Response(null, { status: 204 })
+      if (init?.signal) eventSignals.push(init.signal)
+      if (eventSignals.length > 1) return late.promise
+      return sseResponse([{ event: "snapshot", data: JSON.stringify(makeSnapshot()) }])
+    })
+    const view = newView("agent-1", "http://be.local", {
+      _fetch: fetcher,
+      _sleep: noSleep,
+      onSseReconnected: reconnected,
+    })
+    await view.connect()
+    await vi.waitFor(() => expect(eventSignals).toHaveLength(2))
+    await view.close("detach-viewer")
+    late.resolve(
+      sseResponse([{ event: "snapshot", data: JSON.stringify(makeSnapshot({ sessionId: "late" })) }]),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(eventSignals).toHaveLength(2)
+    expect(eventSignals[1]?.aborted).toBe(true)
+    expect(reconnected).not.toHaveBeenCalled()
+    expect(view.state.sessionId).toBe("sess-1")
+  })
 })
 
 // ── C3: Speaker water-mark ────────────────────────────────────────────────────

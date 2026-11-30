@@ -23,7 +23,13 @@ vi.mock("$lib/adapters/agents-api", () => ({
 }))
 
 function makeSession(overrides: Record<string, unknown> = {}) {
-  const view = { viewerTarget: { apiBase: "https://be.example/prefix", agentId: "agent-1", viewerId: "viewer-1" } }
+  const view = {
+    viewerTarget: {
+      apiBase: "https://be.example/prefix",
+      agentId: "agent-1",
+      viewerId: "viewer-1",
+    },
+  }
   return {
     status: "connected",
     agentId: "agent-1",
@@ -368,8 +374,12 @@ describe("presence results are owned by the specific view and request", () => {
     "ignores a late %s after A → B → A, even when fetch ignores abort",
     async (result) => {
       const session = makeSession()
-      const a = { viewerTarget: { apiBase: "https://be.example/a", agentId: "agent-1", viewerId: "a" } }
-      const b = { viewerTarget: { ...a.viewerTarget, apiBase: "https://be.example/b", viewerId: "b" } }
+      const a = {
+        viewerTarget: { apiBase: "https://be.example/a", agentId: "agent-1", viewerId: "a" },
+      }
+      const b = {
+        viewerTarget: { ...a.viewerTarget, apiBase: "https://be.example/b", viewerId: "b" },
+      }
       const a2 = { viewerTarget: { ...a.viewerTarget, viewerId: "a2" } }
       let view = a
       session.ingestView = () => view as unknown as ReturnType<typeof session.ingestView>
@@ -393,15 +403,19 @@ describe("presence results are owned by the specific view and request", () => {
         sync()
         expect(firstSignal.aborted).toBe(true)
         expect(mocks.postPresence.mock.calls.map(([target]) => target)).toEqual([
-          a.viewerTarget, b.viewerTarget, a2.viewerTarget,
+          a.viewerTarget,
+          b.viewerTarget,
+          a2.viewerTarget,
         ])
 
         if (result === "rejection") stale.reject(new Error("network error"))
-        else if (result === "challenge") stale.reject(new Error("postPresence failed: 403 Just a moment"))
-        else stale.resolve({
-          ...healthy,
-          agent: result === "gone" ? null : { attached: result !== "retake" },
-        })
+        else if (result === "challenge")
+          stale.reject(new Error("postPresence failed: 403 Just a moment"))
+        else
+          stale.resolve({
+            ...healthy,
+            agent: result === "gone" ? null : { attached: result !== "retake" },
+          })
 
         await vi.advanceTimersByTimeAsync(PRESENCE_BANNER_DELAY_MS)
         expect(poller.banner).toBeNull()
@@ -413,7 +427,8 @@ describe("presence results are owned by the specific view and request", () => {
         await vi.advanceTimersByTimeAsync(0)
         expect(poller.machine).toEqual(SAMPLE_MACHINE)
         expect(mocks.notifySessionAttached).toHaveBeenCalledWith(
-          a2.viewerTarget.agentId, "sess-1",
+          a2.viewerTarget.agentId,
+          "sess-1",
           { replace: true, apiBase: a2.viewerTarget.apiBase, signal: expect.any(AbortSignal) },
         )
       } finally {

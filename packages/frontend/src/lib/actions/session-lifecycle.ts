@@ -14,7 +14,12 @@ export function bindSessionLifecycle(deps: {
   session.setSseReconnectedListener(() => presencePoller.onSseReconnected())
   const unbindScope = bindSessionScope({ session, speaker, orderAlloc })
   const unbindPresence = session.onSessionEnd((reason) => {
-    if (reason === "navigate" || reason === "leave-running" || reason === "detach" || reason === "delete") {
+    if (
+      reason === "navigate" ||
+      reason === "leave-running" ||
+      reason === "detach" ||
+      reason === "delete"
+    ) {
       presencePoller.stop()
     }
   })

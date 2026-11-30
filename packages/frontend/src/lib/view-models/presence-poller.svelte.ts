@@ -8,10 +8,7 @@
  */
 import type { MachineStats } from "@drive-coding/core"
 import type { ViewerTarget } from "@drive-coding/core/session"
-import {
-  notifySessionAttached,
-  postPresence,
-} from "$lib/adapters/agents-api"
+import { notifySessionAttached, postPresence } from "$lib/adapters/agents-api"
 import type { PresenceBanner } from "$lib/engines/disconnect-banner"
 // slice sse-liveness Commit 4ב: PRESENCE_INTERVAL_MS/PRESENCE_BANNER_DELAY_MS
 // רוכזו ל-liveness-thresholds.ts (מקום-אחד לכל ספי-החיוּת). מיוצאים-מחדש
@@ -140,7 +137,9 @@ export class PresencePoller {
       this.machine = res.machine
       if (!res.agent.attached && sessionId && sessionId === this.#session.sessionState.sessionId) {
         await notifySessionAttached(target.agentId, sessionId, {
-          replace: true, apiBase: target.apiBase, signal: attempt.signal,
+          replace: true,
+          apiBase: target.apiBase,
+          signal: attempt.signal,
         }).catch(() => {})
       }
     } catch (err) {
@@ -151,9 +150,11 @@ export class PresencePoller {
   }
 
   #owns(target: ViewerTarget): boolean {
-    return this.#target === target &&
+    return (
+      this.#target === target &&
       this.#session.ingestView()?.viewerTarget === target &&
       this.#session.agentId === target.agentId
+    )
   }
 
   async refreshPage(): Promise<void> {

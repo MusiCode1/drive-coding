@@ -38,18 +38,24 @@ describe("viewer departure", () => {
   it.each(["permission", "elicitation"] as const)(
     "%s pending only in the view is discarded locally even if release fails",
     async (kind) => {
-      const host = hostSessionView({
-        pending: {
-          permission: kind === "permission" ? permission : null,
-          elicitation: kind === "elicitation" ? elicitation : null,
+      const host = hostSessionView(
+        {
+          pending: {
+            permission: kind === "permission" ? permission : null,
+            elicitation: kind === "elicitation" ? elicitation : null,
+          },
         },
-      }, async () => { throw new Error("release failed after dispatch") })
+        async () => {
+          throw new Error("release failed after dispatch")
+        },
+      )
       try {
         await host.view.connect()
-        // The VM has not drained the snapshot emission at the moment of leave.
         const vm = new AgentSession({ view: host.view })
         vm.agentId = "test-agent"
         vm._setStatusForTest("connected")
+        vm.pendingPermission = null
+        vm.pendingElicitation = null
         const ended = vi.fn()
         vm.onSessionEnd(ended)
 
@@ -108,9 +114,13 @@ describe("viewer departure", () => {
     oldPermission?.resolve({ outcome: { outcome: "cancelled" } })
     oldElicitation?.resolve({ action: "cancel" })
     await host.settle()
-    expect(host.replies).toEqual([{
-      kind: "permission", requestId: 7, result: { outcome: { outcome: "selected", optionId: "allow" } },
-    }])
+    expect(host.replies).toEqual([
+      {
+        kind: "permission",
+        requestId: 7,
+        result: { outcome: { outcome: "selected", optionId: "allow" } },
+      },
+    ])
   })
 
   it("pagehide releases the captured viewer once and unbinds its listener", async () => {
@@ -121,26 +131,28 @@ describe("viewer departure", () => {
     const vm = new AgentSession({ view: host.view })
     vm.agentId = "test-agent"
     vm._setStatusForTest("connected")
+    const navigated = vi.spyOn(vm, "notifySessionNavigatedAway")
     const unbind = vm.bindConnectionRelease()
     setBeUrlBase("https://be.example/changed")
     try {
       window.dispatchEvent(new Event("pagehide"))
       window.dispatchEvent(new Event("pagehide"))
       await host.settle()
-      expect(host.detaches).toEqual([{
-        url: "http://be.local/api/agents/test-agent/viewer",
-        init: {
-          method: "DELETE", keepalive: true,
-          headers: { [VIEWER_ID_HEADER]: host.view.viewerTarget?.viewerId },
+      expect(host.detaches).toEqual([
+        {
+          url: "http://be.local/api/agents/test-agent/viewer",
+          init: {
+            method: "DELETE",
+            keepalive: true,
+            headers: { [VIEWER_ID_HEADER]: host.view.viewerTarget?.viewerId },
+          },
         },
-      }])
+      ])
     } finally {
       unbind()
     }
-    const next = new AgentSession()
-    next._setStatusForTest("connected")
     window.dispatchEvent(new Event("pagehide"))
-    expect(next.status).toBe("connected")
+    expect(navigated).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -162,18 +174,26 @@ describe("viewer target ownership", () => {
         return Response.json(snapshotPayload(state, undefined, { history: "omit" }))
       }
       opened.push({ url, id })
-      return new Response(new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(serializeFrame(snapshotFrame(state, undefined, "meta"))))
-          init?.signal?.addEventListener("abort", () => controller.close(), { once: true })
-        },
-      }))
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode(serializeFrame(snapshotFrame(state, undefined, "meta"))),
+            )
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true })
+          },
+        }),
+      )
     })
     vi.stubGlobal("fetch", fetcher)
     const vm = new AgentSession()
-    const attach = () => vm.attachRemoteToLiveAgent({
-      agentId: "same-agent", cliKind: "opencode", cwd: "/synthetic", transport: "http",
-    })
+    const attach = () =>
+      vm.attachRemoteToLiveAgent({
+        agentId: "same-agent",
+        cliKind: "opencode",
+        cwd: "/synthetic",
+        transport: "http",
+      })
 
     setBeUrlBase(a)
     await attach()
@@ -185,19 +205,24 @@ describe("viewer target ownership", () => {
     await attach()
     const view = vm.ingestView()
     delayedAck.reject(new Error("lost ACK"))
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     vm.notifySessionNavigatedAway()
     vm.notifySessionNavigatedAway()
     expect(view?.viewerTarget?.apiBase).toBe(a)
-    expect(opened.map(({ url }) => url)).toEqual([a, b, a].map(
-      (base) => `${base}/api/agents/same-agent/events?snapshot=meta`,
-    ))
+    expect(opened.map(({ url }) => url)).toEqual(
+      [a, b, a].map((base) => `${base}/api/agents/same-agent/events?snapshot=meta`),
+    )
     expect(new Set(opened.map(({ id }) => id)).size).toBe(3)
     expect(opened.every(({ id }) => id && id !== "undefined")).toBe(true)
-    expect(detached).toEqual([a, b, a].map((base, index) => ({
-      url: `${base}/api/agents/same-agent/viewer`, id: opened[index]?.id,
-    })))
-    expect(fetcher.mock.calls.every(([url]) => url.startsWith(`${a}/`) || url.startsWith(`${b}/`))).toBe(true)
+    expect(detached).toEqual(
+      [a, b, a].map((base, index) => ({
+        url: `${base}/api/agents/same-agent/viewer`,
+        id: opened[index]?.id,
+      })),
+    )
+    expect(
+      fetcher.mock.calls.every(([url]) => url.startsWith(`${a}/`) || url.startsWith(`${b}/`)),
+    ).toBe(true)
     expect(vm.status).toBe("idle")
   })
 })

@@ -68,7 +68,11 @@ import {
   newListedSession,
   switchListedSession,
 } from "$lib/view-models/agent-session-switch-listed-session"
-import { bindViewerPageHide, ViewerAttachAttempt, ViewerPendingReplies } from "$lib/view-models/agent-session-viewer"
+import {
+  bindViewerPageHide,
+  ViewerAttachAttempt,
+  ViewerPendingReplies,
+} from "$lib/view-models/agent-session-viewer"
 import { SessionScope } from "$lib/view-models/session-scoped-state.svelte"
 import { SessionsCacheScope } from "$lib/view-models/sessions-cache-scope.svelte"
 import type { Settings } from "$lib/view-models/settings.svelte"
@@ -373,7 +377,6 @@ export class AgentSession {
   #claudeRawSdkMessageCount = 0
   // ─── slice subagent-identity-gate: ניתוב תעתיק + שער זהות (חילוץ מ-VM) ───
   #subagentTranscript: SubagentTranscriptRouter
-  /** slice connection-set C2: one id per VM lifetime — SSE header, presence, WS query, DELETE. */
   #sessionId = $state<string | null>(null)
 
   /**
@@ -381,7 +384,6 @@ export class AgentSession {
    * from the one the current scope was born for (compare `#session.sessionId`, not `#sessionId`).
    */
   #enterSession(id: string | null): void {
-    this.#departed = false
     if (this.#session.sessionId !== id) this.#session = new SessionScope(id)
     this.#sessionId = id
   }
@@ -495,10 +497,14 @@ export class AgentSession {
       },
     }
     this.pendingPermission = this.#pendingReplies.permission.sync(
-      viewState.pending.permission, this.pendingPermission, replies,
+      viewState.pending.permission,
+      this.pendingPermission,
+      replies,
     )
     this.pendingElicitation = this.#pendingReplies.elicitation.sync(
-      viewState.pending.elicitation, this.pendingElicitation, replies,
+      viewState.pending.elicitation,
+      this.pendingElicitation,
+      replies,
     )
     this.#errorFromTurn = syncViewTurnError(this, viewState, this.#errorFromTurn)
   }
@@ -576,7 +582,11 @@ export class AgentSession {
     this.#cliKind = ctx.cliKind
   }
 
-  #beginRemoteAttach(input: { cwd: string; cliKind: string; transport: SessionTransport }): ViewerAttachAttempt {
+  #beginRemoteAttach(input: {
+    cwd: string
+    cliKind: string
+    transport: SessionTransport
+  }): ViewerAttachAttempt {
     // Reject a second attach before cleanup can close the current connection.
     if (this.status === "connecting" || this.status === "connected") {
       throw new Error(`cannot attach in status ${this.status}`)
@@ -606,19 +616,30 @@ export class AgentSession {
     const attempt = this.#beginRemoteAttach(input)
     const adopt = "agentId" in input
     try {
-      const agentId = adopt ? input.agentId : (await attempt.createAgent({
-        cwd: input.cwd, cliKind: input.cliKind, systemPrompt: input.systemPrompt,
-      })).agentId
+      const agentId = adopt
+        ? input.agentId
+        : (
+            await attempt.createAgent({
+              cwd: input.cwd,
+              cliKind: input.cliKind,
+              systemPrompt: input.systemPrompt,
+            })
+          ).agentId
       if (this.#attachAttempt !== attempt) {
         if (!adopt && attempt.intent === "close-agent") attempt.deleteAgent(agentId)
         return
       }
       this.agentId = agentId
-      const view = await attempt.connect(agentId, input.transport, (view) => {
-        this.#view = view
-      }, () => {
-        if (this.#attachAttempt === attempt && !this.#departed) this._onSseReconnectedForTest()
-      })
+      const view = await attempt.connect(
+        agentId,
+        input.transport,
+        (view) => {
+          this.#view = view
+        },
+        () => {
+          if (this.#attachAttempt === attempt && !this.#departed) this._onSseReconnectedForTest()
+        },
+      )
       if (this.#attachAttempt !== attempt) return
       this.#view = view
       const { sessionId } = view.state
@@ -740,6 +761,7 @@ export class AgentSession {
     if (this.status === "connecting" || this.status === "connected") {
       throw new Error(`cannot open mock session in status ${this.status}`)
     }
+    this.#departed = false
     this.#endSessionScope("load")
     this.agentId = null
     this.agentNotes = ""
@@ -847,10 +869,12 @@ export class AgentSession {
    * נקרא רק מ-attach ו-newSession (סשן חדש). loadSession/switchSession (resume) — לא.
    */
   async #applyRememberedConfig(): Promise<void> {
+    const view = this.#view
     const cli = this.#cliKind
     const remembered = cli ? this.#settings?.lastConfig[cli] : undefined
     if (!remembered) return
     for (const [key, value] of Object.entries(remembered)) {
+      if (this.#view !== view) break
       if (this.#isValidChoice(key, value)) {
         await this.applyConfigOption(key, value)
       }
@@ -1043,6 +1067,7 @@ export class AgentSession {
     this.#attachAttempt = undefined
     // watchdog §2 — אין תור בלי סשן.
     this.#stopStallWatch()
+    this.#setTurnState("idle")
     this.#turnActivity = onTurnEnded()
     this.turnStalled = false
     if (intent === "close-agent") {

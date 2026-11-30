@@ -1,4 +1,8 @@
-import { VIEWER_ID_HEADER, type ViewerTarget, WS_AGENT_PATH_PREFIX } from "@drive-coding/core/session"
+import {
+  VIEWER_ID_HEADER,
+  type ViewerTarget,
+  WS_AGENT_PATH_PREFIX,
+} from "@drive-coding/core/session"
 import { detachViewer } from "$lib/adapters/agents-api"
 import { beUrl } from "$lib/util/be-url.js"
 import { safeUUID } from "$lib/util/uuid"
