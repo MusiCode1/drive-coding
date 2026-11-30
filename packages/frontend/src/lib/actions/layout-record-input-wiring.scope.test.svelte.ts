@@ -19,7 +19,7 @@ import { _resetForTests, setBeUrlBase } from "$lib/util/be-url"
 import { AgentSession } from "$lib/view-models/agent-session.svelte"
 import type { Mic } from "$lib/view-models/mic.svelte"
 import Harness from "./layout-record-input-wiring-scope-harness.svelte"
-import { bindSessionLifecycle } from "./session-lifecycle"
+import { onSessionRouteChange } from "./session-scope-nav"
 
 type NavTarget = { url: URL }
 type TestNavigation = {
@@ -39,11 +39,6 @@ const fixture = vi.hoisted(() => ({
   verify: vi.fn<(owner: string | null, matched: boolean) => Promise<boolean>>(),
   remove: vi.fn<(owner: string | null, id: string) => Promise<void>>(),
 }))
-
-const committedNavigation = vi.hoisted(() =>
-  vi.fn<(hook: (nav: { from: NavTarget; to: NavTarget }) => void) => void>(),
-)
-vi.mock("$app/navigation", () => ({ onNavigate: committedNavigation }))
 
 const router = $state<{ path: string; to: NavTarget | null }>({ path: "/chat/fixture/A", to: null })
 vi.mock("$app/state", () => ({
@@ -355,6 +350,7 @@ describe("Record entry and pending capture ownership", () => {
     await recordFailure(mic)
     const old = mic.bindPendingActions()
     const saved = fixture.records.get(owner())
+    expect(saved).toBeDefined()
     const resolve = vi.fn()
     const pending = {
       params: { sessionId: "A", toolCall: { toolCallId: "fixture-tool" }, options: [] },
@@ -363,17 +359,7 @@ describe("Record entry and pending capture ownership", () => {
     session.pendingPermission = pending
     const ended = vi.fn()
     const unbindEnd = session.onSessionEnd(ended)
-    const unbindLifecycle = bindSessionLifecycle({
-      session,
-      speaker: { stop: vi.fn() },
-      orderAlloc: { clear: vi.fn() },
-      presencePoller: { onSseReconnected: vi.fn(), stop: vi.fn() },
-    })
     try {
-      expect(committedNavigation).toHaveBeenCalledOnce()
-      const onCommit = committedNavigation.mock.calls[0]?.[0]
-      if (!onCommit) throw new Error("Missing session navigation hook")
-
       const cancelled = navigation("/")
       expect(mic.canRetry).toBe(false)
       expect(old.onDismiss()).toBeUndefined()
@@ -388,9 +374,8 @@ describe("Record entry and pending capture ownership", () => {
       expect(fixture.remove).not.toHaveBeenCalled()
 
       const committed = navigation("/")
-      const from = { url: new URL(router.path, base) }
-      if (!router.to) throw new Error("Missing navigation destination")
-      onCommit({ from, to: router.to })
+      // Session lifecycle receives this route change only when SvelteKit runs onNavigate.
+      onSessionRouteChange(router.path, "/", session)
       committed.commit()
       expect(ended.mock.calls).toEqual([["navigate"]])
       expect(session.sessionId).toBeNull()
@@ -402,9 +387,7 @@ describe("Record entry and pending capture ownership", () => {
       expect(fixture.records.get(owner())).toEqual(saved)
       expect(prompts).toEqual([])
     } finally {
-      unbindLifecycle()
       unbindEnd()
-      committedNavigation.mockClear()
     }
   })
 
