@@ -950,10 +950,10 @@
       "codeLines": 72
     },
     "packages/frontend/src/lib/view-models/agent-session.svelte.ts": {
-      "metric": 1438,
-      "impurity": 24,
+      "metric": 1333,
+      "impurity": 17,
       "class": "scattered",
-      "codeLines": 956
+      "codeLines": 904
     },
     "packages/frontend/src/lib/view-models/bubble-player.svelte.ts": {
       "metric": 328,
@@ -992,10 +992,10 @@
       "codeLines": 169
     },
     "packages/frontend/src/lib/view-models/presence-poller.svelte.ts": {
-      "metric": 261,
-      "impurity": 8,
+      "metric": 249,
+      "impurity": 7,
       "class": "mixed",
-      "codeLines": 203
+      "codeLines": 199
     },
     "packages/frontend/src/lib/view-models/recent-projects.svelte.ts": {
       "metric": 46,

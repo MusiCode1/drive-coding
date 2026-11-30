@@ -26,7 +26,7 @@ export class FrameReader {
 
   readonly #pipe: FramePipe
   readonly #watchdog: ReaderWatchdog
-  readonly #sleep: (ms: number) => Promise<void>
+  readonly #sleep?: (ms: number) => Promise<void>
   readonly #now: () => number
   readonly #snapshotTimeoutMs: number
   #closed = false
@@ -36,10 +36,11 @@ export class FrameReader {
   // immediately, and also unblocks any pending body reader.read() (which is what
   // makes close() actually stop an active connection promptly, not just future ones).
   #abortController: AbortController | null = null
+  #stopBackoff?: () => void
 
   constructor(pipe: FramePipe, opts: Omit<SSEReaderOptions, "headers" | "_fetch"> = {}) {
     this.#pipe = pipe
-    this.#sleep = opts._sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
+    this.#sleep = opts._sleep
     this.#now = opts._now ?? (() => Date.now())
     this.#watchdog = new ReaderWatchdog(pipe.describe, this.#now, opts)
     this.#snapshotTimeoutMs = snapshotWaitMs(opts._snapshotTimeoutMs)
@@ -103,6 +104,21 @@ export class FrameReader {
     return this.#connectionSeq
   }
 
+  #waitForBackoff(ms: number): Promise<void> {
+    if (this.#sleep) return this.#sleep(ms)
+    return new Promise((resolve) => {
+      const finish = () => {
+        this.#stopBackoff = undefined
+        resolve()
+      }
+      const timer = setTimeout(finish, ms)
+      this.#stopBackoff = () => {
+        clearTimeout(timer)
+        finish()
+      }
+    })
+  }
+
   async #connectOnce(): Promise<{
     opening: OpeningFrame
     frames: AsyncIterable<ChannelFrame>
@@ -153,7 +169,7 @@ export class FrameReader {
     connWarn("sse-lost", { url: this.#pipe.describe })
 
     while (!this.#closed) {
-      await this.#sleep(delay)
+      await this.#waitForBackoff(delay)
       if (this.#closed) break
 
       // Double delay for next attempt (before the attempt so failure doubles)
@@ -295,6 +311,7 @@ export class FrameReader {
    */
   #setClosed(): void {
     this.#closed = true
+    this.#stopBackoff?.()
     this.#watchdog.stop()
   }
 }

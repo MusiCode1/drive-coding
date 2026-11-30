@@ -1043,7 +1043,9 @@ describe("RemoteSessionView — close()", () => {
     await vi.waitFor(() => expect(requests.size).toBe(2))
     await view.close("detach-viewer")
     expect([...requests.values()].every((signal) => signal.aborted)).toBe(true)
-    delayedStream.resolve(sseResponse([{ event: "snapshot", data: JSON.stringify(makeSnapshot()) }]))
+    delayedStream.resolve(
+      sseResponse([{ event: "snapshot", data: JSON.stringify(makeSnapshot()) }]),
+    )
     delayedHistory.resolve(new Response(null, { status: 404 }))
     await rejected
     expect(view.state.sessionId).toBeNull()
@@ -1074,13 +1076,37 @@ describe("RemoteSessionView — close()", () => {
     await vi.waitFor(() => expect(eventSignals).toHaveLength(2))
     await view.close("detach-viewer")
     late.resolve(
-      sseResponse([{ event: "snapshot", data: JSON.stringify(makeSnapshot({ sessionId: "late" })) }]),
+      sseResponse([
+        { event: "snapshot", data: JSON.stringify(makeSnapshot({ sessionId: "late" })) },
+      ]),
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(eventSignals).toHaveLength(2)
     expect(eventSignals[1]?.aborted).toBe(true)
     expect(reconnected).not.toHaveBeenCalled()
     expect(view.state.sessionId).toBe("sess-1")
+  })
+
+  it("clears the scheduled reconnect when the viewer leaves in backoff", async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn(async (url: string) => {
+        if (url.includes("/events")) {
+          return sseResponse([{ event: "snapshot", data: JSON.stringify(makeSnapshot()) }])
+        }
+        return new Response(null, { status: 204 })
+      })
+      const view = newView("agent-1", "http://be.local", { _fetch: fetcher })
+      await view.connect()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.getTimerCount()).toBe(1)
+      await view.close("detach-viewer")
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(fetcher.mock.calls.filter(([url]) => url.includes("/events"))).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
