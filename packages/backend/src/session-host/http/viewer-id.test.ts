@@ -22,7 +22,11 @@ describe("viewer ID at the presence boundary", () => {
   it.each([
     ["?viewerId=A", {}, "A"],
     ["", { "x-drive-coding-viewer-id": "A" }, "A"],
-    ["?viewerId=A&connectionId=A", { "Acp-Connection-Id": "A", "X-Drive-Coding-Viewer-Id": "A" }, "A"],
+    [
+      "?viewerId=A&connectionId=A",
+      { "Acp-Connection-Id": "A", "X-Drive-Coding-Viewer-Id": "A" },
+      "A",
+    ],
     ["?viewerId=a%2Bb%2520&viewerId=a%2Bb%2520", {}, "a+b%20"],
     ["?viewerId=caf%C3%A9", { "X-Drive-Coding-Viewer-Id": "café" }, "café"],
     ["?connectionId=A&connectionId=B", {}, "A"],
@@ -50,11 +54,14 @@ describe("viewer ID at the presence boundary", () => {
     ["?viewerId=A%00", {}],
     ["?viewerId=A%0A", {}],
     ["?viewerId=%E2%82%AC", {}],
-  ] as const)("rejects ambiguous or unserializable input %s %j before touch", async (query, headers) => {
-    const { request, touch } = setup()
-    expect((await request(query, headers)).status).toBe(400)
-    expect(touch).not.toHaveBeenCalled()
-  })
+  ] as const)(
+    "rejects ambiguous or unserializable input %s %j before touch",
+    async (query, headers) => {
+      const { request, touch } = setup()
+      expect((await request(query, headers)).status).toBe(400)
+      expect(touch).not.toHaveBeenCalled()
+    },
+  )
 
   it("preserves an empty first legacy query as no ID", async () => {
     const { request, touch } = setup()

@@ -123,9 +123,7 @@ it("ends an expired SSE viewer without takeover even if its snapshot write overl
       const end = await sseEnd
       expect(write.mock.calls.map(([frame]) => frame.event)).toEqual(["snapshot"])
       expect(end).toBe("ended")
-      expect(connectionRegistry.listViewerRows(agentId).map((row) => row.viewerId)).toEqual([
-        "ws",
-      ])
+      expect(connectionRegistry.listViewerRows(agentId).map((row) => row.viewerId)).toEqual(["ws"])
     } finally {
       ws.cancel()
       await wsEnd

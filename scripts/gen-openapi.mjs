@@ -7,6 +7,12 @@ import path from "node:path"
 import { CreateAgentInputFull } from "../packages/backend/src/delivery/create-agent-input.ts"
 import { PatchAgentInput } from "../packages/backend/src/delivery/http-agents.ts"
 import {
+  CONNECTION_ID_HEADER,
+  VIEWER_API_HEADER,
+  VIEWER_API_VERSION,
+  VIEWER_ID_HEADER,
+} from "../packages/backend/src/session-host/http/connection-id.ts"
+import {
   CancelParams,
   DeleteSessionParams,
   ListSessionsParams,
@@ -14,12 +20,6 @@ import {
   NewSessionParams,
   PromptParams,
 } from "../packages/backend/src/session-host/http/rpc.ts"
-import {
-  CONNECTION_ID_HEADER,
-  VIEWER_API_HEADER,
-  VIEWER_API_VERSION,
-  VIEWER_ID_HEADER,
-} from "../packages/backend/src/session-host/http/connection-id.ts"
 import { PUBLISHED_CONTRACT_VERSION } from "../packages/core/src/contract-version.ts"
 import { AgentPublic } from "../packages/core/src/schemas/agent.ts"
 import {
@@ -675,7 +675,7 @@ if (!docsVersion) {
 }
 
 const { paths, count } = buildPaths()
-const expectedOperationCount = 44
+const expectedOperationCount = 45
 if (count !== expectedOperationCount) {
   console.error(`🔴 expected ${expectedOperationCount} documentable operations, got ${count}`)
   process.exit(1)

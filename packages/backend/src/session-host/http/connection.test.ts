@@ -5,8 +5,8 @@
 import { Hono } from "hono"
 import { describe, expect, it, vi } from "vitest"
 import type { ConnectionRegistry } from "../../acp/connection-registry.js"
-import { CONNECTION_ID_HEADER } from "./connection-id.js"
 import { registerViewerDetachRoute } from "./connection.js"
+import { CONNECTION_ID_HEADER } from "./connection-id.js"
 
 function makeReg(overrides: Partial<ConnectionRegistry> = {}): ConnectionRegistry {
   return {

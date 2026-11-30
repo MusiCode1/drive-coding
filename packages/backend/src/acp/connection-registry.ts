@@ -291,9 +291,11 @@ export function createConnectionRegistry(opts?: {
     },
 
     listViewerRows(agentId) {
-      return [...(map.get(agentId)?.viewers ?? [])].map(
-        ([viewerId, { lastSeenAt, stream }]) => ({ viewerId, lastSeenAt, stream }),
-      )
+      return [...(map.get(agentId)?.viewers ?? [])].map(([viewerId, { lastSeenAt, stream }]) => ({
+        viewerId,
+        lastSeenAt,
+        stream,
+      }))
     },
 
     getRuntimeInfo(agentId) {

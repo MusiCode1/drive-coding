@@ -2,9 +2,9 @@ import { createLogger } from "@drive-coding/core/log"
 import type { Hono } from "hono"
 import type { AgentOrchestrator } from "../app/agent-orchestrator"
 import { type NotifyOnDoneScopeCheck, readScopeToken, SCOPE_DENIED_BODY } from "../scope-write.js"
+import { VIEWER_API_HEADER, VIEWER_API_VERSION } from "../session-host/http/connection-id.js"
 import { parseCreateAgentBody } from "./create-agent-input.js"
 import { CF_ACCESS_EMAIL_HEADER, readOpenedByEmail } from "./opened-by-email.js"
-import { VIEWER_API_HEADER, VIEWER_API_VERSION } from "../session-host/http/connection-id.js"
 
 const log = createLogger("backend.agents.http")
 

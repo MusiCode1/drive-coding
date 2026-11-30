@@ -9,8 +9,8 @@ import {
   encodeWsControl,
   encodeWsFrame,
   encodeWsServerResponse,
-  WS_RPC_METHOD,
   viewerWsPathPrefix,
+  WS_RPC_METHOD,
   type WsClientRequest,
 } from "@drive-coding/core/session"
 import type { WebSocket } from "ws"

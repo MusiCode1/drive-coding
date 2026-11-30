@@ -342,7 +342,9 @@ it("rejects mixed viewer identities and denied detach before modifying live rows
     expect((await h.detach("connection?viewerId=A")).status).toBe(204)
     expect((await a.closed)[0]).toBe(1000)
     expect(h.rows()).toEqual([before[1]])
-    expect((await b.request(WS_RPC_METHOD, { method: "session/list", params: {} })).status).toBe(200)
+    expect((await b.request(WS_RPC_METHOD, { method: "session/list", params: {} })).status).toBe(
+      200,
+    )
     expect((await h.detach("viewer?connectionId=A")).status).toBe(204)
     expect(h.rows()).toEqual([before[1]])
     expect(h.epoch()).toBe(1)

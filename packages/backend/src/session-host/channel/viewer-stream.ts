@@ -180,9 +180,7 @@ export async function openViewer(
       if (patchStream !== undefined) {
         const stream = patchStream
         cleanUp(() => broadcaster.unsubscribe(stream))
-        cleanUp(() =>
-          connectionRegistry.detachViewer(agentId, viewerId, { onlyIfStream: stream }),
-        )
+        cleanUp(() => connectionRegistry.detachViewer(agentId, viewerId, { onlyIfStream: stream }))
       }
     }
     return end === "failed" ? end : (stopReason ?? end)

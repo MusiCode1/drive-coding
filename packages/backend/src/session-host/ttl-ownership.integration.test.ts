@@ -137,8 +137,11 @@ function makeStatefulConnectionRegistry(conn: ProviderConnection, cwd: string): 
         .map(([viewerId, r]) => ({ viewerId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
     ),
     listViewerRows: vi.fn(() =>
-      [...rows.entries()]
-        .map(([viewerId, r]) => ({ viewerId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
+      [...rows.entries()].map(([viewerId, r]) => ({
+        viewerId,
+        lastSeenAt: r.lastSeenAt,
+        stream: r.stream,
+      })),
     ),
     close: vi.fn().mockResolvedValue(undefined),
     onCrash: vi.fn(() => () => {}),

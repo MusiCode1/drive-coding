@@ -83,13 +83,15 @@ describe("openapi and RPC doc coupling", () => {
     expect(Object.keys(events.responses).sort()).toEqual(["200", "400", "401", "404", "409"])
     expect(Object.keys(presence.responses).sort()).toEqual(["200", "400"])
     for (const { parameters } of [canonical, legacy, events, presence]) {
-      expect(parameters).toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: "id", in: "path", required: true }),
-        expect.objectContaining({ name: "viewerId", in: "query" }),
-        expect.objectContaining({ name: "X-Drive-Coding-Viewer-Id", in: "header" }),
-        expect.objectContaining({ name: "connectionId", in: "query", deprecated: true }),
-        expect.objectContaining({ name: "Acp-Connection-Id", in: "header", deprecated: true }),
-      ]))
+      expect(parameters).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "id", in: "path", required: true }),
+          expect.objectContaining({ name: "viewerId", in: "query" }),
+          expect.objectContaining({ name: "X-Drive-Coding-Viewer-Id", in: "header" }),
+          expect.objectContaining({ name: "connectionId", in: "query", deprecated: true }),
+          expect.objectContaining({ name: "Acp-Connection-Id", in: "header", deprecated: true }),
+        ]),
+      )
     }
     expect(events.responses[200].headers).toMatchObject({
       "X-Drive-Coding-Viewer-Id": { schema: { type: "string" } },

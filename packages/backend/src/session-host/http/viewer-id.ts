@@ -32,15 +32,21 @@ export function readViewerId(input: ViewerIdInput): ViewerIdResult {
   const canonical = [...input.query.getAll("viewerId"), ...headerValues(input, VIEWER_ID_HEADER)]
   const viewerId = canonical[0]
   if (viewerId === undefined) {
-    const legacyId = input.transport === "ws"
-      ? input.legacyQuery
-      : input.header(CONNECTION_ID_HEADER) || input.legacyQuery || undefined
+    const legacyId =
+      input.transport === "ws"
+        ? input.legacyQuery
+        : input.header(CONNECTION_ID_HEADER) || input.legacyQuery || undefined
     return { ok: true, viewerId: legacyId }
   }
 
   // Reject combined headers and bytes that cannot round-trip in SSE response headers.
-  if (!viewerId || /[^\x20-\x7e\xa0-\xff]/.test(viewerId) || viewerId.includes(",") ||
-      viewerId.startsWith(" ") || viewerId.endsWith(" ")) {
+  if (
+    !viewerId ||
+    /[^\x20-\x7e\xa0-\xff]/.test(viewerId) ||
+    viewerId.includes(",") ||
+    viewerId.startsWith(" ") ||
+    viewerId.endsWith(" ")
+  ) {
     return { ok: false }
   }
   const candidates = [

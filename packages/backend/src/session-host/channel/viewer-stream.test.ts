@@ -112,7 +112,13 @@ describe("openViewer", () => {
     h.setEpoch(4)
     h.patches.close()
     expect(await done).toBe("ended")
-    expect(h.attachViewer).toHaveBeenCalledExactlyOnceWith("agent", "viewer", "ws", h.patchStream, expect.any(Function))
+    expect(h.attachViewer).toHaveBeenCalledExactlyOnceWith(
+      "agent",
+      "viewer",
+      "ws",
+      h.patchStream,
+      expect.any(Function),
+    )
     const frames = h.write.mock.calls.map(([frame]) => frame)
     expect(frames.map((frame) => frame.event)).toEqual(["snapshot", "update", "stream-alive"])
     expect(JSON.parse(frames[0]?.data ?? "null")).toMatchObject({

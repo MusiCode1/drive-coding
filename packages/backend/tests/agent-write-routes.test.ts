@@ -165,17 +165,19 @@ describe("scope decisions on the production agent write routes", () => {
   })
 
   it("checks notifyOnDone before creating through the production POST route", async () => {
-    const spawn = vi.spyOn(deps.orchestrator, "createAndSpawn").mockImplementation(async (input) => {
-      const agent = await deps.registry.create(input)
-      return {
-        agentId: agent.id,
-        cliKind: agent.cliKind,
-        cwd: agent.cwd,
-        wsUrl: "",
-        bridgePort: 0,
-        status: "spawning",
-      }
-    })
+    const spawn = vi
+      .spyOn(deps.orchestrator, "createAndSpawn")
+      .mockImplementation(async (input) => {
+        const agent = await deps.registry.create(input)
+        return {
+          agentId: agent.id,
+          cliKind: agent.cliKind,
+          cwd: agent.cwd,
+          wsUrl: "",
+          bridgePort: 0,
+          status: "spawning",
+        }
+      })
     const create = (token: string, notifyOnDone?: string) =>
       app.request("/api/agents", {
         method: "POST",
@@ -198,7 +200,9 @@ describe("scope decisions on the production agent write routes", () => {
     expect(allowed.headers.get("X-Drive-Coding-Viewer-Api")).toBe("1")
     const { agentId } = (await allowed.json()) as { agentId: string }
     expect(deps.agentEventBus.subscribersOf(agentId)).toEqual([caller])
-    expect(deps.agentEventBus.optionsOf(agentId, caller)).toEqual({ includeLastAssistantText: true })
+    expect(deps.agentEventBus.optionsOf(agentId, caller)).toEqual({
+      includeLastAssistantText: true,
+    })
 
     expect((await create("synthetic-invalid-token")).status).toBe(201)
     expect(spawn).toHaveBeenCalledTimes(2)
