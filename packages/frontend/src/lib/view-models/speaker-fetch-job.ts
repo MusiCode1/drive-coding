@@ -8,7 +8,7 @@ import { DEFAULT_VOICE_CONFIG } from "@drive-coding/core/voice/capabilities"
 import { select } from "@drive-coding/core/voice/select"
 import { translate } from "../adapters/voice/translate"
 import type { Settings } from "./settings.svelte"
-import type { FetchOutcome, TtsJob } from "./speaker.svelte"
+import type { FetchOutcome, TtsJob } from "./speaker-job-enqueue"
 import { synthesizeSpeakerSegment } from "./speaker-tts-synthesize"
 
 const TARGET_LANG = "he" as const
@@ -79,6 +79,10 @@ export async function executeSpeakerFetchJob(
       text,
       messageId: job.messageId,
       signal: job.abort.signal,
+      onProgress: job.display.begin(
+        text,
+        deps.settings.showPlaybackSegments && deps.settings.ttsProvider === "elevenlabs",
+      ),
     })
     if (!synth.ok) {
       job.status = "error"

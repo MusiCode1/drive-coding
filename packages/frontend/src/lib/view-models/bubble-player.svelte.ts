@@ -20,18 +20,20 @@
  * אין $effect — toggle הוא method ישיר (§8.10).
  */
 
-import { createI18n, detectLocale } from "@drive-coding/core/i18n"
 import { splitIntoSentences } from "@drive-coding/core/voice/sentence-boundary"
 import { toSpeakable } from "@drive-coding/core/voice/speakable"
 import type { OrderAllocator } from "@drive-coding/core/voice/tts-queue"
 import { playUserRecording } from "$lib/adapters/voice/play-bubble"
 import { resolveTts } from "$lib/adapters/voice/tts-resolve"
 import type { AudioPlaylist, SegmentOwner } from "$lib/engines/audio-playlist.svelte"
+import { PlaybackSegmentDisplay } from "$lib/features/playback-segments/playback-segment-display.svelte"
 import type { Bubble } from "$lib/types/bubble"
 import { safeUUID } from "$lib/util/uuid"
 import type { AgentSession } from "./agent-session.svelte"
+import { fetchBubblePlaybackSegment } from "./bubble-player-segment"
 import { ttsCapabilities } from "./capabilities.svelte"
 import type { Settings } from "./settings.svelte"
+import { speechLabels } from "./speech-labels"
 
 // ─── קבועים לחיתוך משפטים (זהה ל-Speaker) ──────────────────────────────────
 const MIN_CHARS = 20
@@ -151,11 +153,6 @@ export class BubblePlayer implements SegmentOwner {
    * split → reserve → prepareSegment → markReady לכל משפט → jumpToBubble.
    * §9 Q2 נעול: prev/jump תמיד re-fetch (cancel מוחק sink) — כאן כל הסגמנטים חדשים.
    */
-  /** אותו דפוס כמו ב-Speaker: createI18n לפי settings.locale, בלי תלות-בנאי חדשה. */
-  #t(key: Parameters<ReturnType<typeof createI18n>["t"]>[0]): string {
-    return createI18n({ locale: this.#settings.locale ?? detectLocale() }).t(key)
-  }
-
   async #reserveAndPlay(bubbleId: string, text: string, abortCtrl: AbortController): Promise<void> {
     // ─── slice tts-speakable-text ───
     // ⚠️ **מסלול נפרד מה-Speaker, וצריך את הצמצום בעצמו.** ‏BubblePlayer
@@ -165,12 +162,7 @@ export class BubblePlayer implements SegmentOwner {
     //
     // ⚠️ ואין כאן `splitAtOpenFence`, **במכוון**: הטקסט כאן **שלם**, ואין
     // גדר שממתינה להיסגר. החזקה כאן הייתה בולעת בלוק אחרון לתמיד.
-    const speakable = toSpeakable(text, {
-      codeBlock: this.#t("speakable.codeBlock"),
-      codeBlockWithLang: (lang) => `${this.#t("speakable.codeBlock")} ${lang}`,
-      link: this.#t("speakable.link"),
-      image: this.#t("speakable.image"),
-    })
+    const speakable = toSpeakable(text, speechLabels(this.#settings.locale))
     const { sentences, remaining } = splitIntoSentences(speakable, {
       minChars: MIN_CHARS,
       maxChars: MAX_CHARS,
@@ -213,71 +205,27 @@ export class BubblePlayer implements SegmentOwner {
 
     // שלב 1: reserve כל הסגמנטים לפלייליסט (reserve-on-enqueue)
     // nav-retain: כל reserve מקבל refetch thunk עם הטקסט + provider בסקופ (finding #1)
-    const segmentIds: string[] = []
-    for (let i = 0; i < parts.length; i++) {
-      const segmentId = safeUUID()
-      const orderKey = this.#orderAlloc.next(bubbleId)
-      const partText = parts[i]
-      if (partText === undefined) continue
-      this.#refetchBySegment.set(segmentId, () => {
-        const freshAc = new AbortController()
-        void (async () => {
-          try {
-            const stream = await provider.synthesize({
-              text: partText,
-              voiceId,
-              modelId,
-              signal: freshAc.signal,
-              directing: { pace: this.#settings.geminiPace, tone: this.#settings.geminiTone },
-            })
-            await this.#playlist.prepareSegmentForBubble(segmentId, stream, freshAc, {
-              format: provider.format,
-            })
-            this.#playlist.markReady(segmentId)
-          } catch {
-            if (freshAc.signal.aborted) {
-              this.#playlist.markAbandoned(segmentId)
-            } else {
-              this.#playlist.markError(segmentId)
-            }
-          }
-        })()
+    const deps = { playlist: this.#playlist, settings: this.#settings, provider, voiceId, modelId }
+    const segments = parts.map((part) => ({
+      id: safeUUID(),
+      display: new PlaybackSegmentDisplay(part),
+    }))
+    for (const segment of segments) {
+      this.#refetchBySegment.set(segment.id, () => {
+        void fetchBubblePlaybackSegment(segment, new AbortController(), deps)
       })
-      this.#playlist.reserve(segmentId, orderKey, bubbleId, this)
-      segmentIds.push(segmentId)
+      this.#playlist.reserve(
+        segment.id,
+        this.#orderAlloc.next(bubbleId),
+        bubbleId,
+        this,
+        segment.display,
+      )
     }
 
-    // שלב 2: fetch כל סגמנט ב-parallel (כמו Speaker.#pumpFetchLoop)
-    const fetchPromises = parts.map(async (part, i) => {
-      const segId = segmentIds[i]
-      if (segId === undefined) return
-      try {
-        if (abortCtrl.signal.aborted) {
-          this.#playlist.markAbandoned(segId)
-          return
-        }
-        const stream = await provider.synthesize({
-          text: part,
-          voiceId,
-          modelId,
-          signal: abortCtrl.signal,
-          directing: { pace: this.#settings.geminiPace, tone: this.#settings.geminiTone },
-        })
-        // prepareSegment דרך ה-audioStream של ה-playlist (sharedAudioStream מ-+layout)
-        // BubblePlayer לא מחזיק ref ל-audioStream — #playlist מחזיק אותו פנימי.
-        // נעשה זאת דרך wrapper method חדש ב-AudioPlaylist.
-        await this.#playlist.prepareSegmentForBubble(segId, stream, abortCtrl, {
-          format: provider.format,
-        })
-        this.#playlist.markReady(segId)
-      } catch {
-        if (abortCtrl.signal.aborted) {
-          this.#playlist.markAbandoned(segId)
-        } else {
-          this.#playlist.markError(segId)
-        }
-      }
-    })
+    const fetchPromises = segments.map((segment) =>
+      fetchBubblePlaybackSegment(segment, abortCtrl, deps),
+    )
 
     // ⚠️ **הקפיצה אחרי שיגור ה-fetches, לא לפניו.**
     //
@@ -300,7 +248,7 @@ export class BubblePlayer implements SegmentOwner {
     // יותר כבר רשמה. השמעה A ואז B: הפרונינג המאוחר של A מחק את אלה של B,
     // ואז `refetch` על B הפך ל-no-op שקט → המתנה של 20 שניות → `skipped`.
     // אומת ב-code review.
-    for (const id of segmentIds) this.#refetchBySegment.delete(id)
+    for (const { id } of segments) this.#refetchBySegment.delete(id)
   }
 
   /** עוצר כל ניגון פעיל. */

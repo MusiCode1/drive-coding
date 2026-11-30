@@ -20,6 +20,18 @@ export type Locale = "he" | "en"
 export const LOCALES: readonly Locale[] = ["he", "en"]
 
 export type MessageKey =
+  | "settings.toggle.showPlaybackSegments"
+  | "playbackSegments.title"
+  | "playbackSegments.empty"
+  | "playbackSegments.preparing"
+  | "playbackSegments.playing"
+  | "playbackSegments.status.queued"
+  | "playbackSegments.status.sent"
+  | "playbackSegments.status.receiving"
+  | "playbackSegments.status.complete"
+  | "playbackSegments.status.cached"
+  | "playbackSegments.status.failed"
+  | "playbackSegments.status.cancelled"
   // ─── connect ─── (slice 0)
   | "connect.title"
   | "connect.subtitle"

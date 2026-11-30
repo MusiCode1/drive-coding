@@ -62,10 +62,7 @@ describe("elevenLabsTts.synthesize", () => {
     // בדיקה שה-withTimeout עוטף **רק** את ה-fetch — ה-stream מוחזר אחריו
     const fakeStream = new ReadableStream()
     mockWithTimeout.mockImplementation(passthroughWithTimeout)
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({ ok: true, body: fakeStream }),
-    )
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, body: fakeStream }))
 
     const result = await elevenLabsTts.synthesize({ text: "test", voiceId: "v1" })
 
@@ -80,10 +77,7 @@ describe("elevenLabsTts.synthesize", () => {
   it("signal חיצוני מועבר ל-withTimeout", async () => {
     mockWithTimeout.mockImplementation(passthroughWithTimeout)
     const fakeStream = new ReadableStream()
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({ ok: true, body: fakeStream }),
-    )
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, body: fakeStream }))
 
     const ac = new AbortController()
     await elevenLabsTts.synthesize({ text: "test", voiceId: "v1", signal: ac.signal })
@@ -98,9 +92,9 @@ describe("elevenLabsTts.synthesize", () => {
   it("timeout — withTimeout זורק → synthesize זורק", async () => {
     mockWithTimeout.mockRejectedValue(new Error("tts-connect timeout 10000ms"))
 
-    await expect(
-      elevenLabsTts.synthesize({ text: "שלום", voiceId: "v1" }),
-    ).rejects.toThrow("tts-connect timeout 10000ms")
+    await expect(elevenLabsTts.synthesize({ text: "שלום", voiceId: "v1" })).rejects.toThrow(
+      "tts-connect timeout 10000ms",
+    )
   })
 
   it("שגיאת HTTP — response.ok=false → זורק TTS failed", async () => {
@@ -114,20 +108,97 @@ describe("elevenLabsTts.synthesize", () => {
       }),
     )
 
-    await expect(
-      elevenLabsTts.synthesize({ text: "שלום", voiceId: "v1" }),
-    ).rejects.toThrow("TTS failed: 429 rate limited")
+    await expect(elevenLabsTts.synthesize({ text: "שלום", voiceId: "v1" })).rejects.toThrow(
+      "TTS failed: 429 rate limited",
+    )
   })
 
   it("response.body=null → זורק 'no body'", async () => {
     mockWithTimeout.mockImplementation(passthroughWithTimeout)
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, body: null }))
+
+    await expect(elevenLabsTts.synthesize({ text: "שלום", voiceId: "v1" })).rejects.toThrow(
+      "TTS: no body in response",
+    )
+  })
+})
+
+describe("ElevenLabs request progress", () => {
+  function openAudioStream(source?: string) {
+    let audio!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        audio = controller
+      },
+    })
+    mockWithTimeout.mockImplementation(passthroughWithTimeout)
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({ ok: true, body: null }),
+      vi
+        .fn()
+        .mockResolvedValue(new Response(body, { headers: source ? { "x-cache": source } : {} })),
     )
+    return audio
+  }
 
-    await expect(
-      elevenLabsTts.synthesize({ text: "שלום", voiceId: "v1" }),
-    ).rejects.toThrow("TTS: no body in response")
+  it.each([
+    ["miss", "complete"],
+    ["hit", "cached"],
+  ])(
+    "reports sending, first non-empty audio, and the terminal status for %s",
+    async (source, completion) => {
+      const audio = openAudioStream(source)
+      const onProgress = vi.fn()
+      const stream = await elevenLabsTts.synthesize({ text: "test", voiceId: "v1", onProgress })
+      const reader = stream.getReader()
+      expect(onProgress.mock.calls).toEqual([["sent"]])
+
+      audio.enqueue(new Uint8Array())
+      expect((await reader.read()).value).toEqual(new Uint8Array())
+      expect(onProgress.mock.calls).toEqual([["sent"]])
+
+      audio.enqueue(Uint8Array.of(1, 2))
+      expect((await reader.read()).value).toEqual(Uint8Array.of(1, 2))
+      expect(onProgress.mock.calls).toEqual([["sent"], ["receiving"]])
+
+      audio.close()
+      expect((await reader.read()).done).toBe(true)
+      expect(onProgress.mock.calls).toEqual([["sent"], ["receiving"], [completion]])
+    },
+  )
+
+  it("reports a mid-stream failure without converting it to completion", async () => {
+    const audio = openAudioStream()
+    const onProgress = vi.fn()
+    const reader = (
+      await elevenLabsTts.synthesize({ text: "test", voiceId: "v1", onProgress })
+    ).getReader()
+    audio.enqueue(Uint8Array.of(1))
+    await reader.read()
+    audio.error(new Error("disconnected"))
+    await expect(reader.read()).rejects.toThrow("disconnected")
+    expect(onProgress.mock.calls).toEqual([["sent"], ["receiving"], ["failed"]])
+  })
+
+  it("reports cancellation while a read is pending without overwriting it", async () => {
+    openAudioStream()
+    const onProgress = vi.fn()
+    const reader = (
+      await elevenLabsTts.synthesize({ text: "test", voiceId: "v1", onProgress })
+    ).getReader()
+    const read = reader.read()
+    await Promise.resolve()
+    await reader.cancel()
+    expect((await read).done).toBe(true)
+    expect(onProgress.mock.calls).toEqual([["sent"], ["cancelled"]])
+  })
+
+  it("reports an empty response as failed", async () => {
+    const audio = openAudioStream()
+    const onProgress = vi.fn()
+    const stream = await elevenLabsTts.synthesize({ text: "test", voiceId: "v1", onProgress })
+    audio.close()
+    expect((await stream.getReader().read()).done).toBe(true)
+    expect(onProgress.mock.calls).toEqual([["sent"], ["failed"]])
   })
 })

@@ -12,7 +12,11 @@ export function createAppWithCors(config: DriveCodingConfig): Hono {
   const corsOriginsRaw = config.corsOrigins !== undefined ? config.corsOrigins.join(",") : undefined
   app.use(
     "*",
-    cors({ origin: effectiveCorsOrigins(corsOriginsRaw, config.publicBaseUrl), credentials: true }),
+    cors({
+      origin: effectiveCorsOrigins(corsOriginsRaw, config.publicBaseUrl),
+      credentials: true,
+      exposeHeaders: ["x-cache"],
+    }),
   )
   return app
 }

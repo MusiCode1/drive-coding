@@ -5,7 +5,12 @@
  */
 
 import { cacheKeyFor } from "@drive-coding/core/voice/cache-key"
-import type { SpeechPace, SpeechTone, TtsProvider } from "@drive-coding/core/voice/tts-types"
+import type {
+  SpeechPace,
+  SpeechTone,
+  TtsProvider,
+  TtsRequest,
+} from "@drive-coding/core/voice/tts-types"
 import { resolveTts, type TtsModelPreferences } from "../adapters/voice/tts-resolve"
 import { ttsCapabilities } from "./capabilities.svelte"
 
@@ -19,6 +24,7 @@ export type SpeakerTtsSynthInput = {
   text: string
   messageId: string | null
   signal: AbortSignal
+  onProgress?: TtsRequest["onProgress"]
 }
 
 export type SpeakerTtsSynthResult =
@@ -50,6 +56,7 @@ export async function synthesizeSpeakerSegment(
     modelId,
     messageId: input.messageId,
     signal: input.signal,
+    onProgress: input.onProgress,
     directing: { pace: input.geminiPace, tone: input.geminiTone },
   })
   return { ok: true, stream, provider, textHash, format: provider.format }

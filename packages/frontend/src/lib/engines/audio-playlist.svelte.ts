@@ -30,7 +30,9 @@
 
 import { compareOrderKey, type OrderKey } from "@drive-coding/core/voice/tts-queue"
 import { type PlaylistDebugInfo, registerPlaylist } from "$lib/debug/playback-registry"
+import type { PlaybackSegmentDisplay } from "$lib/features/playback-segments/playback-segment-display.svelte"
 import type { AudioSink } from "./audio-sink"
+import { lastPlayedIndex, recordPlaylistSkip, summarizePlaylist } from "./audio-playlist-display"
 
 export interface SegmentOwner {
   refetch(segmentId: string): void
@@ -87,6 +89,7 @@ export type PlaylistItem = {
    * owner מעביר אותו ב-reserve(); מייצר stream→prepareSegment→markReady/markError.
    */
   owner?: SegmentOwner
+  display?: PlaybackSegmentDisplay
   /** דור fetch — נקבע לפני refetch; markReady מיושן אם invalidate הקדים. */
   fetchEpoch?: number
   /**
@@ -197,36 +200,11 @@ export class AudioPlaylist {
    * להכניס אותו לפני שמכריעים איך לתקן את הבאג עצמו.
    */
   #markSkipped(item: PlaylistItem, reason: SkipReason, lastPlayed: number): void {
-    if (item.skipReason !== undefined) return // כבר סומן — לא לרשום פעמיים
-    item.state = "skipped"
-    item.skipReason = reason
-    item.skippedAt = Date.now()
-    item.reconsiderable = reason === "reserve-timeout"
-
-    const ev: SkipEvent = {
-      at: item.skippedAt,
-      segmentId: item.segmentId,
-      bubbleId: item.bubbleId,
-      reason,
-      context: { cursor: this.#cursor, items: this.items.length, lastPlayed },
-    }
-    this.#skipLog.push(ev)
-    if (this.#skipLog.length > SKIP_LOG_LIMIT) this.#skipLog.shift()
-
-    // ‏`orphan-behind-cursor` הוא **אובדן שקט** — warn. timeout הוא צפוי — info.
-    const line = `[playlist] skip ${reason} seg=${item.segmentId.slice(0, 8)} bubble=${item.bubbleId.slice(0, 8)} cursor=${ev.context.cursor}/${ev.context.items} lastPlayed=${lastPlayed}`
-    if (reason === "orphan-behind-cursor") console.warn(line)
-    else console.info(line)
-  }
-
-  /** ─── skip-telemetry ─── האינדקס הגבוה שכבר נוגן. משותף ללולאה ולתיעוד. */
-  #lastPlayedIndex(): number {
-    let last = -1
-    for (let k = 0; k < this.items.length; k++) {
-      const st = this.items[k]?.state
-      if (st === "done" || st === "playing") last = k
-    }
-    return last
+    recordPlaylistSkip(item, reason, this.#skipLog, SKIP_LOG_LIMIT, {
+      cursor: this.#cursor,
+      items: this.items.length,
+      lastPlayed,
+    })
   }
 
   /** ─── skip-telemetry ─── היומן, לצריכת `__dc` וכלי-הדיבוג. */
@@ -235,8 +213,6 @@ export class AudioPlaylist {
   }
 
   debugInfo(): PlaylistDebugInfo {
-    const byState: Record<string, number> = {}
-    for (const it of this.items) byState[it.state] = (byState[it.state] ?? 0) + 1
     return {
       cursor: this.#cursor,
       items: this.items.length,
@@ -244,12 +220,7 @@ export class AudioPlaylist {
       transport: this.transport,
       state: this.state,
       currentSegmentId: this.currentSegmentId,
-      byState,
-      skipsByReason: this.#skipLog.reduce<Record<string, number>>((acc, e) => {
-        acc[e.reason] = (acc[e.reason] ?? 0) + 1
-        return acc
-      }, {}),
-      recentSkips: this.#skipLog.slice(-5).map((e) => `${e.reason}:${e.segmentId.slice(0, 8)}`),
+      ...summarizePlaylist(this.items, this.#skipLog),
     }
   }
 
@@ -290,7 +261,13 @@ export class AudioPlaylist {
    * A4: bubbleId — מזהה הבועה שממנה נגזר הסגמנט (לניווט jumpToBubble).
    * nav-retain: refetch? — thunk לסינתוז-מחדש (owner-agnostic).
    */
-  reserve(segmentId: string, orderKey: OrderKey, bubbleId: string, owner?: SegmentOwner): void {
+  reserve(
+    segmentId: string,
+    orderKey: OrderKey,
+    bubbleId: string,
+    owner?: SegmentOwner,
+    display?: PlaybackSegmentDisplay,
+  ): void {
     // A3: תור חדש אחרי stop — חזור למצב ניגון
     if (this.transport === "stopped") {
       this.transport = "playing"
@@ -302,6 +279,7 @@ export class AudioPlaylist {
       state: "reserved",
       bubbleId,
       owner,
+      display,
       fetchEpoch: this.#segmentEpoch.get(segmentId) ?? 0,
     }
     // ⚠️ נקבע **לפני** ה-splice: האם ה-cursor מצביע על item קיים, או שהוא
@@ -679,7 +657,7 @@ export class AudioPlaylist {
           // לחזור ל-32 — השמעתו עכשיו תהיה מחוץ לסדר, וזה גרוע מהשמטתו.
           // אבל אם 32 נוגן, התקדמנו, ו-33 נשאר `ready` — 33 כן צריך להישמע.
           // ⇒ הגבול הוא האינדקס הגבוה ביותר שכבר נוגן.
-          const lastPlayed = this.#lastPlayedIndex()
+          const lastPlayed = lastPlayedIndex(this.items)
           const pending = (st: PlaylistItemState): boolean =>
             st === "reserved" || st === "loading" || st === "ready"
 
@@ -784,7 +762,7 @@ export class AudioPlaylist {
           if (!resolved) {
             // skip-telemetry: היה `item.state = "skipped"` שקט. עכשיו מתועד,
             // ו-`reconsiderable` הופך אותו למועמד לאיסוף אם יחזור מאוחר.
-            this.#markSkipped(item, "reserve-timeout", this.#lastPlayedIndex())
+            this.#markSkipped(item, "reserve-timeout", lastPlayedIndex(this.items))
             this.#cursor++
             continue
           }

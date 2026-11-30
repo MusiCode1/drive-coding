@@ -14,12 +14,15 @@ export interface SpeechDirecting {
   tone?: SpeechTone
 }
 
+export type TtsRequestProgress = "sent" | "receiving" | "complete" | "cached" | "failed" | "cancelled"
+
 export interface TtsRequest {
   text: string
   voiceId: string
   modelId?: string
   messageId?: string | null
   signal?: AbortSignal
+  onProgress?: (progress: TtsRequestProgress) => void
   /** הנחיות-בימוי אופציונליות. ספקים שלא תומכים (ElevenLabs) מתעלמים. */
   directing?: SpeechDirecting
 }

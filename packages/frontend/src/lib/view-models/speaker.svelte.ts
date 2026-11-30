@@ -27,17 +27,12 @@
  *     עוברות דרך `untrack` בזהירות (learnings 2026-05-16).
  */
 
-import { createI18n, detectLocale } from "@drive-coding/core/i18n"
 import { DEFAULT_VOICE_CONFIG } from "@drive-coding/core/voice/capabilities"
 import type { NarrateContext, ToolCallForNarrate } from "@drive-coding/core/voice/narration-prompt"
 import { select } from "@drive-coding/core/voice/select"
 import { splitIntoSentences } from "@drive-coding/core/voice/sentence-boundary"
-import {
-  type SpeakableLabels,
-  splitStreamable,
-  toSpeakable,
-} from "@drive-coding/core/voice/speakable"
-import type { OrderAllocator, OrderKey } from "@drive-coding/core/voice/tts-queue"
+import { splitStreamable, toSpeakable } from "@drive-coding/core/voice/speakable"
+import type { OrderAllocator } from "@drive-coding/core/voice/tts-queue"
 import { untrack } from "svelte"
 import { registerSpeaker, type SpeakerDebugInfo } from "$lib/debug/playback-registry"
 import type { ThoughtBubble, ToolBubble } from "$lib/types/bubble"
@@ -54,37 +49,15 @@ import { executeSpeakerFetchJob } from "./speaker-fetch-job"
 import {
   createMessageThoughtJob,
   createToolJob,
+  type FetchOutcome,
   recordEnqueueObservability,
+  type TtsJob,
 } from "./speaker-job-enqueue"
+import { speechLabels } from "./speech-labels"
 
 const MIN_CHARS = 20
 const MAX_CHARS = 200
 const LOOKAHEAD = 2
-
-export type TtsJobStatus = "pending" | "fetching" | "ready" | "error" | "stale"
-
-/** תוצאת #fetchJob — כל מסלול חייב לדווח (אין return שקט). */
-export type FetchOutcome =
-  | { kind: "ready" }
-  /** ננטש ביוזמת הפלייליסט (ניווט/עצירה) — הפריט נשאר reserved וניתן לשחזור. */
-  | { kind: "abandoned" }
-  /** כשל אמיתי — markError, הפריט מדולג. */
-  | { kind: "error"; reason: "narration-null" | "provider-unavailable" | "synthesize-failed" }
-
-export type TtsJob = {
-  segmentId: string
-  kind: "message" | "thought" | "tool" // slice 22: הוסף "tool"
-  messageId: string | null
-  text: string
-  status: TtsJobStatus
-  abort: AbortController
-  /** Slice 4: מזהה בועה, בשימוש jobs של מחשבות לכתיבת טקסט מתורגם חזרה. */
-  bubbleId?: string
-  // ─── slice 22 ───
-  orderKey: OrderKey // (seq, segmentIndex)
-  /** ל-tool: toolCallId לכתיבת narration חזרה לבועה אחרי ה-fetch. */
-  toolCallId?: string
-}
 
 type BubbleState = {
   processedSegments: number
@@ -365,7 +338,9 @@ export class Speaker implements SegmentOwner {
       const { ready, held } = splitStreamable(state.buffer)
       state.buffer = held
       if (ready.length > 0) {
-        state.speakPending += toSpeakable(ready, this.#speakableLabels(), { stream: true })
+        state.speakPending += toSpeakable(ready, speechLabels(this.#settings.locale), {
+          stream: true,
+        })
       }
       const { sentences, remaining } = splitIntoSentences(state.speakPending, {
         minChars: MIN_CHARS,
@@ -399,7 +374,8 @@ export class Speaker implements SegmentOwner {
       // במקום אחר לגמרי (בדיקת ה-`[`). מוחזר.
       if (turnState === "idle") {
         const finalTail = (
-          state.speakPending + toSpeakable(state.buffer, this.#speakableLabels(), { stream: true })
+          state.speakPending +
+          toSpeakable(state.buffer, speechLabels(this.#settings.locale), { stream: true })
         ).trim()
         state.buffer = ""
         state.speakPending = ""
@@ -446,7 +422,8 @@ export class Speaker implements SegmentOwner {
         // ל-"2* 3". זה בדיוק מה ש-`SpeakableOpts.stream` נועד למנוע, ושני
         // מוקדי ה-flush פספסו אותו. ה-trim היחיד הוא על התוצאה המחוברת.
         const tail = (
-          state.speakPending + toSpeakable(state.buffer, this.#speakableLabels(), { stream: true })
+          state.speakPending +
+          toSpeakable(state.buffer, speechLabels(this.#settings.locale), { stream: true })
         ).trim()
         state.buffer = ""
         state.speakPending = ""
@@ -467,7 +444,7 @@ export class Speaker implements SegmentOwner {
     const orderKey = this.#orderAlloc.next(bubbleId ?? messageId ?? safeUUID())
     const { job, bid } = createMessageThoughtJob(kind, messageId, text, bubbleId, orderKey)
     this.#jobs.push(job)
-    this.#player.reserve(job.segmentId, orderKey, bid, this)
+    this.#player.reserve(job.segmentId, orderKey, bid, this, job.display)
     this.#pendingCount += 1
     recordEnqueueObservability(this.#recentTexts, this.#recentSources, text, bubbleId)
   }
@@ -531,24 +508,6 @@ export class Speaker implements SegmentOwner {
     job.status = "pending"
     this.#pendingCount += 1
     this.#pumpFetchLoop()
-  }
-
-  /**
-   * תוויות ההקראה מ-i18n — השפה נשארת בשכבת-ה-i18n, לא בליבה הטהורה.
-   * ⚠️ אותו דפוס כמו `agent-session.svelte.ts` (‏`createI18n` לפי
-   * `settings.locale`) — כדי לא להוסיף תלות-בנאי חדשה ל-Speaker, שהיא
-   * שינוי invasive שנוגע בכל אתרי-הבנייה ובכל המוקים.
-   */
-  #speakableLabels(): SpeakableLabels {
-    const t = createI18n({ locale: this.#settings.locale ?? detectLocale() }).t
-    return {
-      codeBlock: t("speakable.codeBlock"),
-      // ⚠️ הרכבה ולא אינטרפולציה — `t()` מקבל מפתח בלבד (‏i18n/index.ts:32),
-      // ושינוי החתימה שלו בשביל תווית אחת הוא שינוי invasive בקובץ משותף.
-      codeBlockWithLang: (lang) => `${t("speakable.codeBlock")} ${lang}`,
-      link: t("speakable.link"),
-      image: t("speakable.image"),
-    }
   }
 
   /**
@@ -659,7 +618,7 @@ export class Speaker implements SegmentOwner {
       const orderKey = this.#orderAlloc.next(bid)
       const job = createToolJob(bid, tc.toolCallId, orderKey)
       this.#jobs.push(job)
-      this.#player.reserve(job.segmentId, orderKey, bid, this)
+      this.#player.reserve(job.segmentId, orderKey, bid, this, job.display)
       this.#pendingCount += 1
       this.#pumpFetchLoop()
     }

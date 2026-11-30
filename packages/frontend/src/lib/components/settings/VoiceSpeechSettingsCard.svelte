@@ -5,6 +5,7 @@ import GeminiVoicePicker from "$lib/components/chat/GeminiVoicePicker.svelte"
 import VoicePicker from "$lib/components/chat/VoicePicker.svelte"
 import Select from "$lib/components/ui/Select.svelte"
 import { getI18n, getSettings } from "$lib/context"
+import PlaybackSegmentsSetting from "$lib/features/playback-segments/PlaybackSegmentsSetting.svelte"
 import { ttsCapabilities } from "$lib/view-models/capabilities.svelte"
 import GeminiDirectingControls from "./GeminiDirectingControls.svelte"
 import SettingsCard from "./SettingsCard.svelte"
@@ -107,6 +108,7 @@ $effect(() => applyTtsProviderFallback(caps, settings.ttsProvider, settings.setT
       onCheckedChange={(v) => settings.setTranslateThoughts(v)}
       disabled={translateDisabled}
     />
+    <PlaybackSegmentsSetting />
     <SettingToggle
       label={t("settings.toggle.carMode")}
       checked={settings.carMode}
