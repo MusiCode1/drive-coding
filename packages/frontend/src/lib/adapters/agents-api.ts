@@ -32,11 +32,10 @@ export type CreateAgentResponse = {
 export async function createAgent(
   input: CreateAgentInput,
   signal?: AbortSignal,
-  apiBase?: string,
 ): Promise<CreateAgentResponse> {
   const res = await withTimeout(
     (s) =>
-      fetch(agentsUrl(apiBase), {
+      fetch(beUrl("/api/agents"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
@@ -150,8 +149,8 @@ export type PresenceResponse = {
   machine: MachineStats | null
 }
 
-function agentsUrl(apiBase: string | undefined, agentId?: string): string {
-  const path = agentId === undefined ? "/api/agents" : `/api/agents/${encodeURIComponent(agentId)}`
+function agentsUrl(apiBase: string | undefined, agentId: string): string {
+  const path = `/api/agents/${encodeURIComponent(agentId)}`
   return apiBase === undefined ? beUrl(path) : apiBase + path
 }
 

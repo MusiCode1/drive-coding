@@ -14,7 +14,7 @@ import type {
   SessionNotification,
   UsageUpdate,
 } from "@agentclientprotocol/sdk"
-import { deleteAgent } from "$lib/adapters/agents-api"
+import { createAgent, deleteAgent } from "$lib/adapters/agents-api"
 import type { SessionInfo } from "$lib/adapters/sessions"
 import type { CuesEngine } from "$lib/engines/cues"
 // ─── slice leave-running-background ───
@@ -619,7 +619,7 @@ export class AgentSession {
       const agentId = adopt
         ? input.agentId
         : (
-            await attempt.createAgent({
+            await createAgent({
               cwd: input.cwd,
               cliKind: input.cliKind,
               systemPrompt: input.systemPrompt,

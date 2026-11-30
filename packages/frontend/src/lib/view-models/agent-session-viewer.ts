@@ -1,5 +1,5 @@
 import type { SessionState } from "@drive-coding/core/session"
-import { type CreateAgentInput, createAgent, deleteAgent } from "$lib/adapters/agents-api"
+import { deleteAgent } from "$lib/adapters/agents-api"
 import { createRemoteView } from "$lib/session/create-session-view"
 import type { SessionTransport } from "$lib/session/session-transport"
 import type { SessionView, ViewCloseIntent } from "$lib/session/session-view"
@@ -10,10 +10,6 @@ import { beUrl } from "$lib/util/be-url"
 export class ViewerAttachAttempt {
   readonly #base = beUrl("").replace(/\/$/, "")
   intent?: ViewCloseIntent
-
-  createAgent(input: CreateAgentInput) {
-    return this.#base ? createAgent(input, undefined, this.#base) : createAgent(input)
-  }
 
   deleteAgent(agentId: string): void {
     void (this.#base ? deleteAgent(agentId, this.#base) : deleteAgent(agentId)).catch(() => {})

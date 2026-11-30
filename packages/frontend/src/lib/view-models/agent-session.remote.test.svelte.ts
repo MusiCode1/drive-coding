@@ -507,8 +507,6 @@ describe("AgentSession — attachRemote cold parity (slice http-cold-parity C0)"
 
     expect(createAgent).toHaveBeenCalledWith(
       expect.objectContaining({ systemPrompt: "You are terse and helpful." }),
-      undefined,
-      "http://localhost:4013",
     )
   })
 })
