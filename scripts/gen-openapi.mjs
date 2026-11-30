@@ -6,7 +6,10 @@ import fs from "node:fs"
 import path from "node:path"
 import { CreateAgentInputFull } from "../packages/backend/src/delivery/create-agent-input.ts"
 import { PatchAgentInput } from "../packages/backend/src/delivery/http-agents.ts"
-import { CONNECTION_ID_HEADER, VIEWER_ID_HEADER } from "../packages/backend/src/session-host/http/connection-id.ts"
+import {
+  CONNECTION_ID_HEADER,
+  VIEWER_ID_HEADER,
+} from "../packages/backend/src/session-host/http/connection-id.ts"
 import {
   CancelParams,
   DeleteSessionParams,

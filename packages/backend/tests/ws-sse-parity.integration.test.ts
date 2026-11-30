@@ -56,6 +56,7 @@ vi.mock("../src/acp/open-connection.js", () => ({
   openProviderConnection: async () => ({
     wire: { onLine: () => () => {}, write: () => true },
     capabilities: {},
+    turn: { isBusy: () => false, lastActivityAt: () => null, onChange: () => () => {} },
     onCrash: () => () => {},
     onFrame: () => () => {},
     close: async () => {},
@@ -362,7 +363,10 @@ it("keeps a whitespace-bearing legacy viewer separate from the canonical viewer"
     if (!notify) throw new Error("Missing onUpdate")
     notify({
       sessionId,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "still here" } },
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "still here" },
+      },
     })
     const update = await canonicalNext()
     expect(update.event).toBe("update")
