@@ -19,6 +19,12 @@ public final class MainActivity extends BridgeActivity {
         super.onDestroy();
     }
 
+    boolean requestMicrophoneStop(String session) {
+        var handle = getBridge().getPlugin("ProbeMicrophone");
+        return handle != null && handle.getInstance() instanceof MicrophonePlugin microphone
+            && microphone.requestStop(session);
+    }
+
     /** The notification can end the probe even when JavaScript is suspended. */
     void closeProbe() {
         WebView view = getBridge().getWebView();

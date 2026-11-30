@@ -9,7 +9,9 @@ import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.ResultReceiver;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
@@ -24,6 +26,7 @@ public final class MicrophoneService extends Service {
     private static final String CHANNEL = "microphone-probe";
     private static final int NOTIFICATION_ID = 1;
     private static final String LOG = "DriveCodingMicProbe";
+    private static final long WEB_STOP_GRACE_MS = 1500;
 
     // All service transitions and calls into the Activity run on the main thread.
     private static WeakReference<MainActivity> probeActivity = new WeakReference<>(null);
@@ -60,8 +63,13 @@ public final class MicrophoneService extends Service {
             if (session != null && session.equals(requestedSession)) {
                 Log.i(LOG, "notification-stop");
                 MainActivity activity = probeActivity.get();
-                if (activity != null && !activity.isDestroyed()) activity.closeProbe();
-                finishProbe();
+                if (activity != null && !activity.isDestroyed() && activity.requestMicrophoneStop(requestedSession)) {
+                    new Handler(Looper.getMainLooper()).postDelayed(
+                        () -> closeUnacknowledgedProbe(requestedSession), WEB_STOP_GRACE_MS
+                    );
+                } else {
+                    closeUnacknowledgedProbe(requestedSession);
+                }
             } else if (session == null) {
                 stopSelf();
             }
@@ -107,6 +115,13 @@ public final class MicrophoneService extends Service {
             .build();
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0;
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type);
+    }
+
+    private void closeUnacknowledgedProbe(String requestedSession) {
+        if (!requestedSession.equals(session)) return;
+        MainActivity activity = probeActivity.get();
+        if (activity != null && !activity.isDestroyed()) activity.closeProbe();
+        finishProbe();
     }
 
     private void finishProbe() {

@@ -25,6 +25,27 @@ export interface RealtimeVoiceCall {
 export interface RealtimeVoiceCallOptions {
   negotiate(offerSdp: string): Promise<string>
   onEvent(event: RealtimeVoiceEvent): void
+  onNativeStop?(): void
+}
+
+type AndroidMicListener = { remove(): Promise<void> }
+type AndroidMicrophone = {
+  start(options: { session: string }): Promise<void>
+  stop(options: { session: string }): Promise<void>
+  addListener(
+    event: "stopRequested",
+    listener: (options: { session: string }) => void,
+  ): Promise<AndroidMicListener>
+}
+
+function androidMicrophone(): AndroidMicrophone | undefined {
+  const { Capacitor } = window as Window & {
+    Capacitor?: {
+      getPlatform?(): string
+      Plugins?: { ProbeMicrophone?: AndroidMicrophone }
+    }
+  }
+  if (Capacitor?.getPlatform?.() === "android") return Capacitor.Plugins?.ProbeMicrophone
 }
 
 type DataChannelEvent = {
@@ -70,6 +91,9 @@ export async function startRealtimeVoiceCall(
   const pc = new RTCPeerConnection()
   const audio = new Audio()
   audio.autoplay = true
+  const microphone = androidMicrophone()
+  const nativeSession = microphone ? crypto.randomUUID() : null
+  let nativeListener: AndroidMicListener | undefined
   let stopped = false
 
   const setMicEnabled = (on: boolean) => {
@@ -82,10 +106,24 @@ export async function startRealtimeVoiceCall(
     pc.close()
     for (const track of stream.getTracks()) track.stop()
     audio.srcObject = null
+    void nativeListener?.remove().catch(() => {})
+    if (microphone && nativeSession) {
+      void microphone.stop({ session: nativeSession }).catch(() => {})
+    }
     opts.onEvent({ type: "state", state: "closed" })
   }
 
+  const call = { stop, setMicEnabled }
   try {
+    if (microphone && nativeSession) {
+      nativeListener = await microphone.addListener("stopRequested", ({ session }) => {
+        if (stopped || session !== nativeSession) return
+        stop()
+        opts.onNativeStop?.()
+      })
+      await microphone.start({ session: nativeSession })
+      if (stopped) return call
+    }
     for (const track of stream.getTracks()) pc.addTrack(track, stream)
     pc.ontrack = (e) => {
       audio.srcObject = e.streams[0] ?? null
@@ -105,11 +143,11 @@ export async function startRealtimeVoiceCall(
     }
     await pc.setLocalDescription(await pc.createOffer())
     const answer = await opts.negotiate(pc.localDescription?.sdp ?? "")
-    if (stopped) return { stop, setMicEnabled }
+    if (stopped) return call
     await pc.setRemoteDescription({ type: "answer", sdp: answer })
   } catch (err) {
     stop()
     throw err
   }
-  return { stop, setMicEnabled }
+  return call
 }

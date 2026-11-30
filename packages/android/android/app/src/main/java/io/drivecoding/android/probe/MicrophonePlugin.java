@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ResultReceiver;
 import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -67,6 +68,12 @@ public final class MicrophonePlugin extends Plugin {
         } catch (RuntimeException error) {
             call.reject("Could not start microphone service", error);
         }
+    }
+
+    boolean requestStop(String session) {
+        if (!hasListeners("stopRequested")) return false;
+        notifyListeners("stopRequested", new JSObject().put("session", session));
+        return true;
     }
 
     @PluginMethod

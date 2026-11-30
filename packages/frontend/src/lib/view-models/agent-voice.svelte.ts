@@ -174,7 +174,7 @@ export class AgentVoice {
     this.error = null
     this.status = "connecting"
     try {
-      this.#call = await startRealtimeVoiceCall({
+      const call = await startRealtimeVoiceCall({
         negotiate: (sdp) =>
           startAgentVoice(
             agentId,
@@ -183,11 +183,21 @@ export class AgentVoice {
             this.#deps.getInstructions(),
             this.voice ?? undefined,
           ),
-        onEvent: (e) => this.#onEvent(e),
+        onEvent: (e) => {
+          if (this.#target === target) this.#onEvent(e)
+        },
+        onNativeStop: () => {
+          if (this.#target === target) void this.stop()
+        },
       })
+      if (this.#target !== target) {
+        call.stop()
+        return
+      }
+      this.#call = call
       this.#watch(target)
     } catch (err) {
-      this.#fail(err instanceof Error ? err.message : String(err))
+      if (this.#target === target) this.#fail(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -204,6 +214,7 @@ export class AgentVoice {
 
   async stop(): Promise<void> {
     const target = this.#target
+    this.#target = null
     this.#teardown()
     if (this.status !== "error") this.status = "idle"
     if (target) await stopAgentVoice(target.agentId, target.sessionId).catch(() => {})
