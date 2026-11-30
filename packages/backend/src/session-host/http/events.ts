@@ -51,12 +51,12 @@ export function registerEventsRoute(
     const requestSignal = c.req.raw.signal
     const socket = (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket
     let disconnected = false
-    let cancelViewer: (() => void) | undefined
+    let abortStream: (() => void) | undefined
     let streaming = false
 
     function disconnect(): void {
       disconnected = true
-      cancelViewer?.()
+      abortStream?.()
     }
 
     function removeListeners(): void {
@@ -86,14 +86,15 @@ export function registerEventsRoute(
         return c.json(body, status as ContentfulStatusCode)
       }
 
-      cancelViewer = viewer.cancel
       c.header("Content-Type", "text/event-stream")
       c.header("Cache-Control", "no-cache")
       c.header("Connection", "keep-alive")
       for (const [name, value] of identityHeaders) c.header(name, value)
       const response = stream(c, async (s) => {
+        // Abort the writer as well so a blocked SSE write can finish unwinding.
+        abortStream = () => s.abort()
         try {
-          s.onAbort(disconnect)
+          s.onAbort(viewer.cancel)
           await viewer.run({
             async write(frame) {
               await s.write(serializeFrame(frame))

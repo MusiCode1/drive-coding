@@ -238,6 +238,32 @@ describe("GET /api/agents/:id/events", () => {
     expect(socket.listeners("close")).toEqual([otherListener])
   })
 
+  it("releases the viewer when the socket closes before the SSE body is read", async () => {
+    let patches!: ReadableStreamDefaultController<Patch>
+    const broadcaster = makeMockBroadcaster(
+      new ReadableStream<Patch>({
+        start(controller) {
+          patches = controller
+        },
+      }),
+    )
+    const registry = makeMockRegistry({ host: makeMockHost(makeMockState()), broadcaster })
+    const connections = makeMockConnectionRegistry()
+    const app = new Hono()
+    registerEventsRoute(app, registry, connections)
+    const socket = new EventEmitter()
+    const request = new Request("http://localhost/api/agents/agent-1/events")
+    const response = await app.fetch(request, { incoming: { socket } })
+    expect(response.status).toBe(200)
+    expect(connections.attachViewer).toHaveBeenCalledOnce()
+    patches.enqueue({ version: 1, op: "update-session", changes: { title: "Unread update" } })
+
+    socket.emit("close")
+    await vi.waitFor(() => expect(connections.detachViewer).toHaveBeenCalledOnce())
+    expect(broadcaster.unsubscribe).toHaveBeenCalledOnce()
+    expect(socket.listenerCount("close")).toBe(0)
+  })
+
   describe("404 when connection not found", () => {
     it("returns 404 if registry.getOrCreateHost resolves {ok:false, reason:'not-found'}", async () => {
       const registry = makeMockRegistry() // getOrCreateHost → {ok:false, reason:"not-found"}
