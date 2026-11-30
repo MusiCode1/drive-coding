@@ -12,6 +12,7 @@
  *   - client disconnect → broadcaster.unsubscribe called
  */
 
+import { EventEmitter } from "node:events"
 import { addSink, type LogEntry } from "@drive-coding/core/log"
 import type { Patch, SessionState } from "@drive-coding/core/session"
 import {
@@ -209,6 +210,34 @@ function makeApp(registry: AgentSessionRegistry, opts?: RegisterEventsRouteOptio
 // ── tests ─────────────────────────────────────────────────────────────────────
 
 describe("GET /api/agents/:id/events", () => {
+  it.each(["socket", "signal"] as const)("remembers a %s disconnect during host open", async (source) => {
+    const host = makeMockHost(makeMockState())
+    const broadcaster = makeMockBroadcaster()
+    const opening = Promise.withResolvers<HostResult>()
+    const registry = makeMockRegistry({ host, broadcaster })
+    vi.mocked(registry.getOrCreateHost).mockReturnValueOnce(opening.promise)
+    const connections = makeMockConnectionRegistry()
+    const app = new Hono()
+    registerEventsRoute(app, registry, connections)
+    const socket = new EventEmitter()
+    const otherListener = vi.fn()
+    socket.on("close", otherListener)
+    const request = new AbortController()
+    const url = "http://localhost/api/agents/agent-1/events?viewerId=early"
+    const response = app.fetch(new Request(url, { signal: request.signal }), {
+      incoming: { socket },
+    })
+
+    await vi.waitFor(() => expect(registry.getOrCreateHost).toHaveBeenCalledOnce())
+    if (source === "socket") socket.emit("close")
+    else request.abort()
+    opening.resolve({ ok: true, entry: { host, broadcaster } })
+    expect((await response).status).toBe(204)
+    expect(broadcaster.subscribe).not.toHaveBeenCalled()
+    expect(connections.attachViewer).not.toHaveBeenCalled()
+    expect(socket.listeners("close")).toEqual([otherListener])
+  })
+
   describe("404 when connection not found", () => {
     it("returns 404 if registry.getOrCreateHost resolves {ok:false, reason:'not-found'}", async () => {
       const registry = makeMockRegistry() // getOrCreateHost → {ok:false, reason:"not-found"}
