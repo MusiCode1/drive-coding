@@ -166,6 +166,33 @@ export { app }
     expect(fails.some((f) => f.includes("no document declares GET /api/new-route"))).toBe(true)
   })
 
+  it("ignores TypeScript test routes and still rejects undocumented product routes", () => {
+    const delivery = path.join(lab, "packages/backend/src/delivery")
+    mkdirSync(delivery, { recursive: true })
+    writeFileSync(path.join(delivery, "fixture.test.ts"), 'app.get("/fixture", handler)\n')
+    writeFileSync(path.join(delivery, "fixture.spec.ts"), 'app.get("/spec-fixture", handler)\n')
+    execFileSync("git", ["add", "packages/backend/src/delivery"], { cwd: lab })
+    execFileSync("git", ["commit", "-m", "test routes"], { cwd: lab })
+
+    const fixtureRange = lastRange(lab)
+    const fixturesOnly = runCli(lab, ["--root", lab, "--range", fixtureRange])
+    expect(fixturesOnly.code).toBe(0)
+    expect(fixturesOnly.stdout).toContain("docs-freshness: 9 checks, nothing stale")
+    expect(fixturesOnly.stderr).toBe("")
+
+    writeFileSync(path.join(delivery, "routes.ts"), 'app.get("/api/undocumented", handler)\n')
+    execFileSync("git", ["add", "packages/backend/src/delivery/routes.ts"], { cwd: lab })
+    execFileSync("git", ["commit", "-m", "product route"], { cwd: lab })
+
+    const [base] = fixtureRange.split("..")
+    const mixed = runCli(lab, ["--root", lab, "--range", `${base}..HEAD`])
+    expect(mixed.code).toBe(1)
+    expect(mixed.stderr).toContain("openapi missing get /api/undocumented")
+    expect(mixed.stderr).toContain("no document declares GET /api/undocumented")
+    expect(mixed.stderr).not.toContain("/fixture")
+    expect(mixed.stderr).not.toContain("/spec-fixture")
+  })
+
   it("6 — route line moved only stays green", () => {
     mkdirSync(path.join(lab, "packages/backend/src/delivery"), { recursive: true })
     writeFileSync(

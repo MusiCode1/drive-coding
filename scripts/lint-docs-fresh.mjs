@@ -232,7 +232,15 @@ function extMethodOwners(root) {
 function symmetricRouteDelta(root, range) {
   let diff
   try {
-    diff = git(root, ["diff", range, "--", "packages/backend/src"])
+    // Match the test-file exclusions in lint-api-documented's source scan.
+    diff = git(root, [
+      "diff",
+      range,
+      "--",
+      "packages/backend/src",
+      ":(exclude,glob)**/*.test.ts",
+      ":(exclude,glob)**/*.spec.ts",
+    ])
   } catch {
     return []
   }
