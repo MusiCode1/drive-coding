@@ -116,6 +116,155 @@
         }
       }
     },
+    "/api/agents": {
+      "post": {
+        "operationId": "post_api_agents",
+        "summary": "POST /api/agents",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid create input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "notifyOnDone subscriber scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Agent spawn failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAgentInputFull"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "get_api_agents",
+        "summary": "GET /api/agents",
+        "responses": {
+          "200": {
+            "description": "Agents and their current viewer counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["agents"],
+                  "properties": {
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentListRow"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_api_agents",
+        "summary": "DELETE /api/agents",
+        "responses": {
+          "200": {
+            "description": "Bulk close results. Scoped tokens select the caller's subtree.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["closed", "failed"],
+                  "properties": {
+                    "closed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "failed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "error"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "error": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "description": "Agents outside the selected subtree. Present for scoped tokens.",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "reason"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "const": "scope"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Invalid scope token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agent-prompt": {
       "get": {
         "operationId": "get_api_agent_prompt",
@@ -240,171 +389,6 @@
               "application/json": {
                 "schema": {
                   "type": "object"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/agents": {
-      "delete": {
-        "operationId": "delete_api_agents",
-        "summary": "DELETE /api/agents",
-        "responses": {
-          "200": {
-            "description": "Bulk close results. Scoped tokens select the caller's subtree.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": ["closed", "failed"],
-                  "properties": {
-                    "closed": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "failed": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "required": ["id", "error"],
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "error": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    },
-                    "skipped": {
-                      "type": "array",
-                      "description": "Agents outside the selected subtree. Present for scoped tokens.",
-                      "items": {
-                        "type": "object",
-                        "required": ["id", "reason"],
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "reason": {
-                            "const": "scope"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Invalid scope token",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "post_api_agents",
-        "summary": "POST /api/agents",
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            },
-            "headers": {
-              "X-Drive-Coding-Viewer-Api": {
-                "schema": {
-                  "type": "string",
-                  "const": "1"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid create input",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "notifyOnDone subscriber scope denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Agent spawn failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateAgentInputFull"
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "operationId": "get_api_agents",
-        "summary": "GET /api/agents",
-        "responses": {
-          "200": {
-            "description": "Agents and their current viewer counts",
-            "headers": {
-              "X-Drive-Coding-Viewer-Api": {
-                "schema": {
-                  "type": "string",
-                  "const": "1"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": ["agents"],
-                  "properties": {
-                    "agents": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/AgentListRow"
-                      }
-                    }
-                  }
                 }
               }
             }
@@ -1031,6 +1015,56 @@
         }
       }
     },
+    "/api/mcp": {
+      "post": {
+        "operationId": "post_api_mcp",
+        "summary": "POST /api/mcp",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "get_api_mcp",
+        "summary": "GET /api/mcp",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_api_mcp",
+        "summary": "DELETE /api/mcp",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/options": {
       "get": {
         "operationId": "get_api_options",
@@ -1285,45 +1319,278 @@
         }
       }
     },
-    "/api/mcp": {
-      "post": {
-        "operationId": "post_api_mcp",
-        "summary": "POST /api/mcp",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "operationId": "get_api_mcp",
-        "summary": "GET /api/mcp",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        }
-      },
+    "/api/agents/:id/viewer": {
       "delete": {
-        "operationId": "delete_api_mcp",
-        "summary": "DELETE /api/mcp",
+        "operationId": "delete_api_agents_id_viewer",
+        "summary": "DELETE /api/agents/:id/viewer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "viewerId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-Drive-Coding-Viewer-Id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "connectionId",
+            "in": "query",
+            "deprecated": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Acp-Connection-Id",
+            "in": "header",
+            "deprecated": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Viewer detached or already absent"
+          },
+          "400": {
+            "description": "Invalid or conflicting viewer ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Viewer detach scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No connection registry for agent"
+          }
+        }
+      }
+    },
+    "/api/agents/:id/connection": {
+      "delete": {
+        "operationId": "delete_api_agents_id_connection",
+        "summary": "DELETE /api/agents/:id/connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "viewerId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-Drive-Coding-Viewer-Id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "connectionId",
+            "in": "query",
+            "deprecated": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Acp-Connection-Id",
+            "in": "header",
+            "deprecated": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Viewer detached or already absent"
+          },
+          "400": {
+            "description": "Invalid or conflicting viewer ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Viewer detach scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No connection registry for agent"
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/api/agents/:id/events": {
+      "get": {
+        "operationId": "get_api_agents_id_events",
+        "summary": "GET /api/agents/:id/events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "viewerId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-Drive-Coding-Viewer-Id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "connectionId",
+            "in": "query",
+            "deprecated": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Acp-Connection-Id",
+            "in": "header",
+            "deprecated": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "epoch",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "snapshot",
+            "in": "query",
+            "schema": {
+              "enum": ["full", "meta"],
+              "default": "full"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "OK",
+            "description": "Server-Sent Events stream. Exactly one viewer identity header is returned. Requests with a canonical identity name use X-Drive-Coding-Viewer-Id. Legacy-only requests and requests without an identity use Acp-Connection-Id.",
+            "headers": {
+              "X-Drive-Coding-Viewer-Id": {
+                "description": "The only identity response header when the request supplies viewerId or X-Drive-Coding-Viewer-Id. Its value is the exact registered ID.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Acp-Connection-Id": {
+                "description": "The only identity response header for legacy-only requests and requests without an identity. Reuse an original connectionId query value if HTTP header whitespace handling changes its representation.",
+                "deprecated": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid snapshot mode or viewer identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Agent authentication required (auth_required, with authMethods)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent connection not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Viewer epoch is older than the current ownership epoch",
             "content": {
               "application/json": {
                 "schema": {
@@ -1352,6 +1619,88 @@
         "responses": {
           "200": {
             "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/:id/presence": {
+      "post": {
+        "operationId": "post_api_agents_id_presence",
+        "summary": "POST /api/agents/:id/presence",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "viewerId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-Drive-Coding-Viewer-Id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "connectionId",
+            "in": "query",
+            "deprecated": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Acp-Connection-Id",
+            "in": "header",
+            "deprecated": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Viewer heartbeat and runtime state. Agent may be null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok", "agent", "machine"],
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "agent": {
+                      "type": ["object", "null"]
+                    },
+                    "machine": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or conflicting viewer ID",
             "content": {
               "application/json": {
                 "schema": {
@@ -1647,369 +1996,6 @@
             }
           }
         }
-      }
-    },
-    "/api/agents/:id/events": {
-      "get": {
-        "operationId": "get_api_agents_id_events",
-        "summary": "GET /api/agents/:id/events",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "viewerId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "X-Drive-Coding-Viewer-Id",
-            "in": "header",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "connectionId",
-            "in": "query",
-            "deprecated": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Acp-Connection-Id",
-            "in": "header",
-            "deprecated": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "epoch",
-            "in": "query",
-            "schema": {
-              "type": "number"
-            }
-          },
-          {
-            "name": "snapshot",
-            "in": "query",
-            "schema": {
-              "enum": ["full", "meta"],
-              "default": "full"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Server-Sent Events stream",
-            "headers": {
-              "X-Drive-Coding-Viewer-Id": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Acp-Connection-Id": {
-                "deprecated": true,
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid snapshot mode or viewer identity",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Agent authentication required (auth_required, with authMethods)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Agent connection not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Viewer epoch is older than the current ownership epoch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/agents/:id/presence": {
-      "post": {
-        "operationId": "post_api_agents_id_presence",
-        "summary": "POST /api/agents/:id/presence",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "viewerId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "X-Drive-Coding-Viewer-Id",
-            "in": "header",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "connectionId",
-            "in": "query",
-            "deprecated": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Acp-Connection-Id",
-            "in": "header",
-            "deprecated": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Viewer heartbeat and runtime state. Agent may be null.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": ["ok", "agent", "machine"],
-                  "properties": {
-                    "ok": {
-                      "const": true
-                    },
-                    "agent": {
-                      "type": ["object", "null"]
-                    },
-                    "machine": {
-                      "type": "object"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid or conflicting viewer ID",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/agents/:id/viewer": {
-      "delete": {
-        "operationId": "delete_api_agents_id_viewer",
-        "summary": "DELETE /api/agents/:id/viewer",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "viewerId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "X-Drive-Coding-Viewer-Id",
-            "in": "header",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "connectionId",
-            "in": "query",
-            "deprecated": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Acp-Connection-Id",
-            "in": "header",
-            "deprecated": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Viewer detached or already absent"
-          },
-          "400": {
-            "description": "Invalid or conflicting viewer ID",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Viewer detach scope denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No connection registry for agent"
-          }
-        }
-      }
-    },
-    "/api/agents/:id/connection": {
-      "delete": {
-        "operationId": "delete_api_agents_id_connection",
-        "summary": "DELETE /api/agents/:id/connection",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "viewerId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "X-Drive-Coding-Viewer-Id",
-            "in": "header",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "connectionId",
-            "in": "query",
-            "deprecated": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Acp-Connection-Id",
-            "in": "header",
-            "deprecated": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Viewer detached or already absent"
-          },
-          "400": {
-            "description": "Invalid or conflicting viewer ID",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Viewer detach scope denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No connection registry for agent"
-          }
-        },
-        "deprecated": true
       }
     }
   },

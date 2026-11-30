@@ -51,7 +51,7 @@
         "Loopback base versus public origin",
         "HTTP versus MCP versus CLI (connect angle)",
         "When connect fails",
-        "Discover viewer support"
+        "Connect a viewer"
       ]
     },
     {
@@ -158,7 +158,7 @@
       "tags": ["output", "session"],
       "surface": ["http", "mcp"],
       "stability": "stable",
-      "docs_version": "1.17.2",
+      "docs_version": "1.19.0",
       "routes": [
         "GET /api/agents/:id/history",
         "GET /api/agents/:id/events",
