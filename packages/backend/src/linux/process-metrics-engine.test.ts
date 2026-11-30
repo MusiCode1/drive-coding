@@ -43,7 +43,7 @@ describe("collectAgentsProcessMetrics", () => {
 
   it("maps systemctl rows by unit name with .service suffix", async () => {
     const { proc } = fixtureProc()
-    const showUnits = vi.fn(async () => new Map([[unit, active]]))
+    const showUnits = vi.fn(async (_units: string[]) => new Map([[unit, active]]))
     const snapshot = await collectAgentsProcessMetrics({
       agentIds: [agentId],
       unitForAgent: () => unit,
