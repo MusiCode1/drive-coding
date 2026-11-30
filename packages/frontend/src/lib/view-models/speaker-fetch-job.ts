@@ -7,6 +7,8 @@
 import { DEFAULT_VOICE_CONFIG } from "@drive-coding/core/voice/capabilities"
 import { select } from "@drive-coding/core/voice/select"
 import { translate } from "../adapters/voice/translate"
+import type { SegmentOpts } from "../engines/audio-sink"
+import type { TtsRequestQueue } from "../engines/tts-request-queue"
 import type { Settings } from "./settings.svelte"
 import type { FetchOutcome, TtsJob } from "./speaker-job-enqueue"
 import { synthesizeSpeakerSegment } from "./speaker-tts-synthesize"
@@ -15,6 +17,7 @@ const TARGET_LANG = "he" as const
 
 export type SpeakerFetchJobDeps = {
   settings: Settings
+  requests: TtsRequestQueue
   narrateForJob: (job: TtsJob) => Promise<string | null>
   persistThoughtTranslation: (
     bubbleId: string,
@@ -25,12 +28,13 @@ export type SpeakerFetchJobDeps = {
     segmentId: string,
     stream: ReadableStream<Uint8Array>,
     abort: AbortController,
-    meta: { messageId: string | null; textHash: string; format: "pcm" | "mp3" },
+    meta: SegmentOpts,
   ) => Promise<void>
 }
 
 export async function executeSpeakerFetchJob(
   job: TtsJob,
+  attempt: AbortController,
   deps: SpeakerFetchJobDeps,
 ): Promise<FetchOutcome> {
   try {
@@ -42,7 +46,7 @@ export async function executeSpeakerFetchJob(
           text,
           TARGET_LANG,
           select("translate", DEFAULT_VOICE_CONFIG),
-          job.abort.signal,
+          attempt.signal,
           job.messageId,
         )
         if (result !== null && result.status === "translated") {
@@ -55,14 +59,14 @@ export async function executeSpeakerFetchJob(
     } else if (job.kind === "tool") {
       const narrationText = await deps.narrateForJob(job)
       if (narrationText === null) {
-        job.status = "error"
+        if (job.abort === attempt) job.status = "error"
         return { kind: "error", reason: "narration-null" }
       }
       text = narrationText
     }
 
-    if (job.abort.signal.aborted) {
-      job.status = "error"
+    if (attempt.signal.aborted) {
+      if (job.abort === attempt) job.status = "error"
       return { kind: "abandoned" }
     }
 
@@ -78,33 +82,28 @@ export async function executeSpeakerFetchJob(
       geminiTone: deps.settings.geminiTone,
       text,
       messageId: job.messageId,
-      signal: job.abort.signal,
-      onProgress: job.display.begin(
-        text,
-        deps.settings.showPlaybackSegments && deps.settings.ttsProvider === "elevenlabs",
-      ),
+      signal: attempt.signal,
+      requests: deps.requests,
+      item: { id: job.segmentId, display: job.display },
+      showProviderProgress: deps.settings.showPlaybackSegments,
+      prepare: (stream, abort, meta) => deps.prepareSegment(job.segmentId, stream, abort, meta),
     })
-    if (!synth.ok) {
-      job.status = "error"
+    if (!synth) {
+      if (job.abort === attempt) job.status = "error"
       console.warn("[Speaker] TTS provider unavailable, skipping segment", {
         provider: deps.settings.ttsProvider,
         id: job.segmentId,
       })
       return { kind: "error", reason: "provider-unavailable" }
     }
-    await deps.prepareSegment(job.segmentId, synth.stream, job.abort, {
-      messageId: job.messageId,
-      textHash: synth.textHash,
-      format: synth.format,
-    })
-    job.status = "ready"
+    if (job.abort === attempt) job.status = "ready"
     return { kind: "ready" }
   } catch (e) {
-    if (job.abort.signal.aborted) {
-      job.status = "error"
+    if (attempt.signal.aborted || (e instanceof Error && e.name === "AbortError")) {
+      if (job.abort === attempt && job.status !== "stale") job.status = "error"
       return { kind: "abandoned" }
     }
-    job.status = "error"
+    if (job.abort === attempt) job.status = "error"
     console.warn("TTS job failed, skipping segment", {
       id: job.segmentId,
       err: e instanceof Error ? e.message : String(e),

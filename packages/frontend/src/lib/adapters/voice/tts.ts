@@ -16,9 +16,10 @@
 
 import { withTimeout } from "@drive-coding/core/async/with-timeout"
 import type { TtsProvider, TtsRequest } from "@drive-coding/core/voice/tts-types"
+import { classifyTtsFailure } from "$lib/engines/tts-request-failure"
+import { observeTtsResponse } from "$lib/features/playback-segments/tts-response-progress"
 import { beUrl } from "$lib/util/be-url"
 import { ttsCacheHeaders } from "./cache-headers"
-import { observeTtsResponse } from "$lib/features/playback-segments/tts-response-progress"
 
 const TTS_CONNECT_TIMEOUT_MS = 10000
 
@@ -68,7 +69,11 @@ async function requestAudio(req: TtsRequest): Promise<ReadableStream<Uint8Array>
 
   if (!response.ok) {
     const body = await response.text().catch(() => "")
-    throw new Error(`TTS failed: ${response.status} ${body}`)
+    throw classifyTtsFailure(
+      `TTS failed: ${response.status} ${body}`,
+      response.status,
+      response.headers?.get("retry-after"),
+    )
   }
   if (!response.body) {
     throw new Error("TTS: no body in response")

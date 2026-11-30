@@ -15,7 +15,7 @@ export function createAppWithCors(config: DriveCodingConfig): Hono {
     cors({
       origin: effectiveCorsOrigins(corsOriginsRaw, config.publicBaseUrl),
       credentials: true,
-      exposeHeaders: ["x-cache"],
+      exposeHeaders: ["x-cache", "retry-after"],
     }),
   )
   return app

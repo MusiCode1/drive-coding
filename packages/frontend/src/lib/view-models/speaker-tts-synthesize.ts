@@ -5,13 +5,12 @@
  */
 
 import { cacheKeyFor } from "@drive-coding/core/voice/cache-key"
-import type {
-  SpeechPace,
-  SpeechTone,
-  TtsProvider,
-  TtsRequest,
-} from "@drive-coding/core/voice/tts-types"
+import type { SpeechPace, SpeechTone } from "@drive-coding/core/voice/tts-types"
 import { resolveTts, type TtsModelPreferences } from "../adapters/voice/tts-resolve"
+import type { SegmentOpts } from "../engines/audio-sink"
+import { requestPlaybackAudio } from "../engines/request-playback-audio"
+import type { TtsRequestQueue } from "../engines/tts-request-queue"
+import type { PlaybackSegmentDisplay } from "../features/playback-segments/playback-segment-display.svelte"
 import { ttsCapabilities } from "./capabilities.svelte"
 
 export type SpeakerTtsSynthInput = {
@@ -24,22 +23,17 @@ export type SpeakerTtsSynthInput = {
   text: string
   messageId: string | null
   signal: AbortSignal
-  onProgress?: TtsRequest["onProgress"]
+  requests: TtsRequestQueue
+  item: { id: string; display: PlaybackSegmentDisplay }
+  showProviderProgress: boolean
+  prepare: (
+    stream: ReadableStream<Uint8Array>,
+    attempt: AbortController,
+    meta: SegmentOpts,
+  ) => Promise<void>
 }
 
-export type SpeakerTtsSynthResult =
-  | {
-      ok: true
-      stream: ReadableStream<Uint8Array>
-      provider: TtsProvider
-      textHash: string
-      format: TtsProvider["format"]
-    }
-  | { ok: false; reason: "provider-unavailable" }
-
-export async function synthesizeSpeakerSegment(
-  input: SpeakerTtsSynthInput,
-): Promise<SpeakerTtsSynthResult> {
+export async function synthesizeSpeakerSegment(input: SpeakerTtsSynthInput): Promise<boolean> {
   const { provider, voiceId, modelId } = resolveTts(
     input.ttsProvider,
     input.voiceId,
@@ -47,17 +41,28 @@ export async function synthesizeSpeakerSegment(
     input.models,
   )
   if (!ttsCapabilities.isAvailable(input.ttsProvider)) {
-    return { ok: false, reason: "provider-unavailable" }
+    return false
   }
   const textHash = await cacheKeyFor(input.text, voiceId, modelId)
-  const stream = await provider.synthesize({
-    text: input.text,
-    voiceId,
-    modelId,
-    messageId: input.messageId,
-    signal: input.signal,
-    onProgress: input.onProgress,
-    directing: { pace: input.geminiPace, tone: input.geminiTone },
-  })
-  return { ok: true, stream, provider, textHash, format: provider.format }
+  await requestPlaybackAudio(
+    input.requests,
+    input.item,
+    provider,
+    {
+      text: input.text,
+      voiceId,
+      modelId,
+      messageId: input.messageId,
+      signal: input.signal,
+      directing: { pace: input.geminiPace, tone: input.geminiTone },
+    },
+    input.showProviderProgress,
+    (stream, attempt) =>
+      input.prepare(stream, attempt, {
+        messageId: input.messageId,
+        textHash,
+        format: provider.format,
+      }),
+  )
+  return true
 }

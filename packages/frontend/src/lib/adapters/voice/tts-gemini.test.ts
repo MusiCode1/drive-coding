@@ -1,7 +1,7 @@
 /**
  * tts-gemini.test.ts — Gemini TTS adapter (tts-model-choice).
  */
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { geminiTts } from "./tts-gemini"
 
 const generateContentStream = vi.fn()
@@ -32,6 +32,33 @@ function mockStream(chunks: Array<{ data?: string }>) {
 describe("geminiTts.synthesize", () => {
   beforeEach(() => {
     generateContentStream.mockReset()
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("retains Retry-After when the SDK rejects with only the body and status", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(null, {
+            status: 429,
+            headers: { "retry-after": "3" },
+          }),
+      ),
+    )
+    generateContentStream.mockImplementation(async ({ config }) => {
+      const response = await config.httpOptions.fetch("https://example.test")
+      throw Object.assign(new Error("rate limited"), { status: response.status })
+    })
+    await expect(geminiTts.synthesize({ text: "plain", voiceId: "Kore" })).rejects.toMatchObject({
+      reason: "rate-limited",
+      status: 429,
+      retryAfterMs: 3000,
+    })
+    expect(generateContentStream.mock.calls[0]?.[0].config.httpOptions.retryOptions.attempts).toBe(
+      1,
+    )
   })
 
   it("3.8 sends speechMetadata.style + verbatim text, no format override", async () => {

@@ -30,6 +30,7 @@ export interface AudioSink {
   cancel(segmentId: string): void
   clear(): void
   /** A3: משהה את הניגון הנוכחי. */
+  stopPlayback?(): void
   pause(): void
   /** A3: ממשיך ניגון אחרי pause. */
   resume(): void

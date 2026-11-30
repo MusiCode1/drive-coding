@@ -32,6 +32,10 @@ export type MessageKey =
   | "playbackSegments.status.cached"
   | "playbackSegments.status.failed"
   | "playbackSegments.status.cancelled"
+  | "playbackSegments.status.rate-limited"
+  | "playbackSegments.status.quota-exhausted"
+  | "playbackSegments.status.authorization"
+  | "playbackSegments.retryAt"
   // ─── connect ─── (slice 0)
   | "connect.title"
   | "connect.subtitle"

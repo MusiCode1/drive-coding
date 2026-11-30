@@ -46,7 +46,7 @@ $effect(() => {
       aria-controls={expanded ? panelId : undefined}
     >
       {#if summary}
-        <PlaybackSegmentStatus status={segmentStatus(summary)} />
+        <PlaybackSegmentStatus status={segmentStatus(summary)} retryAt={summary.display?.retryAt} />
       {:else}
         <ListIcon size={24} aria-hidden="true" />
       {/if}
@@ -64,7 +64,7 @@ $effect(() => {
           {#each items as item (item.segmentId)}
             {@const active = item.segmentId === activeId}
             <li aria-current={active ? "true" : undefined}>
-              <PlaybackSegmentStatus status={segmentStatus(item)} showLabel />
+              <PlaybackSegmentStatus status={segmentStatus(item)} retryAt={item.display?.retryAt} showLabel />
               <p dir="auto">{item.display?.text || t("playbackSegments.preparing")}</p>
               {#if active && playlist.transport !== "paused" && (item.display?.progress === undefined || item.display.progress === "complete" || item.display.progress === "cached")}
                 <span class="playing" title={t("playbackSegments.playing")}>

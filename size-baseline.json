@@ -746,10 +746,10 @@
       "codeLines": 82
     },
     "packages/frontend/src/lib/engines/audio-playlist.svelte.ts": {
-      "metric": 902,
-      "impurity": 9,
+      "metric": 846,
+      "impurity": 8,
       "class": "mixed",
-      "codeLines": 506
+      "codeLines": 491
     },
     "packages/frontend/src/lib/engines/config-change-socket.ts": {
       "metric": 76,
@@ -955,12 +955,6 @@
       "class": "scattered",
       "codeLines": 1049
     },
-    "packages/frontend/src/lib/view-models/bubble-player.svelte.ts": {
-      "metric": 280,
-      "impurity": 1,
-      "class": "mixed",
-      "codeLines": 173
-    },
     "packages/frontend/src/lib/view-models/capabilities.svelte.ts": {
       "metric": 51,
       "impurity": 1,
@@ -1010,10 +1004,10 @@
       "codeLines": 12
     },
     "packages/frontend/src/lib/view-models/speaker.svelte.ts": {
-      "metric": 749,
+      "metric": 709,
       "impurity": 4,
       "class": "mixed",
-      "codeLines": 476
+      "codeLines": 445
     },
     "packages/frontend/src/lib/view-models/theme.svelte.ts": {
       "metric": 49,

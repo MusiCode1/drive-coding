@@ -40,6 +40,7 @@ const MIN_CHARS = 20
 const MAX_CHARS = 200
 
 export class BubblePlayer implements SegmentOwner {
+  readonly schedulesTts = true
   playingBubbleId: string | null = $state(null)
 
   readonly #session: AgentSession
@@ -133,7 +134,7 @@ export class BubblePlayer implements SegmentOwner {
         this.stop()
         this.playingBubbleId = bubbleId
         this.#abortCtrl = new AbortController()
-        void this.#reserveAndPlay(bubbleId, text, this.#abortCtrl)
+        this.#reserveAndPlay(bubbleId, text, this.#abortCtrl)
       } else {
         // פלייליסט פעיל — קפוץ לבועה
         this.#playlist.jumpToBubble(bubbleId)
@@ -144,7 +145,7 @@ export class BubblePlayer implements SegmentOwner {
       this.stop()
       this.playingBubbleId = bubbleId
       this.#abortCtrl = new AbortController()
-      void this.#reserveAndPlay(bubbleId, text, this.#abortCtrl)
+      this.#reserveAndPlay(bubbleId, text, this.#abortCtrl)
     }
   }
 
@@ -153,7 +154,7 @@ export class BubblePlayer implements SegmentOwner {
    * split → reserve → prepareSegment → markReady לכל משפט → jumpToBubble.
    * §9 Q2 נעול: prev/jump תמיד re-fetch (cancel מוחק sink) — כאן כל הסגמנטים חדשים.
    */
-  async #reserveAndPlay(bubbleId: string, text: string, abortCtrl: AbortController): Promise<void> {
+  #reserveAndPlay(bubbleId: string, text: string, abortCtrl: AbortController): void {
     // ─── slice tts-speakable-text ───
     // ⚠️ **מסלול נפרד מה-Speaker, וצריך את הצמצום בעצמו.** ‏BubblePlayer
     // מקריא בועה **קיימת**, ולכן הוא לא עובר דרך החוצץ הזורם — ובלי השורה
@@ -209,10 +210,11 @@ export class BubblePlayer implements SegmentOwner {
     const segments = parts.map((part) => ({
       id: safeUUID(),
       display: new PlaybackSegmentDisplay(part),
+      generation: 0,
     }))
     for (const segment of segments) {
       this.#refetchBySegment.set(segment.id, () => {
-        void fetchBubblePlaybackSegment(segment, new AbortController(), deps)
+        void fetchBubblePlaybackSegment(segment, abortCtrl, deps)
       })
       this.#playlist.reserve(
         segment.id,
@@ -223,32 +225,8 @@ export class BubblePlayer implements SegmentOwner {
       )
     }
 
-    const fetchPromises = segments.map((segment) =>
-      fetchBubblePlaybackSegment(segment, abortCtrl, deps),
-    )
-
-    // ⚠️ **הקפיצה אחרי שיגור ה-fetches, לא לפניו.**
-    //
-    // 🔴 `#navigate` מסמן את פריט-היעד `needsRefetch = true` כשהוא אינו
-    // שלם — וכשהקפיצה קדמה ל-fetch, הפריט **תמיד** לא היה שלם. אז
-    // `#playLoop` קרא `owner.refetch()`, והמשפט הראשון סונתז **פעמיים
-    // במקביל**; ה-`prepareSegment` השני פירק את הראשון — כלומר חתך את
-    // המשפט באמצע מילה. אומת ב-probe של ה-review.
-    this.#playlist.jumpToBubble(bubbleId)
-
-    await Promise.allSettled(fetchPromises)
-    // ⚠️ **אין כאן איפוס של `playingBubbleId`.**
-    //
-    // ‏`fetchPromises` הן `prepareSegment` + `markReady` — כלומר **סינתזה**,
-    // לא השמעה. האיפוס כאן כיבה את חיווי-הניגון וגם את מסלול
-    // "לחיצה-שנייה-עוצרת" **באמצע** ההשמעה, כי הפלייליסט רק אז מתחיל.
-    // מי שמסיים באמת הוא הפלייליסט; האיפוס נשאר ל-`stop()` ולניווט.
-    // ⚠️ **מנקים רק את שלנו.** גרסה קודמת קראה `#pruneRefetch(segmentIds)`
-    // שמחקה כל מפתח שאינו ברשימה **שלנו** — כולל thunks שהפעלה **חדשה**
-    // יותר כבר רשמה. השמעה A ואז B: הפרונינג המאוחר של A מחק את אלה של B,
-    // ואז `refetch` על B הפך ל-no-op שקט → המתנה של 20 שניות → `skipped`.
-    // אומת ב-code review.
-    for (const { id } of segments) this.#refetchBySegment.delete(id)
+    // A new playback begins with a fresh playlist at the first segment.
+    for (const segment of segments) this.refetch(segment.id)
   }
 
   /** עוצר כל ניגון פעיל. */
@@ -262,6 +240,7 @@ export class BubblePlayer implements SegmentOwner {
 
   stop(): void {
     this.#playlist.stop()
+    this.#refetchBySegment.clear()
     if (this.#abortCtrl) {
       this.#abortCtrl.abort()
       this.#abortCtrl = null

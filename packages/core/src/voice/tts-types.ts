@@ -14,7 +14,16 @@ export interface SpeechDirecting {
   tone?: SpeechTone
 }
 
-export type TtsRequestProgress = "sent" | "receiving" | "complete" | "cached" | "failed" | "cancelled"
+export type TtsRequestProgress =
+  | "sent"
+  | "receiving"
+  | "complete"
+  | "cached"
+  | "failed"
+  | "cancelled"
+  | "rate-limited"
+  | "quota-exhausted"
+  | "authorization"
 
 export interface TtsRequest {
   text: string

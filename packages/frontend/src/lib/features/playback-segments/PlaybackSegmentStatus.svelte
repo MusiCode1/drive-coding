@@ -9,7 +9,11 @@ import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert"
 import { getI18n } from "$lib/context"
 import type { PlaybackSegmentStatus } from "./playback-segment-status"
 
-let { status, showLabel = false }: { status: PlaybackSegmentStatus; showLabel?: boolean } = $props()
+let {
+  status,
+  retryAt,
+  showLabel = false,
+}: { status: PlaybackSegmentStatus; retryAt?: number; showLabel?: boolean } = $props()
 const t = getI18n().t
 const icons = {
   queued: ClockIcon,
@@ -19,14 +23,22 @@ const icons = {
   cached: DatabaseIcon,
   failed: TriangleAlertIcon,
   cancelled: SlashIcon,
+  "rate-limited": ClockIcon,
+  "quota-exhausted": TriangleAlertIcon,
+  authorization: TriangleAlertIcon,
 }
 const Icon = $derived(icons[status])
 const label = $derived(t(`playbackSegments.status.${status}`))
+const retryText = $derived(
+  retryAt === undefined
+    ? ""
+    : ` · ${t("playbackSegments.retryAt")} ${new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(retryAt)}`,
+)
 </script>
 
-<span class:row-status={showLabel} title={label}>
+<span class:row-status={showLabel} title={label + retryText}>
   <Icon size={24} strokeWidth={2.4} aria-hidden="true" />
-  <span class={showLabel ? "status-label" : "sr-only"}>{label}</span>
+  <span class={showLabel ? "status-label" : "sr-only"}>{label}{retryText}</span>
 </span>
 
 <style>

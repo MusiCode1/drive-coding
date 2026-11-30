@@ -1,3 +1,4 @@
+import type { AudioPlaylist } from "$lib/engines/audio-playlist.svelte"
 /**
  * speaker-job-enqueue.ts — create pending TTS jobs + enqueue observability ring.
  *
@@ -5,8 +6,8 @@
  */
 
 import type { OrderKey } from "@drive-coding/core/voice/tts-queue"
-import { safeUUID } from "$lib/util/uuid"
 import { PlaybackSegmentDisplay } from "$lib/features/playback-segments/playback-segment-display.svelte"
+import { safeUUID } from "$lib/util/uuid"
 
 export type TtsJobStatus = "pending" | "fetching" | "ready" | "error" | "stale"
 
@@ -85,5 +86,28 @@ export function recordEnqueueObservability(
   if (bubbleId !== undefined) {
     recentSources.push(bubbleId)
     if (recentSources.length > 8) recentSources.shift()
+  }
+}
+
+export function invalidateSpeakerJob(job: TtsJob): boolean {
+  const pending = job.status === "pending"
+  if (pending || job.status === "fetching" || job.status === "ready") {
+    job.status = "stale"
+    job.abort.abort()
+  }
+  return pending
+}
+
+export function finishSpeakerFetch(player: AudioPlaylist, id: string, outcome: FetchOutcome): void {
+  switch (outcome.kind) {
+    case "ready":
+      player.markReady(id)
+      break
+    case "abandoned":
+      player.markAbandoned(id)
+      break
+    case "error":
+      player.markError(id)
+      break
   }
 }

@@ -4,19 +4,22 @@ import type { TtsRequestProgress } from "@drive-coding/core/voice/tts-types"
 export class PlaybackSegmentDisplay {
   text = $state("")
   progress = $state<TtsRequestProgress | "queued" | undefined>("queued")
+  retryAt = $state<number>()
   #attempt = 0
 
   constructor(text: string) {
     this.text = text
   }
 
-  begin(text: string, trackRequest: boolean): ((progress: TtsRequestProgress) => void) | undefined {
+  begin(text: string): (progress: TtsRequestProgress | "queued", retryAt?: number) => void {
     this.text = text
     const attempt = ++this.#attempt
-    this.progress = trackRequest ? "queued" : undefined
-    if (!trackRequest) return undefined
-    return (progress) => {
-      if (attempt === this.#attempt) this.progress = progress
+    this.progress = "queued"
+    this.retryAt = undefined
+    return (progress, retryAt) => {
+      if (attempt !== this.#attempt) return
+      this.progress = progress
+      this.retryAt = retryAt
     }
   }
 }
