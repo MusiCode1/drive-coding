@@ -213,9 +213,12 @@ describe("GET /api/agents/:id/events", () => {
   it.each(["socket", "signal"] as const)("remembers a %s disconnect during host open", async (source) => {
     const host = makeMockHost(makeMockState())
     const broadcaster = makeMockBroadcaster()
-    const opening = Promise.withResolvers<HostResult>()
+    let finishOpen!: (result: HostResult) => void
+    const opening = new Promise<HostResult>((resolve) => {
+      finishOpen = resolve
+    })
     const registry = makeMockRegistry({ host, broadcaster })
-    vi.mocked(registry.getOrCreateHost).mockReturnValueOnce(opening.promise)
+    vi.mocked(registry.getOrCreateHost).mockReturnValueOnce(opening)
     const connections = makeMockConnectionRegistry()
     const app = new Hono()
     registerEventsRoute(app, registry, connections)
@@ -231,7 +234,7 @@ describe("GET /api/agents/:id/events", () => {
     await vi.waitFor(() => expect(registry.getOrCreateHost).toHaveBeenCalledOnce())
     if (source === "socket") socket.emit("close")
     else request.abort()
-    opening.resolve({ ok: true, entry: { host, broadcaster } })
+    finishOpen({ ok: true, entry: { host, broadcaster } })
     expect((await response).status).toBe(204)
     expect(broadcaster.subscribe).not.toHaveBeenCalled()
     expect(connections.attachViewer).not.toHaveBeenCalled()
