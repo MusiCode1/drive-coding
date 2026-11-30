@@ -1,0 +1,16 @@
+{
+  "name": "@drive-coding/android",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "apk:debug": "node scripts/build-probe.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.3.7",
+    "@capacitor/core": "8.3.7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.3.7",
+    "typescript": "^5.7.0"
+  }
+}

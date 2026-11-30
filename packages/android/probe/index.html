@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'">
+  <title>drive-coding Mic Probe</title>
+  <style>
+    body { margin: 0 auto; max-width: 34rem; padding: 2rem 1rem; color: #17212b; font: 16px system-ui, sans-serif; }
+    button { display: block; min-height: 3rem; padding: .5rem 1rem; margin: .75rem 0; font: inherit; }
+    pre { overflow-wrap: anywhere; white-space: pre-wrap; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <h1>Microphone background probe</h1>
+  <p>Start a call, switch apps, then speak. Audio stays on this device. The receiver reports signal levels without playing or saving the audio.</p>
+  <button id="without-service">Start without the service</button>
+  <button id="with-service">Start with the service</button>
+  <button id="stop" disabled>Stop probe</button>
+  <output id="status">Ready</output>
+  <pre id="measurements"></pre>
+  <audio id="receiver" muted autoplay playsinline></audio>
+  <script type="module" src="./probe.js"></script>
+</body>
+</html>
