@@ -53,6 +53,10 @@ bun run hooks:install # one-time: enables the i18n pre-commit hook
 Start with [`AGENTS.md`](AGENTS.md) — conventions, running locally, and the
 git worktree workflow.
 
+The [session lifecycle guide](docs/agents/20-session-lifecycle.md#agent-session-and-viewer)
+explains how agents, ACP sessions, adapter connections, and viewers fit together.
+Agents can read the same guide through `docs_get` with ID `session-lifecycle`.
+
 > **On the deeper design docs:** the architecture notes, the roadmap and the
 > per-slice decision log live in a separate private repository, so paths of the
 > form `docs-for-llm/…` referenced from `AGENTS.md` are **not** part of this

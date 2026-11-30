@@ -1,11 +1,12 @@
 ---
 id: session-lifecycle
 title: Session lifecycle — open, send, close
-summary: How to open an agent, send and cancel turns, close the agent, and keep viewers alive.
+summary: How agents, ACP sessions, and viewers relate, and how to open, prompt, and close an agent.
 read_when:
   - You need to spawn an agent and get its id
   - A turn is running and you must decide between waiting and forcing
   - You are about to leave an agent open and want to understand viewer lifetimes
+  - You need to distinguish an agent ID, an ACP session ID, and a viewer ID
 tags: [session, ownership, turnstate]
 surface: [http, mcp]
 stability: stable
@@ -34,14 +35,44 @@ mcp_tools:
   - agent_field_set
   - session_field_delete
   - agent_field_delete
-docs_version: 1.17.2
-updated: 2026-11-26
+docs_version: 1.18.1
+updated: 2026-11-30
 ---
 
 # Session lifecycle
 
 **You open it, you close it.** Whoever creates an agent is responsible for closing it
 when work finishes — including when a turn is already running.
+
+## Agent, session, and viewer
+
+```text
+Agent kind (for example, codex)
+└─ ACP adapter instance
+   └─ ACP connection
+      └─ Drive-coding agent
+         ├─ Active ACP session
+         ├─ Viewer (for example, a browser tab)
+         └─ Viewer (for example, another tab)
+```
+
+| Layer | Identity and responsibility |
+|---|---|
+| **Agent kind** | A catalog entry that selects which implementation to open. The public APIs use `cliKind`, and the legacy MCP open tool takes `cli`. |
+| **ACP adapter instance** | The running adapter that provides ACP sessions. |
+| **ACP connection** | The backend's protocol channel to an adapter. ACP transports that assign a connection ID use it for this channel. |
+| **Drive-coding agent** | A managed record with its own UUID, lifecycle, and active session. Pass its `agentId` to agent operations. Agent list items use `id`. |
+| **ACP session** | The conversation identified by `sessionId` in ACP. On the agent record, `acpSessionId` refers to its active conversation. Loading another conversation can change this association while the agent UUID stays the same. |
+| **Viewer** | One client subscription to an agent, with its own stream and lifetime. Each viewer has an independent identity, even when several viewers display the same conversation. |
+
+The shared-runtime design uses `runtimeGroupId` at the adapter-instance
+level. In that design, several managed agents can share one ACP connection.
+Each agent has its own active session association and viewer registrations.
+
+Use the agent UUID to prompt or close a managed agent. Use the ACP session ID
+for conversation operations such as loading history. Releasing a viewer ends
+its stream and leaves the agent available. See [transports](97-transports.md)
+for the viewer identity fields used by HTTP, SSE, and WebSocket.
 
 ## Typical MCP workflow
 
