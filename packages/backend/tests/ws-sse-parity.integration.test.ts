@@ -51,6 +51,7 @@ const toolOutputRules = {
 } satisfies ToolOutputRules
 
 vi.mock("../src/acp/open-connection.js", () => ({
+  selectProviderRoute: () => "spawn",
   openProviderConnection: async () => ({
     wire: { onLine: () => () => {}, write: () => true },
     capabilities: {},

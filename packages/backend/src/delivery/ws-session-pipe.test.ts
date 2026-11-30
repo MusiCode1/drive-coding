@@ -22,6 +22,7 @@ import { createSessionWsHandler } from "./ws-session-pipe.js"
 const { failSnapshot } = vi.hoisted(() => ({ failSnapshot: vi.fn() }))
 
 vi.mock("../acp/open-connection.js", () => ({
+  selectProviderRoute: () => "spawn",
   openProviderConnection: vi.fn(async () => ({
     capabilities: {},
     onFrame: () => () => {},

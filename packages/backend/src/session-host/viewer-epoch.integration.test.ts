@@ -18,6 +18,7 @@ import { createAgentSessionRegistry } from "./registry.js"
 import type { ExtendedSessionHost } from "./session-host.js"
 
 vi.mock("../acp/open-connection.js", () => ({
+  selectProviderRoute: () => "spawn",
   openProviderConnection: vi.fn(async () => ({
     capabilities: {},
     wire: { onLine: () => () => {}, write: () => true },
