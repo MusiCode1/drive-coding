@@ -72,7 +72,9 @@ final class ProductPage {
                 }
             );
             activity.setContentView(web);
-            web.loadUrl(BuildConfig.APP_ORIGIN + "/");
+            String url = BuildConfig.APP_ORIGIN + "/";
+            navigation.expectMainFrame(url);
+            web.loadUrl(url);
             return true;
         } catch (RuntimeException error) {
             return false;
@@ -193,15 +195,21 @@ final class ProductPage {
         if (audio != null) audio.onBackground();
     }
 
-    boolean canGoBack() {
-        if (closing || web == null || !web.canGoBack()) return false;
+    private String previousAllowedUrl() {
+        if (closing || web == null || !web.canGoBack()) return null;
         var history = web.copyBackForwardList();
         var previous = history.getItemAtIndex(history.getCurrentIndex() - 1);
-        return previous != null && canLoad(previous.getUrl());
+        return previous != null && navigation.canLoad(previous.getUrl()) ? previous.getUrl() : null;
+    }
+
+    boolean canGoBack() {
+        return previousAllowedUrl() != null;
     }
 
     boolean goBack() {
-        if (!canGoBack()) return false;
+        String url = previousAllowedUrl();
+        if (url == null) return false;
+        if (!NavigationPolicy.isFragmentNavigation(web.getUrl(), url)) beginMainNavigation(url);
         web.goBack();
         return true;
     }
@@ -217,9 +225,9 @@ final class ProductPage {
         }
     }
 
-    private boolean canLoad(String url) {
-        var target = navigation.classify(url);
-        return target == NavigationPolicy.Destination.APP || target == NavigationPolicy.Destination.ACCESS;
+    private void beginMainNavigation(String url) {
+        navigation.expectMainFrame(url);
+        invalidateAudioDocument();
     }
 
     private void showErrorSoon(int message) {
@@ -235,8 +243,8 @@ final class ProductPage {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             if (closing || view != web || !request.isForMainFrame()) return true;
             String url = request.getUrl().toString();
-            if (canLoad(url)) {
-                if (!NavigationPolicy.isFragmentNavigation(view.getUrl(), url)) invalidateAudioDocument();
+            if (navigation.canLoad(url)) {
+                if (!NavigationPolicy.isFragmentNavigation(view.getUrl(), url)) beginMainNavigation(url);
                 return false;
             }
             if (request.hasGesture() && !request.isRedirect()
@@ -251,9 +259,10 @@ final class ProductPage {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             if (closing || view != web) return;
+            navigation.observeMainFrameStart(url);
             invalidateAudioDocument();
             // The navigation override callback does not see all top-level POSTs.
-            if (!canLoad(url)) {
+            if (!navigation.canLoad(url)) {
                 view.stopLoading();
                 showErrorSoon(R.string.untrusted_page);
             }
@@ -262,7 +271,7 @@ final class ProductPage {
         @Override
         public void onPageCommitVisible(WebView view, String url) {
             if (closing || view != web) return;
-            if (!canLoad(url)) {
+            if (!navigation.canLoad(url)) {
                 view.stopLoading();
                 showErrorSoon(R.string.untrusted_page);
                 return;
@@ -272,13 +281,24 @@ final class ProductPage {
         }
 
         @Override
+        public void onPageFinished(WebView view, String url) {
+            if (!closing && view == web && navigation.finishMainFrame(url)) {
+                showErrorSoon(R.string.secure_connection_failed);
+            }
+        }
+
+        @Override
         public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
             activity.onHistoryChanged(ProductPage.this);
         }
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) showErrorSoon(R.string.load_failed);
+            if (closing || view != web || !request.isForMainFrame()) return;
+            String url = request.getUrl().toString();
+            boolean tlsFailure = error.getErrorCode() == ERROR_FAILED_SSL_HANDSHAKE
+                || navigation.hasPendingCertificateFailure(url);
+            showErrorSoon(tlsFailure ? R.string.secure_connection_failed : R.string.load_failed);
         }
 
         @Override
@@ -290,6 +310,11 @@ final class ProductPage {
         @Override
         public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
             handler.cancel();
+            // This callback has no frame flag. If a previous document could request this URL,
+            // wait for a main-frame failure or finish without a commit before replacing the UI.
+            if (!closing && view == web && error != null && navigation.noteCertificateFailure(error.getUrl())) {
+                showErrorSoon(R.string.secure_connection_failed);
+            }
         }
 
         @Override

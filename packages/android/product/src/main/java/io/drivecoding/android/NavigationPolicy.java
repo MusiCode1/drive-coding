@@ -18,6 +18,9 @@ final class NavigationPolicy {
     private final Origin access;
     private long revision;
     private boolean committedApp;
+    private boolean hasCommittedMainFrame;
+    private String pendingMainResource;
+    private boolean pendingCertificateFailure;
 
     NavigationPolicy(String appUrl, String accessUrl) {
         app = origin(URI.create(appUrl));
@@ -58,12 +61,60 @@ final class NavigationPolicy {
         }
     }
 
+    boolean canLoad(String url) {
+        Destination target = classify(url);
+        return target == Destination.APP || target == Destination.ACCESS;
+    }
+
+    void expectMainFrame(String url) {
+        pendingMainResource = canLoad(url) ? withoutFragment(url) : null;
+        pendingCertificateFailure = false;
+    }
+
+    void observeMainFrameStart(String url) {
+        if (!matchesPendingMainFrame(url)) expectMainFrame(url);
+    }
+
+    private boolean matchesPendingMainFrame(String url) {
+        return pendingMainResource != null && url != null && pendingMainResource.equals(withoutFragment(url));
+    }
+
+    boolean noteCertificateFailure(String url) {
+        if (!matchesPendingMainFrame(url)) return false;
+        pendingCertificateFailure = true;
+        // Before the first commit there is no previous page that can request the same URL.
+        return !hasCommittedMainFrame;
+    }
+
+    boolean hasPendingCertificateFailure(String url) {
+        return pendingCertificateFailure && matchesPendingMainFrame(url);
+    }
+
+    boolean finishMainFrame(String url) {
+        if (!matchesPendingMainFrame(url)) return false;
+        boolean failedCertificate = pendingCertificateFailure;
+        clearPendingMainFrame();
+        return failedCertificate;
+    }
+
+    private void clearPendingMainFrame() {
+        pendingMainResource = null;
+        pendingCertificateFailure = false;
+    }
+
+    private static String withoutFragment(String url) {
+        int fragment = url.indexOf('#');
+        return fragment < 0 ? url : url.substring(0, fragment);
+    }
+
     void invalidateDocument() {
         revision++;
         committedApp = false;
     }
 
     void commitMainFrame(String url) {
+        clearPendingMainFrame();
+        hasCommittedMainFrame = true;
         revision++;
         committedApp = classify(url) == Destination.APP;
     }
@@ -84,9 +135,7 @@ final class NavigationPolicy {
     static boolean isFragmentNavigation(String current, String target) {
         int fragment = target.indexOf('#');
         if (current == null || current.equals(target) || fragment < 0) return false;
-        int currentFragment = current.indexOf('#');
-        String currentBase = currentFragment < 0 ? current : current.substring(0, currentFragment);
-        return currentBase.equals(target.substring(0, fragment));
+        return withoutFragment(current).equals(target.substring(0, fragment));
     }
 
     private static boolean isAccessPath(String path) {

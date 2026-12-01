@@ -5,12 +5,50 @@ final class ProductPolicyTest {
 
     public static void main(String[] args) {
         exactOrigins();
+        certificateFailureTracksMainResource();
         audioProfileIsScopedToCurrentDocument();
         captureIsSingleUseAndScoped();
         staleCaptureCannotConsumeReplacementGrant();
         cachedWebViewPermissionAllowsStart();
         permissionResultsStayWithTheOriginalRequest();
         System.out.println("Product Java policy: " + assertions + " assertions passed.");
+    }
+
+    private static void certificateFailureTracksMainResource() {
+        String origin = "https://app.example.test";
+        String app = origin + "/chat?probe=1";
+        String access = "https://access.example.test/cdn-cgi/access/login/fixture";
+        var policy = new NavigationPolicy(origin, "https://access.example.test");
+        policy.expectMainFrame(app + "#message");
+        check(!policy.noteCertificateFailure(app.replace("probe=1", "probe=2")));
+        check(!policy.noteCertificateFailure(origin + "/assets/app.js"));
+        check(!policy.noteCertificateFailure("https://app.example.test:444/chat?probe=1"));
+        check(policy.noteCertificateFailure(app));
+        policy.expectMainFrame(access);
+        check(!policy.hasPendingCertificateFailure(app));
+        check(!policy.noteCertificateFailure(app));
+        check(policy.noteCertificateFailure(access));
+
+        policy.commitMainFrame(access);
+        check(!policy.noteCertificateFailure(access));
+        policy.expectMainFrame(app);
+        check(!policy.noteCertificateFailure(app)); // Previous document may also request this URL.
+        policy.observeMainFrameStart(app);
+        check(policy.hasPendingCertificateFailure(app));
+        check(!policy.finishMainFrame(access));
+        policy.commitMainFrame(app);
+        check(!policy.finishMainFrame(app));
+        check(!policy.hasPendingCertificateFailure(app));
+
+        policy.expectMainFrame(app);
+        check(!policy.noteCertificateFailure(app));
+        check(policy.finishMainFrame(app));
+        check(!policy.finishMainFrame(app));
+
+        String external = "https://unrelated.example.test/";
+        policy.expectMainFrame(external);
+        check(!policy.noteCertificateFailure(external));
+        check(!policy.noteCertificateFailure(null));
     }
 
     private static void exactOrigins() {
