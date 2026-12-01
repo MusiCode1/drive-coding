@@ -40,7 +40,8 @@ export async function registerFrontend(app: Hono, feStaticDir?: string): Promise
     if (c.res.status !== 200) return
     c.header("Content-Length", undefined)
     c.header("ETag", undefined)
-    const body = c.req.method === "HEAD" ? "" : await c.res.text()
+    // Hono may reuse the current body when updating finalized response headers.
+    const body = c.req.method === "HEAD" ? "" : await c.res.clone().text()
     if (c.req.method !== "HEAD") {
       const protectedBody = body.replace(/<head\b[^>]*>/i, (head) => `${head}${ANDROID_DOCUMENT}`)
       const { headers, status, statusText } = c.res
