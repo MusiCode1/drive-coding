@@ -6,15 +6,15 @@
  */
 
 import { createSpeechGate } from "@drive-coding/core/voice/live-speech-gate"
-import * as ort from "onnxruntime-web"
+import * as ort from "onnxruntime-web/wasm"
 import { frameRms, liveNoteMic, liveSetFailOpen, liveSetVadLoaded } from "../util/live-log"
 import { VAD_THRESHOLD } from "./wake-word/types.js"
 import { createVadState, runVadStep } from "./wake-word/vad.js"
-import { ONNX_MODEL_BASE_URL, ONNX_WASM_BASE_URL } from "./onnx-assets.js"
+import { ONNX_MODEL_BASE_URL, ONNX_WASM_PATHS } from "./onnx-assets.js"
 
 // single-thread mode — mirrors wake-word-engine.ts (COOP/COEP not set)
 ort.env.wasm.numThreads = 1
-ort.env.wasm.wasmPaths = ONNX_WASM_BASE_URL
+ort.env.wasm.wasmPaths = ONNX_WASM_PATHS
 
 const DEFAULT_PREFIX_FRAMES = 6
 /**

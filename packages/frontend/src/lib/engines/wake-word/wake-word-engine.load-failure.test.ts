@@ -6,7 +6,7 @@
 
 import { describe, expect, it, vi } from "vitest"
 
-vi.mock("onnxruntime-web", () => ({
+vi.mock("onnxruntime-web/wasm", () => ({
   env: { wasm: { numThreads: 1, wasmPaths: "" } },
   InferenceSession: {
     create: vi.fn(async () => ({ run: vi.fn() })),
@@ -18,7 +18,7 @@ import { WakeWordEngine } from "./wake-word-engine.js"
 
 describe("WakeWordEngine load failure", () => {
   it("fail-open does not throw when InferenceSession.create rejects", async () => {
-    const { InferenceSession } = await import("onnxruntime-web")
+    const { InferenceSession } = await import("onnxruntime-web/wasm")
     vi.mocked(InferenceSession.create).mockRejectedValueOnce(new Error("network"))
 
     const engine = new WakeWordEngine({

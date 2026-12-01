@@ -8,8 +8,8 @@
  * אין $state כאן — זה engine, לא VM.
  */
 
-import * as ort from "onnxruntime-web"
-import { ONNX_WASM_BASE_URL } from "../onnx-assets.js"
+import * as ort from "onnxruntime-web/wasm"
+import { ONNX_WASM_PATHS } from "../onnx-assets.js"
 import { openPcmCapture, type PcmCapture } from "../pcm-capture.js"
 import { computeRms, FRAME_SIZE, SAMPLE_RATE } from "./audio-math.js"
 import { createScorePipeline } from "./pipeline.js"
@@ -19,9 +19,7 @@ import { createVadState, runVadStep } from "./vad.js"
 
 // single-thread mode — עוקף COOP/COEP שאינן מוגדרות (לקח מה-POC)
 ort.env.wasm.numThreads = 1
-// wasm files: CDN — זהה לגישת ה-POC (ort.wasm.min.js = onnxruntime-web 1.22.0 bundle)
-// ⚠️ הOracle env לא אידאלי (Vite wasm MIME), CDN הוא הפתרון הסביר לbuild קיים.
-ort.env.wasm.wasmPaths = ONNX_WASM_BASE_URL
+ort.env.wasm.wasmPaths = ONNX_WASM_PATHS
 
 // ─── Tiny event emitter ───────────────────────────────────────────────────────
 
@@ -46,7 +44,12 @@ function createEmitter<Events extends Record<string, unknown>>() {
   }
 }
 
-type MicAttempt = { controller: AbortController; capture?: PcmCapture }
+type MicAttempt = {
+  controller: AbortController
+  pipeline: ReturnType<typeof createScorePipeline>
+  vadState: ReturnType<typeof createVadState>
+  capture?: PcmCapture
+}
 
 // ─── WakeWordEngine ───────────────────────────────────────────────────────────
 
@@ -62,10 +65,7 @@ export class WakeWordEngine {
     vad: ort.InferenceSession
     classifiers: Record<string, ort.InferenceSession>
   } | null = null
-  private pipeline: ReturnType<typeof createScorePipeline> | null = null
-  private vadState: ReturnType<typeof createVadState> | null = null
   private mic: MicAttempt | null = null
-  private loaded = false
   #loadFailed = false
 
   /** true when load() failed. Mirrors LiveVad.loadFailed. */
@@ -110,7 +110,7 @@ export class WakeWordEngine {
   }
 
   async load(): Promise<void> {
-    if (this.loaded) return
+    if (this.models) return
     try {
       const base = this.config.baseAssetUrl.replace(/\/+$/, "")
       const opts = { executionProviders: ["wasm"] as const }
@@ -130,14 +130,6 @@ export class WakeWordEngine {
       }
 
       this.models = { melspec, embedding, vad, classifiers }
-      this.pipeline = createScorePipeline({
-        melModel: melspec,
-        embModel: embedding,
-        classifiers,
-        ortRef: ort,
-      })
-      this.vadState = createVadState(ort)
-      this.loaded = true
       this.emitter.emit("ready", undefined as never)
     } catch (err) {
       this.#loadFailed = true
@@ -146,29 +138,37 @@ export class WakeWordEngine {
   }
 
   async start(deviceId?: string | null): Promise<void> {
-    if (!this.loaded) throw new Error("call load() before start()")
+    if (!this.models) throw new Error("call load() before start()")
     if (this.mic) return
     this.resetRuntime()
-    const attempt: MicAttempt = { controller: new AbortController() }
+    const { melspec, embedding, classifiers } = this.models
+    const attempt: MicAttempt = {
+      controller: new AbortController(),
+      pipeline: createScorePipeline({ melModel: melspec, embModel: embedding, classifiers, ortRef: ort }),
+      vadState: createVadState(ort),
+    }
+    const { signal } = attempt.controller
     this.mic = attempt
     try {
       attempt.capture = await openPcmCapture({
         deviceId,
         sampleRate: SAMPLE_RATE,
         frameSize: FRAME_SIZE,
-        signal: attempt.controller.signal,
+        signal,
         gain: this.config.gain,
         onFrame: (frame) => {
           this.queue = this.queue
             .then(() => {
-              if (!attempt.controller.signal.aborted) return this.onFrame(frame)
+              if (!signal.aborted) return this.onFrame(frame, attempt)
             })
-            .catch((error: unknown) =>
-              this.emitter.emit("error", error instanceof Error ? error : new Error(String(error))),
-            )
+            .catch((error: unknown) => {
+              if (!signal.aborted) {
+                this.emitter.emit("error", error instanceof Error ? error : new Error(String(error)))
+              }
+            })
         },
       })
-      attempt.controller.signal.throwIfAborted()
+      signal.throwIfAborted()
     } catch (error) {
       if (this.mic === attempt) this.mic = null
       throw error
@@ -192,12 +192,11 @@ export class WakeWordEngine {
     this.hangover = 0
     this.vadStartFrame = null
     this.cooling = false
-    this.pipeline?.reset()
-    if (this.loaded) this.vadState = createVadState(ort)
   }
 
-  private async onFrame(frame: Float32Array): Promise<void> {
-    if (!this.models || !this.pipeline || !this.vadState) return
+  private async onFrame(frame: Float32Array, attempt: MicAttempt): Promise<void> {
+    if (!this.models) return
+    const { signal } = attempt.controller
     this.frameIdx++
 
     // (0) raw frame — לmrecord/capture
@@ -207,7 +206,8 @@ export class WakeWordEngine {
     this.emitter.emit("level", computeRms(frame))
 
     // (2) VAD
-    const prob = await runVadStep(this.models.vad, frame, this.vadState, ort)
+    const prob = await runVadStep(this.models.vad, frame, attempt.vadState, ort)
+    if (signal.aborted) return
     const speaking = prob > this.config.vadThreshold
     if (speaking) {
       if (!this.isSpeech) {
@@ -226,7 +226,8 @@ export class WakeWordEngine {
     }
 
     // (3) scores → detect (gated by VAD + cooldown)
-    const scores = await this.pipeline.push(frame)
+    const scores = await attempt.pipeline.push(frame)
+    if (signal.aborted) return
     if (scores) {
       this.emitter.emit("score", { scores })
       for (const name in scores) {
@@ -236,7 +237,7 @@ export class WakeWordEngine {
           const since = this.vadStartFrame != null ? this.frameIdx - this.vadStartFrame : null
           this.emitter.emit("detect", { keyword: name, score, sinceVadStart: since })
           setTimeout(() => {
-            this.cooling = false
+            if (!signal.aborted) this.cooling = false
           }, this.config.cooldownMs)
         }
       }

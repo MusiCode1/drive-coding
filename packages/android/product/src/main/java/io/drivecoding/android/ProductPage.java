@@ -34,9 +34,10 @@ final class ProductPage {
     private final ProductActivity activity;
     private final NavigationPolicy navigation = new NavigationPolicy(BuildConfig.APP_ORIGIN, BuildConfig.ACCESS_ORIGIN);
     private final Handler timer = new Handler(Looper.getMainLooper());
+    private record PendingCapture(PermissionRequest request, CapturePermit.Grant grant) {}
     private WebView web;
     private AudioBridge audio;
-    private PermissionRequest pendingCapture;
+    private PendingCapture pendingCapture;
     private boolean closing;
 
     ProductPage(ProductActivity activity) {
@@ -56,6 +57,7 @@ final class ProductPage {
                     if (!closing && view == web && navigation.acceptsAudioMessage(
                         view.getUrl(), mainFrame, source.toString())) {
                         audio.onMessage(message, reply);
+                        discardRevokedCapture(audio.captureGrant());
                     }
                 }
             );
@@ -91,28 +93,30 @@ final class ProductPage {
 
             @Override
             public void onPermissionRequestCanceled(PermissionRequest request) {
-                if (pendingCapture == request) pendingCapture = null;
+                if (pendingCapture != null && pendingCapture.request() == request) pendingCapture = null;
             }
         });
     }
 
     private void requestCapture(PermissionRequest request) {
         String[] resources = request.getResources();
-        if (closing || pendingCapture != null || !navigation.isAppOrigin(request.getOrigin().toString())
+        if (closing || !navigation.isAppOrigin(request.getOrigin().toString())
             || resources.length != 1 || !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])) {
             request.deny();
             return;
         }
         var grant = audio.captureGrant();
-        if (grant == null) {
+        discardRevokedCapture(grant);
+        if (grant == null || pendingCapture != null) {
             request.deny();
             return;
         }
         // PermissionRequest exposes origin and resources only. Check the current top-level
         // document again before committing this grant. The served CSP isolates subframes.
-        pendingCapture = request;
+        var capture = new PendingCapture(request, grant);
+        pendingCapture = capture;
         verifyAudioDocument(verified -> {
-            if (pendingCapture != request) return;
+            if (pendingCapture != capture) return;
             pendingCapture = null;
             if (verified && audio.consumeCaptureGrant(grant)) {
                 request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
@@ -120,6 +124,10 @@ final class ProductPage {
                 request.deny();
             }
         });
+    }
+
+    private void discardRevokedCapture(CapturePermit.Grant currentGrant) {
+        if (pendingCapture != null && pendingCapture.grant() != currentGrant) denyPendingCapture();
     }
 
     private void verifyAudioDocument(Consumer<Boolean> result) {
@@ -154,9 +162,9 @@ final class ProductPage {
     }
 
     private void denyPendingCapture() {
-        PermissionRequest request = pendingCapture;
+        var capture = pendingCapture;
         pendingCapture = null;
-        if (request != null) request.deny();
+        if (capture != null) capture.request().deny();
     }
 
     private void invalidateAudioDocument() {

@@ -14,7 +14,7 @@ vi.mock("./wake-word/vad.js", () => ({
   runVadStep: (...args: unknown[]) => runVadStepMock(...args),
 }))
 
-vi.mock("onnxruntime-web", () => ({
+vi.mock("onnxruntime-web/wasm", () => ({
   env: { wasm: { numThreads: 1, wasmPaths: "" } },
   InferenceSession: {
     create: vi.fn(async () => ({ run: vi.fn() })),
@@ -66,7 +66,7 @@ describe("LiveVad", () => {
   })
 
   it("fail-open sends every frame when load fails", async () => {
-    const { InferenceSession } = await import("onnxruntime-web")
+    const { InferenceSession } = await import("onnxruntime-web/wasm")
     vi.mocked(InferenceSession.create).mockRejectedValueOnce(new Error("network"))
 
     const vad = new LiveVad()
