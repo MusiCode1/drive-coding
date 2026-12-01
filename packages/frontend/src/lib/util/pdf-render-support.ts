@@ -5,8 +5,10 @@
  * "download prompt" ריק במקום PDF; אם השדה לא קיים (Safari ישן) מניחים תמיכה.
  * iOS Safari מטופל בנפרד: גלילת-iframe שבורה שם גם כשה-viewer "קיים".
  */
+import { isAndroidApp } from "./android-app.js"
+
 export function canRenderPdfInline(): boolean {
-  if (typeof navigator === "undefined") return false
+  if (typeof navigator === "undefined" || isAndroidApp()) return false
   if (typeof (navigator as { pdfViewerEnabled?: boolean }).pdfViewerEnabled === "boolean") {
     if (!(navigator as { pdfViewerEnabled: boolean }).pdfViewerEnabled) return false
   }

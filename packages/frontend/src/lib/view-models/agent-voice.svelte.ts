@@ -19,16 +19,11 @@ import {
   saveNativeVoicePref,
   saveVoicePref,
   speakAgentVoice,
-  startAgentVoice,
-  stopAgentVoice,
 } from "$lib/adapters/voice/agent-voice.js"
-import {
-  type RealtimeVoiceCall,
-  type RealtimeVoiceEvent,
-  startRealtimeVoiceCall,
-} from "$lib/engines/realtime-voice-call.js"
+import type { RealtimeVoiceEvent } from "$lib/engines/realtime-voice-call.js"
 import { playVoicePreview } from "$lib/engines/voice-preview.js"
 import type { AgentSession } from "./agent-session.svelte"
+import { AgentVoiceAttempt } from "./agent-voice-attempt.js"
 
 export type AgentVoiceStatus = "idle" | "connecting" | "live" | "error"
 
@@ -61,8 +56,7 @@ export class AgentVoice {
   #stopPreview: (() => void) | null = null
 
   readonly #deps: AgentVoiceDeps
-  #call: RealtimeVoiceCall | null = null
-  #target: { agentId: string; sessionId: string } | null = null
+  #target: AgentVoiceAttempt | null = null
   #disposeWatch: (() => void) | null = null
   #announced: string | null = null
   #voicesFor: string | null = null
@@ -169,33 +163,21 @@ export class AgentVoice {
   async start(): Promise<void> {
     const { agentId, sessionId } = this.#deps.session
     if (this.active || !agentId || !sessionId) return
-    const target = { agentId, sessionId }
+    const target = new AgentVoiceAttempt(agentId, sessionId, (attempt) => this.#isCurrent(attempt))
     this.#target = target
     this.error = null
     this.status = "connecting"
+    this.#watch(target)
     try {
-      const call = await startRealtimeVoiceCall({
-        negotiate: (sdp) =>
-          startAgentVoice(
-            agentId,
-            sessionId,
-            sdp,
-            this.#deps.getInstructions(),
-            this.voice ?? undefined,
-          ),
-        onEvent: (e) => {
-          if (this.#target === target) this.#onEvent(e)
-        },
-        onNativeStop: () => {
+      await target.start({
+        getInstructions: this.#deps.getInstructions,
+        getVoice: () => this.voice ?? undefined,
+        onEvent: (event) => this.#onEvent(target, event),
+        onStop: () => {
           if (this.#target === target) void this.stop()
         },
       })
-      if (this.#target !== target) {
-        call.stop()
-        return
-      }
-      this.#call = call
-      this.#watch(target)
+      if (this.#isCurrent(target) && this.paused) target.setMicEnabled(false)
     } catch (err) {
       if (this.#target === target) this.#fail(err instanceof Error ? err.message : String(err))
     }
@@ -203,45 +185,65 @@ export class AgentVoice {
 
   pause(): void {
     if (this.status !== "live") return
-    this.#call?.setMicEnabled(false)
+    this.#target?.setMicEnabled(false)
     this.paused = true
   }
 
   resume(): void {
-    this.#call?.setMicEnabled(true)
+    this.#target?.setMicEnabled(true)
     this.paused = false
   }
 
   async stop(): Promise<void> {
     const target = this.#target
     this.#target = null
-    this.#teardown()
+    this.paused = false
+    this.#disposeWatch?.()
+    this.#disposeWatch = null
+    this.#announced = null
     if (this.status !== "error") this.status = "idle"
-    if (target) await stopAgentVoice(target.agentId, target.sessionId).catch(() => {})
+    return target?.stop()
   }
 
-  #onEvent(e: RealtimeVoiceEvent): void {
+  #onEvent(target: AgentVoiceAttempt, e: RealtimeVoiceEvent): void {
     if (e.type === "state") {
-      if (e.state === "live") this.status = "live"
-      if (e.state === "closed" && this.active) this.status = "idle"
+      if (e.state === "live" && this.status !== "live") {
+        this.status = "live"
+        target.renew((message) => this.#fail(message))
+      }
     } else if (e.type === "error") {
       this.#fail(e.message)
     }
     // transcripts and delegations reach the chat through the session itself
   }
 
-  /** Ends the call when the user leaves the session; speaks pending permission requests. */
-  #watch(target: { agentId: string; sessionId: string }): void {
+  #isCurrent(target: AgentVoiceAttempt): boolean {
+    const { agentId, sessionId } = this.#deps.session
+    return this.#target === target && agentId === target.agentId && sessionId === target.sessionId
+  }
+
+  /** Ends the call when the user leaves the session and speaks pending permissions. */
+  #watch(target: AgentVoiceAttempt): void {
     const session = this.#deps.session
     this.#disposeWatch = $effect.root(() => {
       $effect(() => {
         // Deferred: stop() disposes this effect root, which must not happen from inside it.
-        if (session.sessionId !== target.sessionId) queueMicrotask(() => void this.stop())
+        if (!this.#isCurrent(target)) {
+          queueMicrotask(() => {
+            if (this.#target === target && !this.#isCurrent(target)) void this.stop()
+          })
+        }
       })
       $effect(() => {
         const pending = session.pendingPermission
         const title = pending ? (pending.params.toolCall?.title ?? "") : null
-        if (title === null || title === this.#announced || this.status !== "live") return
+        if (
+          title === null ||
+          title === this.#announced ||
+          this.status !== "live" ||
+          !this.#isCurrent(target)
+        )
+          return
         this.#announced = title
         const text = `${this.#deps.getPermissionSpeech()} ${title}`.trim()
         void speakAgentVoice(target.agentId, target.sessionId, text).catch(() => {})
@@ -252,15 +254,6 @@ export class AgentVoice {
   #fail(message: string): void {
     this.error = message
     this.status = "error"
-    this.#teardown()
-  }
-
-  #teardown(): void {
-    this.paused = false
-    this.#disposeWatch?.()
-    this.#disposeWatch = null
-    this.#call?.stop()
-    this.#call = null
-    this.#announced = null
+    void this.stop()
   }
 }

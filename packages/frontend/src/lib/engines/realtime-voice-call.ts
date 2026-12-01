@@ -8,6 +8,8 @@
  * Slice: codex-voice-poc.
  */
 
+import { type AndroidMicrophone, androidMicrophone } from "../util/android-audio.js"
+
 export type RealtimeVoiceState = "connecting" | "live" | "closed"
 
 export type RealtimeVoiceEvent =
@@ -23,30 +25,16 @@ export interface RealtimeVoiceCall {
 }
 
 export interface RealtimeVoiceCallOptions {
+  attemptId?: string
+  signal?: AbortSignal
   negotiate(offerSdp: string): Promise<string>
   onEvent(event: RealtimeVoiceEvent): void
   onNativeStop?(): void
 }
 
-type AndroidMicListener = { remove(): Promise<void> }
-type AndroidMicrophone = {
-  start(options: { session: string }): Promise<void>
-  stop(options: { session: string }): Promise<void>
-  addListener(
-    event: "stopRequested",
-    listener: (options: { session: string }) => void,
-  ): Promise<AndroidMicListener>
-}
-
-function androidMicrophone(): AndroidMicrophone | undefined {
-  const { Capacitor } = window as Window & {
-    Capacitor?: {
-      getPlatform?(): string
-      Plugins?: { ProbeMicrophone?: AndroidMicrophone }
-    }
-  }
-  if (Capacitor?.getPlatform?.() === "android") return Capacitor.Plugins?.ProbeMicrophone
-}
+const NATIVE_START_TIMEOUT_MS = 60_000
+const DISCONNECT_GRACE_MS = 15_000
+const CONNECTION_TIMEOUT_MS = 20_000
 
 type DataChannelEvent = {
   type?: string
@@ -86,68 +74,151 @@ export function mapDataChannelEvent(raw: string): RealtimeVoiceEvent | null {
 export async function startRealtimeVoiceCall(
   opts: RealtimeVoiceCallOptions,
 ): Promise<RealtimeVoiceCall> {
-  opts.onEvent({ type: "state", state: "connecting" })
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-  const pc = new RTCPeerConnection()
-  const audio = new Audio()
-  audio.autoplay = true
-  const microphone = androidMicrophone()
-  const nativeSession = microphone ? crypto.randomUUID() : null
-  let nativeListener: AndroidMicListener | undefined
+  let stream: MediaStream | undefined
+  let peer: RTCPeerConnection | undefined
+  let audio: HTMLAudioElement | undefined
+  let channel: RTCDataChannel | undefined
+  let stopNative: (() => void) | undefined
+  let disconnectTimer: ReturnType<typeof setTimeout> | undefined
+  let connectionTimer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
-
-  const setMicEnabled = (on: boolean) => {
-    for (const track of stream.getAudioTracks()) track.enabled = on
-  }
+  let resolveCancellation: (call: RealtimeVoiceCall) => void = () => {}
+  const cancelled = new Promise<RealtimeVoiceCall>((resolve) => {
+    resolveCancellation = resolve
+  })
 
   const stop = () => {
     if (stopped) return
     stopped = true
-    pc.close()
-    for (const track of stream.getTracks()) track.stop()
-    audio.srcObject = null
-    void nativeListener?.remove().catch(() => {})
-    if (microphone && nativeSession) {
-      void microphone.stop({ session: nativeSession }).catch(() => {})
+    opts.signal?.removeEventListener("abort", stop)
+    clearTimeout(disconnectTimer)
+    clearTimeout(connectionTimer)
+    for (const track of stream?.getTracks() ?? []) {
+      track.removeEventListener("ended", onTrackEnded)
+      track.stop()
     }
+    if (channel) channel.onmessage = null
+    if (peer) {
+      peer.ontrack = null
+      peer.onconnectionstatechange = null
+      peer.close()
+    }
+    if (audio) audio.srcObject = null
+    stopNative?.()
+    resolveCancellation(call)
     opts.onEvent({ type: "state", state: "closed" })
   }
+  const call: RealtimeVoiceCall = {
+    stop,
+    setMicEnabled(on) {
+      if (stopped) return
+      for (const track of stream?.getAudioTracks() ?? []) track.enabled = on
+    },
+  }
+  const fail = (message: string) => {
+    if (stopped) return
+    opts.onEvent({ type: "error", message })
+    stop()
+  }
+  const onTrackEnded = () => fail("Microphone capture ended")
+  if (opts.signal?.aborted) return call
+  opts.signal?.addEventListener("abort", stop, { once: true })
 
-  const call = { stop, setMicEnabled }
-  try {
-    if (microphone && nativeSession) {
-      nativeListener = await microphone.addListener("stopRequested", ({ session }) => {
-        if (stopped || session !== nativeSession) return
-        stop()
-        opts.onNativeStop?.()
-      })
-      await microphone.start({ session: nativeSession })
-      if (stopped) return call
+  async function prepareAndroidMicrophone(
+    microphone: AndroidMicrophone,
+  ): Promise<() => Promise<void>> {
+    const session = opts.attemptId ?? crypto.randomUUID()
+    const stopService = () => void microphone.stop({ session }).catch(() => {})
+    let listener: Awaited<ReturnType<AndroidMicrophone["addListener"]>> | undefined
+    let requested = false
+    const nativeSetup = new AbortController()
+    const timer = setTimeout(
+      () => fail("Android microphone setup timed out"),
+      NATIVE_START_TIMEOUT_MS,
+    )
+    stopNative = () => {
+      nativeSetup.abort()
+      clearTimeout(timer)
+      void listener?.remove().catch(() => {})
+      if (requested) stopService()
     }
-    for (const track of stream.getTracks()) pc.addTrack(track, stream)
-    pc.ontrack = (e) => {
-      audio.srcObject = e.streams[0] ?? null
-      void audio.play().catch(() => {})
+    listener = await microphone.addListener("stopRequested", (event) => {
+      if (stopped || event.session !== session) return
+      stop()
+      opts.onNativeStop?.()
+    })
+    if (stopped) void listener.remove().catch(() => {})
+    if (!stopped && microphone.prepare) {
+      requested = true
+      await microphone.prepare({ session }, nativeSetup.signal)
+      if (stopped) stopService()
     }
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "connected") opts.onEvent({ type: "state", state: "live" })
-      if (pc.connectionState === "failed") {
-        opts.onEvent({ type: "error", message: "WebRTC connection failed" })
-        stop()
+    return async () => {
+      if (stopped) return
+      requested = true
+      try {
+        await microphone.start({ session })
+        if (stopped) stopService()
+      } finally {
+        clearTimeout(timer)
       }
     }
-    const channel = pc.createDataChannel("oai-events")
+  }
+
+  async function initialize(): Promise<RealtimeVoiceCall> {
+    opts.onEvent({ type: "state", state: "connecting" })
+    const microphone = androidMicrophone()
+    const startProduct = microphone?.prepare && (await prepareAndroidMicrophone(microphone))
+    if (stopped) return call
+    const capture = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (stopped) {
+      for (const track of capture.getTracks()) track.stop()
+      return call
+    }
+    stream = capture
+    for (const track of capture.getTracks()) track.addEventListener("ended", onTrackEnded)
+    if (startProduct) await startProduct()
+    else if (microphone) await (await prepareAndroidMicrophone(microphone))()
+    if (stopped) return call
+
+    const pc = new RTCPeerConnection()
+    peer = pc
+    const output = new Audio()
+    audio = output
+    output.autoplay = true
+    for (const track of capture.getTracks()) pc.addTrack(track, capture)
+    pc.ontrack = (e) => {
+      output.srcObject = e.streams[0] ?? null
+      void output.play().catch(() => {})
+    }
+    pc.onconnectionstatechange = () => {
+      clearTimeout(disconnectTimer)
+      if (pc.connectionState === "connected") {
+        clearTimeout(connectionTimer)
+        opts.onEvent({ type: "state", state: "live" })
+      }
+      if (pc.connectionState === "failed") fail("WebRTC connection failed")
+      if (pc.connectionState === "disconnected") {
+        disconnectTimer = setTimeout(() => fail("WebRTC disconnected"), DISCONNECT_GRACE_MS)
+      }
+    }
+    channel = pc.createDataChannel("oai-events")
     channel.onmessage = (e) => {
       const mapped = mapDataChannelEvent(String(e.data))
       if (mapped) opts.onEvent(mapped)
     }
-    await pc.setLocalDescription(await pc.createOffer())
+    const offer = await pc.createOffer()
+    if (stopped) return call
+    await pc.setLocalDescription(offer)
+    if (stopped) return call
     const answer = await opts.negotiate(pc.localDescription?.sdp ?? "")
     if (stopped) return call
+    connectionTimer = setTimeout(() => fail("WebRTC connection timed out"), CONNECTION_TIMEOUT_MS)
     await pc.setRemoteDescription({ type: "answer", sdp: answer })
-  } catch (err) {
+    return call
+  }
+  return Promise.race([initialize(), cancelled]).catch((err) => {
     stop()
     throw err
-  }
-  return call
+  })
 }

@@ -11,6 +11,9 @@ import { tick } from "svelte"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const adapter = vi.hoisted(() => ({
+  leaseAgentVoice: vi.fn(
+    async (_agentId: string, _sessionId: string, _attemptId: string, _action: string) => 90_000,
+  ),
   startAgentVoice: vi.fn(async () => "answer"),
   stopAgentVoice: vi.fn(async () => {}),
   speakAgentVoice: vi.fn(async () => {}),
@@ -102,12 +105,13 @@ describe("AgentVoice", () => {
       "offer",
       "be brief",
       undefined,
+      expect.any(String),
     )
     engine.onEvent?.({ type: "state", state: "live" })
     expect(voice.status).toBe("live")
     await voice.stop()
     expect(engine.stop).toHaveBeenCalled()
-    expect(adapter.stopAgentVoice).toHaveBeenCalledWith("agent-1", "sess-1")
+    expect(adapter.stopAgentVoice).toHaveBeenCalledWith("agent-1", "sess-1", expect.any(String))
     expect(voice.status).toBe("idle")
   })
 
@@ -117,6 +121,61 @@ describe("AgentVoice", () => {
     await voice.start()
     expect(voice.status).toBe("error")
     expect(voice.error).toMatch(/timed out/)
+  })
+
+  it.each(["agentId", "sessionId"] as const)(
+    "cancels the owned attempt when %s changes during setup",
+    async (key) => {
+      const session = makeSession(true)
+      const voice = makeVoice(session)
+      const delayed = Promise.withResolvers<void>()
+      let signal: AbortSignal | undefined
+      engine.startRealtimeVoiceCall.mockImplementationOnce(async (opts) => {
+        signal = opts.signal
+        await delayed.promise
+        return { stop: engine.stop, setMicEnabled: engine.setMicEnabled }
+      })
+      const opening = voice.start()
+      session[key] = "different"
+      await tick()
+      try {
+        expect(voice.status).toBe("idle")
+        expect(signal?.aborted).toBe(true)
+        expect(adapter.startAgentVoice).not.toHaveBeenCalled()
+        expect(adapter.stopAgentVoice).not.toHaveBeenCalled()
+      } finally {
+        delayed.resolve()
+        await opening
+      }
+    },
+  )
+
+  it("requests provider cleanup when a live WebRTC call fails", async () => {
+    const voice = makeVoice(makeSession(true))
+    await voice.start()
+    engine.onEvent?.({ type: "state", state: "live" })
+    engine.onEvent?.({ type: "error", message: "WebRTC connection failed" })
+    expect(voice.status).toBe("error")
+    expect(engine.stop).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(adapter.stopAgentVoice).toHaveBeenCalledOnce())
+    expect(voice.status).toBe("error")
+  })
+
+  it("releases a reservation that arrives after local Stop without starting the provider", async () => {
+    const lease = Promise.withResolvers<number>()
+    adapter.leaseAgentVoice.mockReturnValueOnce(lease.promise)
+    const voice = makeVoice(makeSession(true))
+    const opening = voice.start()
+    const [, , attemptId] = adapter.leaseAgentVoice.mock.lastCall ?? []
+    await voice.stop()
+    lease.resolve(15_000)
+    await opening
+    expect(adapter.startAgentVoice).not.toHaveBeenCalled()
+    expect(adapter.stopAgentVoice.mock.calls).toEqual([
+      ["agent-1", "sess-1", attemptId],
+      ["agent-1", "sess-1", attemptId],
+    ])
+    expect(voice.status).toBe("idle")
   })
 
   it("speaks a pending permission once while live", async () => {
@@ -158,6 +217,7 @@ describe("AgentVoice", () => {
       "offer",
       "be brief",
       "maple",
+      expect.any(String),
     )
     await voice.stop()
   })

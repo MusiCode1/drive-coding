@@ -2,7 +2,7 @@
  * be-url.ts — כתובת URL בסיסית של ה-Backend ברמת המודול (module-level) לכל קריאות ה-FE → BE.
  *
  * לא קונטקסט של Svelte: אדפטרים (למשל sdks.ts) קוראים את זה במהלך אתחול המודול
- * שלהם, שקורה מחוץ לכל הקמת קומפוננטה — `getSettings()` 
+ * שלהם, שקורה מחוץ לכל הקמת קומפוננטה — `getSettings()`
  * יזרוק שם שגיאת `lifecycle_outside_component`. לכן אנחנו שומרים משתנה
  * מודול רגיל, שמתעדכן על ידי ה-Settings VM בטעינה + בשמירה של המשתמש.
  *
@@ -11,6 +11,8 @@
  * בסיס מוגדר → בסיס absolute חוצה-מקורות (cross-origin) (דורש CORS — ראה slice 15a).
  */
 
+import { isAndroidApp } from "./android-app.js"
+
 let _beUrl = ""
 
 /**
@@ -18,7 +20,7 @@ let _beUrl = ""
  * שמירה של משתמש. לוכסן סוגר (Trailing slash) מוסר לצורך שרשור עקבי.
  */
 export function setBeUrlBase(value: string): void {
-  _beUrl = value.replace(/\/$/, "")
+  _beUrl = isAndroidApp() ? "" : value.replace(/\/$/, "")
 }
 
 /**

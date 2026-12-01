@@ -36,6 +36,8 @@ async function voiceRpc(
   const url = `${beUrl("").replace(/\/$/, "")}/api/agents/${encodeURIComponent(agentId)}/rpc`
   const res = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(waitMs + 5_000),
+    keepalive: method === "_drive/voice/stop",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       method: RPC_METHODS.extMethod,
@@ -68,8 +70,15 @@ export async function startAgentVoice(
   sdp: string,
   instructions: string,
   voice?: string,
+  attemptId?: string,
 ): Promise<string> {
-  const params = { sessionId, sdp, instructions, ...(voice ? { voice } : {}) }
+  const params = {
+    sessionId,
+    sdp,
+    instructions,
+    ...(voice ? { voice } : {}),
+    ...(attemptId ? { attemptId } : {}),
+  }
   const result = await voiceRpc(agentId, "_drive/voice/start", params, START_WAIT_MS)
   return (result as { sdp: string }).sdp
 }
@@ -88,8 +97,32 @@ export type AgentVoiceList = {
   details?: Record<string, AgentVoiceDetail>
 }
 
-export async function stopAgentVoice(agentId: string, sessionId: string): Promise<void> {
-  await voiceRpc(agentId, "_drive/voice/stop", { sessionId }, SHORT_WAIT_MS)
+export async function stopAgentVoice(
+  agentId: string,
+  sessionId: string,
+  attemptId?: string,
+): Promise<void> {
+  await voiceRpc(
+    agentId,
+    "_drive/voice/stop",
+    { sessionId, ...(attemptId ? { attemptId } : {}) },
+    SHORT_WAIT_MS,
+  )
+}
+
+export async function leaseAgentVoice(
+  agentId: string,
+  sessionId: string,
+  attemptId: string,
+  action: "reserve" | "renew",
+): Promise<number> {
+  const result = await voiceRpc(
+    agentId,
+    "_drive/voice/lease",
+    { sessionId, attemptId, action },
+    SHORT_WAIT_MS,
+  )
+  return (result as { expiresInMs: number }).expiresInMs
 }
 
 /** Makes the voice say something now. */

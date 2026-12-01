@@ -5,11 +5,8 @@
 import type { DriveCodingConfig } from "@drive-coding/core/config/schema"
 import { createLogger } from "@drive-coding/core/log"
 import { onConfigChange } from "@drive-coding/provider/config"
-import { serveStatic } from "@hono/node-server/serve-static"
 import type { Hono } from "hono"
 import { agentDocFiles } from "../agent-docs-runtime.js"
-import { checkNotifyOnDoneScope } from "../scope-write.js"
-import { isBinary } from "../binary.js"
 import { applyReloadEffects, reloadRuntimeConfig } from "../config/runtime-config.js"
 import { bootAgentEvents } from "../delivery/agent-events-boot.js"
 import { registerHttp } from "../delivery/http.js"
@@ -39,7 +36,9 @@ import { registerTokenUsageHttp } from "../delivery/http-token-usage.js"
 import { registerTtsCapabilitiesHttp } from "../delivery/http-tts-capabilities.js"
 import { registerUsageHttp } from "../delivery/http-usage.js"
 import { ensureStateSubdir } from "../paths.js"
+import { checkNotifyOnDoneScope } from "../scope-write.js"
 import type { BootDeps } from "./deps.js"
+import { registerFrontend } from "./frontend.js"
 
 const log = createLogger("backend.server")
 
@@ -145,44 +144,5 @@ export async function buildApp(
   registerReloadConfigHttp(app)
   registerCliLogoHttp(app, env)
 
-  const feStaticDir = config.feStaticDir
-  if (isBinary() && !feStaticDir) {
-    const { FE } = await import("../fe-manifest.gen.js")
-    const indexPath: string | undefined = FE["/index.html"]
-    app.use("/*", async (c, next) => {
-      const p: string | undefined = FE[c.req.path]
-      if (p) return new Response(Bun.file(p))
-      return next()
-    })
-    if (indexPath) {
-      app.get("/*", () => new Response(Bun.file(indexPath)))
-    }
-    log.info({}, "serving embedded FE from binary manifest")
-  } else if (feStaticDir) {
-    app.use(
-      "/*",
-      serveStatic({
-        root: feStaticDir,
-        onFound: (_path, c) => {
-          const reqPath = c.req.path
-          if (reqPath.startsWith("/api") || reqPath.startsWith("/proxy")) return
-          if (reqPath.startsWith("/_app/immutable/")) {
-            c.header("Cache-Control", "public, max-age=31536000, immutable")
-          } else {
-            c.header("Cache-Control", "no-cache")
-          }
-        },
-      }),
-    )
-    app.get(
-      "/*",
-      serveStatic({
-        path: `${feStaticDir}/index.html`,
-        onFound: (_path, c) => {
-          c.header("Cache-Control", "no-cache")
-        },
-      }),
-    )
-    log.info({ feStaticDir }, "serving static FE")
-  }
+  await registerFrontend(app, config.feStaticDir)
 }

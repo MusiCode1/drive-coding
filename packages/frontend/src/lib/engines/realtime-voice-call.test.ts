@@ -62,14 +62,16 @@ describe("Android realtime microphone", () => {
   afterEach(() => vi.unstubAllGlobals())
 
   function mockCall() {
-    const track = { stop: vi.fn() }
+    const track = Object.assign(new EventTarget(), { stop: vi.fn(), enabled: true })
     const stream = { getTracks: () => [track] }
+    const capture = vi.fn(async () => stream)
+    const removeListener = vi.fn(async () => {})
     const microphone = {
       start: vi.fn(async (_options: { session: string }) => {}),
       stop: vi.fn(async (_options: { session: string }) => {}),
       addListener: vi.fn(
         async (_event: string, _listener: (options: { session: string }) => void) => ({
-          remove: vi.fn(async () => {}),
+          remove: removeListener,
         }),
       ),
     }
@@ -83,14 +85,90 @@ describe("Android realtime microphone", () => {
       setLocalDescription = async () => {}
       setRemoteDescription = async () => {}
     }
-    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => stream } })
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: capture } })
     vi.stubGlobal("window", {
       Capacitor: { getPlatform: () => "android", Plugins: { ProbeMicrophone: microphone } },
     })
     vi.stubGlobal("RTCPeerConnection", PeerConnection)
     vi.stubGlobal("Audio", class {})
-    return { track, microphone, closePeer }
+    return { track, stream, capture, microphone, closePeer, removeListener }
   }
+
+  it("releases a microphone permission result delivered after cancellation", async () => {
+    const { capture, stream, track, microphone } = mockCall()
+    const permission = Promise.withResolvers<typeof stream>()
+    capture.mockReturnValueOnce(permission.promise)
+    const controller = new AbortController()
+    const negotiate = vi.fn(async () => "answer")
+    const opening = startRealtimeVoiceCall({
+      negotiate,
+      onEvent: vi.fn(),
+      signal: controller.signal,
+    })
+    controller.abort()
+    permission.resolve(stream)
+    await opening
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(microphone.start).not.toHaveBeenCalled()
+    expect(negotiate).not.toHaveBeenCalled()
+  })
+
+  it("immediately releases capture during native permission and stops a late service promotion", async () => {
+    const { track, microphone, removeListener } = mockCall()
+    const permission = Promise.withResolvers<void>()
+    microphone.start.mockReturnValueOnce(permission.promise)
+    const controller = new AbortController()
+    const negotiate = vi.fn(async () => "answer")
+    const opening = startRealtimeVoiceCall({
+      negotiate,
+      onEvent: vi.fn(),
+      signal: controller.signal,
+    })
+    await vi.waitFor(() => expect(microphone.start).toHaveBeenCalledOnce())
+    controller.abort()
+    try {
+      expect(track.stop).toHaveBeenCalledOnce()
+      expect(removeListener).toHaveBeenCalledOnce()
+    } finally {
+      permission.resolve()
+    }
+    await opening
+    expect(negotiate).not.toHaveBeenCalled()
+    expect(microphone.stop).toHaveBeenLastCalledWith(microphone.start.mock.lastCall?.[0])
+  })
+
+  it("immediately closes the peer and capture during browser SDP negotiation", async () => {
+    const { track, closePeer } = mockCall()
+    vi.stubGlobal("window", {})
+    const answer = Promise.withResolvers<string>()
+    const negotiate = vi.fn(() => answer.promise)
+    const controller = new AbortController()
+    const opening = startRealtimeVoiceCall({
+      negotiate,
+      onEvent: vi.fn(),
+      signal: controller.signal,
+    })
+    await vi.waitFor(() => expect(negotiate).toHaveBeenCalledOnce())
+    controller.abort()
+    try {
+      expect(closePeer).toHaveBeenCalledOnce()
+      expect(track.stop).toHaveBeenCalledOnce()
+    } finally {
+      answer.resolve("answer")
+    }
+    await opening
+    expect(track.stop).toHaveBeenCalledOnce()
+  })
+
+  it("reports an ended input track and stops capture and the service", async () => {
+    const { track, closePeer, microphone } = mockCall()
+    const onEvent = vi.fn()
+    await startRealtimeVoiceCall({ negotiate: async () => "answer", onEvent })
+    track.dispatchEvent(new Event("ended"))
+    expect(onEvent).toHaveBeenCalledWith({ type: "error", message: "Microphone capture ended" })
+    expect(closePeer).toHaveBeenCalledOnce()
+    expect(microphone.stop).toHaveBeenCalledOnce()
+  })
 
   it("starts before negotiation and responds only to the current session's Stop action", async () => {
     const { track, microphone, closePeer } = mockCall()

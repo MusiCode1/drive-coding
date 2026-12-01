@@ -1,5 +1,5 @@
 {
-  "docsVersion": "1.17.0",
+  "docsVersion": "1.18.0",
   "docs": [
     {
       "id": "orientation",
@@ -236,7 +236,7 @@
       "tags": ["rpc", "session"],
       "surface": ["http", "mcp"],
       "stability": "transitional",
-      "docs_version": "1.17.0",
+      "docs_version": "1.18.0",
       "routes": ["POST /api/agents/:id/rpc"],
       "mcp_tools": ["agent_cancel"],
       "path": "docs/agents/50-rpc.md",

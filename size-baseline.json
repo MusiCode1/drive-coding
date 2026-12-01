@@ -74,10 +74,10 @@
       "codeLines": 130
     },
     "packages/backend/src/boot/app.ts": {
-      "metric": 150,
+      "metric": 148,
       "impurity": 1,
       "class": "mixed",
-      "codeLines": 156
+      "codeLines": 130
     },
     "packages/backend/src/boot/config.ts": {
       "metric": 33,

@@ -22,11 +22,12 @@ const agentVoice = getAgentVoice()
 const t = getI18n().t
 const native = $derived(agentVoice.selected)
 const nativeOn = $derived(agentVoice.status === "live")
+const nativeConnecting = $derived(agentVoice.status === "connecting")
 const open = $derived(nativeOn || live.state === "open" || live.paused)
 const paused = $derived(nativeOn ? agentVoice.paused : live.paused)
 const pause = () => (nativeOn ? agentVoice.pause() : live.pause())
 const resume = () => (nativeOn ? agentVoice.resume() : live.resume())
-const close = () => void (nativeOn ? agentVoice.stop() : live.toggle())
+const close = () => void (agentVoice.active ? agentVoice.stop() : live.toggle())
 
 const closedLabelKey = $derived(
   agentVoice.status === "connecting"
@@ -79,17 +80,18 @@ const closedLabelKey = $derived(
     <button
       type="button"
       class="live-toggle-btn rounded-full border-none cursor-pointer flex items-center justify-center transition-all"
-      class:disabled={native ? agentVoice.active : !live.canOpen && !live.isOpen}
-      style="background:var(--accent); color:#fff"
-      disabled={native ? agentVoice.active : !live.canOpen && !live.isOpen}
-      onclick={() => void (native ? agentVoice.start() : live.toggle())}
-      aria-pressed={live.isOpen}
-      aria-label={t(closedLabelKey)}
+      class:disabled={!native && !nativeConnecting && !live.canOpen && !live.isOpen}
+      style:background={nativeConnecting ? "var(--recording)" : "var(--accent)"}
+      style:color="#fff"
+      disabled={!native && !nativeConnecting && !live.canOpen && !live.isOpen}
+      onclick={() => void (nativeConnecting ? agentVoice.stop() : native ? agentVoice.start() : live.toggle())}
+      aria-pressed={nativeConnecting || live.isOpen}
+      aria-label={t(nativeConnecting ? "live.toggle.close" : closedLabelKey)}
     >
       <RadioIcon size={40} strokeWidth={1.5} />
     </button>
     <span class="text-sm font-semibold" style="color:var(--fg-dim)" aria-hidden="true">
-      {t(closedLabelKey)}
+      {t(closedLabelKey)}{nativeConnecting ? ` · ${t("live.toggle.close")}` : ""}
     </span>
   {/if}
 </div>

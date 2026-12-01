@@ -82,12 +82,17 @@ export const extMethods = {
       sdp: "string > 0",
       "instructions?": "string",
       "voice?": "string",
+      "attemptId?": "string > 0",
     }),
     result: type({ sdp: "string > 0" }),
   },
   "_drive/voice/stop": {
-    params: type({ sessionId: "string" }),
+    params: type({ sessionId: "string", "attemptId?": "string > 0" }),
     result: type({}),
+  },
+  "_drive/voice/lease": {
+    params: type({ sessionId: "string", attemptId: "string > 0", action: "'reserve' | 'renew'" }),
+    result: type({ expiresInMs: "number > 0" }),
   },
   /**
    * Voices the provider's voice can use, and the one it picks when none is chosen. `details`

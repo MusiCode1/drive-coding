@@ -1,5 +1,6 @@
 <script lang="ts">
 import { getI18n, getSettings } from "$lib/context"
+import { isAndroidApp } from "$lib/util/android-app.js"
 import SettingsCard from "./SettingsCard.svelte"
 
 const settings = getSettings()
@@ -27,6 +28,7 @@ $effect(() => {
 })
 </script>
 
+{#if !isAndroidApp()}
 <SettingsCard title={t("settings.beUrl.label")}>
   <label class="flex flex-col gap-1.5">
     <input
@@ -53,3 +55,4 @@ $effect(() => {
     {/if}
   </label>
 </SettingsCard>
+{/if}

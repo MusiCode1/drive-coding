@@ -15,11 +15,12 @@ ext_methods:
   - _drive/getQuota
   - _drive/voice/start
   - _drive/voice/stop
+  - _drive/voice/lease
   - _drive/voice/listVoices
   - _drive/voice/speak
 mcp_tools: [agent_cancel]
-docs_version: 1.17.0
-updated: 2026-11-26
+docs_version: 1.18.0
+updated: 2026-12-01
 ---
 
 # Agent session RPC
@@ -55,8 +56,7 @@ client observes completion through **session_state**. HTTP and WebSocket RPC
 `_drive/ext` carries drive-coding's own methods to the agent's provider:
 `{ "method": "_drive/ext", "params": { "method": "<extension>", "params": { … } }, "waitMs": … }`.
 The contract of each one — params and result — is one registry, `extMethods` in
-`packages/provider/src/extensions/schema.ts`. The backend passes `params` through unchanged,
-so send exactly that shape. Pass `waitMs` to get the answer: `200`
+`packages/provider/src/extensions/schema.ts`. Pass `waitMs` to get the answer: `200`
 `{ ok: true, result }`, or `{ ok: false, error }` when the provider failed or rejected it.
 Without `waitMs` the call is fire-and-forget (`202`).
 
@@ -68,8 +68,9 @@ not implement the method.
 |---|---|---|---|
 | `_drive/setThinkingTokens` | `thinkingTokens` | `{ sessionId, n: number \| null }` → `{ ok: true }` | Caps the model's thinking budget; `null` removes the cap. |
 | `_drive/getQuota` | `usage` | `{ sessionId }` → `{ snapshot }` | The account's usage windows. `snapshot` is `null` when no limit is visible yet — still a supported answer. Otherwise `{ provider, plan?, windows[] }`, each window `{ id, period, consumption, resetsAtMs }`: `period` is `{ kind: "rolling", durationSeconds }` or `{ kind: "calendar", unit }`; `consumption` is `{ kind: "percentage", usedPct }` or `{ kind: "absolute", used, limit, unit }`. |
-| `_drive/voice/start` | `voice` | `{ sessionId, sdp, instructions?, voice? }` → `{ sdp }` | Starts the agent's own realtime voice for the session (below). |
-| `_drive/voice/stop` | `voice` | `{ sessionId }` → `{}` | Ends it. |
+| `_drive/voice/start` | `voice` | `{ sessionId, sdp, instructions?, voice?, attemptId? }` → `{ sdp }` | Starts the agent's own realtime voice for the session (below). |
+| `_drive/voice/stop` | `voice` | `{ sessionId, attemptId? }` → `{}` | Ends the matching attempt. |
+| `_drive/voice/lease` | `voice` | `{ sessionId, attemptId, action: "reserve" \| "renew" }` → `{ expiresInMs }` | Reserves the thread for a single attempt or extends the lifetime of an attempt that started. |
 | `_drive/voice/listVoices` | `voice` | `{ sessionId }` → `{ voices, default, details? }` | Voice ids, the one used when none is chosen, and per-voice `{ description?, accent?, previewUrl? }` (`previewUrl` is a short public sample clip). |
 | `_drive/voice/speak` | `voice` | `{ sessionId, text }` → `{}` | Makes the voice say `text` now (e.g. that an approval waits on screen). |
 
@@ -80,9 +81,16 @@ through its app-server realtime API (GPT-Live). It needs Codex CLI **0.167 or ne
 runs on the ChatGPT account Codex is signed in with — no API key.
 
 The caller is the WebRTC peer: it captures the microphone, plays the voice, and opens an
-`oai-events` data channel; drive-coding only relays the SDP. Create the offer, send it as
-`sdp` to `_drive/voice/start`, and apply the returned `sdp` as the answer. `instructions`
-steer the voice; `voice` is one of `listVoices` (omit for the default).
+`oai-events` data channel. Before sending the offer, reserve a unique `attemptId` with
+`_drive/voice/lease` and `action: "reserve"`. Pass the same ID with the `sdp` offer to
+`_drive/voice/start`, and apply the returned `sdp` as the answer. `instructions` steer the
+voice, and `voice` is one of `listVoices` (omit for the default).
+
+Renew the lease before it expires while the call is active and pass the same ID on Stop.
+The provider connection ends an expired call and retains ownership until teardown settles.
+Closing an HTTP request or receiving `timedOut: true` leaves provider work running. Close
+local media immediately and send Stop for the reserved attempt in that case as well.
+Start and Stop without `attemptId` are available to older clients for unreserved calls.
 
 The voice talks with the user and hands work to the agent. Both show up in the chat as
 messages marked `_meta["_drive/voice"]` — see `45-render-contract`. Between the agent's turns

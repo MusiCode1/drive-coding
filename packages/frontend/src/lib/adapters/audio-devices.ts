@@ -1,3 +1,5 @@
+import { captureAudio } from "../util/android-audio.js"
+
 export type OpenedStream = {
   stream: MediaStream
   /** Resolved device; null means the system default. */
@@ -30,7 +32,7 @@ export async function openAudioStream(deviceId: string | null): Promise<OpenedSt
   }
 
   const openDefault = async (): Promise<OpenedStream> => {
-    const stream = await md.getUserMedia({ audio: true })
+    const stream = await captureAudio({ audio: true })
     return { stream, deviceId: null, fellBack: false }
   }
 
@@ -39,22 +41,17 @@ export async function openAudioStream(deviceId: string | null): Promise<OpenedSt
   }
 
   try {
-    const stream = await md.getUserMedia({
+    const stream = await captureAudio({
       audio: { deviceId: { exact: deviceId } },
     })
     return { stream, deviceId, fellBack: false }
   } catch (firstErr) {
-    const name =
-      firstErr instanceof Error ? firstErr.name : "UnknownError"
+    const name = firstErr instanceof Error ? firstErr.name : "UnknownError"
     console.warn("openAudioStream: exact deviceId failed, falling back to default", {
       deviceId,
       errName: name,
     })
-    try {
-      const stream = await md.getUserMedia({ audio: true })
-      return { stream, deviceId: null, fellBack: true }
-    } catch (fallbackErr) {
-      throw fallbackErr
-    }
+    const stream = await captureAudio({ audio: true })
+    return { stream, deviceId: null, fellBack: true }
   }
 }
