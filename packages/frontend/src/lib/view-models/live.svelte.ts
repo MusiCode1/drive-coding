@@ -8,19 +8,14 @@
 
 import type { MessageKey } from "@drive-coding/core/i18n"
 import { formatListConfigSnapshot, validateAppSetting } from "@drive-coding/core/voice/live-config"
-import { formatMemoryForPrompt, type MemoryItem } from "@drive-coding/core/voice/live-memory"
-import {
-  formatAgentDelivery,
-  formatConfigSeedProse,
-  formatPermissionPending,
-} from "@drive-coding/core/voice/live-prompt"
+import type { MemoryItem } from "@drive-coding/core/voice/live-memory"
+import { formatAgentDelivery, formatPermissionPending } from "@drive-coding/core/voice/live-prompt"
 import {
   parseRecentBool,
   parseRecentCount,
   readRecentBubbles,
 } from "@drive-coding/core/voice/live-read-recent"
 import { searchSessionBubbles } from "@drive-coding/core/voice/live-search"
-import { buildLiveSeed } from "@drive-coding/core/voice/live-seed"
 import {
   loadAlwaysMemory,
   rememberAlways,
@@ -28,12 +23,7 @@ import {
   saveAlwaysMemory,
 } from "$lib/adapters/live-memory-store"
 import { mapPermissionOptions } from "$lib/types/permission"
-import {
-  LIVE_SEED_LABELS,
-  mapBubblesToLiveSeed,
-  mapBubblesToRecent,
-  mapSessionTurnState,
-} from "$lib/util/live-seed-from-session"
+import { mapBubblesToLiveSeed, mapBubblesToRecent } from "$lib/util/live-seed-from-session"
 import { geminiLive } from "../adapters/voice/live/gemini"
 import { fetchLiveToken } from "../adapters/voice/live-token"
 import { LiveAudioSink } from "../engines/live-audio-sink"
@@ -52,6 +42,7 @@ import {
   type LiveListConfigDeps,
   validateSessionConfigValue,
 } from "./live-list-config"
+import { sendLiveStartupContext } from "./live-startup-context"
 import type { Mic } from "./mic.svelte"
 import type { Settings } from "./settings.svelte"
 import { PALETTES, type ThemeVM } from "./theme.svelte"
@@ -88,6 +79,7 @@ export class Live {
   #alwaysMemory: MemoryItem[] = loadAlwaysMemory()
   /** Bumped by Stop / toggle so a pending close_live wait does not fire after. */
   #closeAfterSpeechEpoch = 0
+  #opening: symbol | undefined
 
   state: LiveSessionState = $state("closed")
   paused = $state(false)
@@ -183,6 +175,7 @@ export class Live {
 
   async toggle(): Promise<void> {
     if (this.isOpen) {
+      this.#opening = undefined
       this.#closeAfterSpeechEpoch++
       this.paused = false
       this.#engine.close()
@@ -190,26 +183,39 @@ export class Live {
     }
     if (!this.canOpen) return
 
+    const attempt = Symbol()
+    this.#opening = attempt
+    this.state = "connecting"
     this.error = null
     try {
       await this.#vadLoad
+      if (this.#opening !== attempt) return
       if (this.#vad.loadFailed) {
         this.error = "live.error.vadLoad"
       }
       await this.#frames.start(this.#getInputDeviceId?.() ?? null)
+      if (this.#opening !== attempt) return
       this.#vad.armPrime()
       await this.#engine.open()
-      if (this.state === "error") {
+      if (this.#opening !== attempt) return
+      if (this.#engine.state === "error") {
         this.error = "live.error.connect"
-      } else if (this.state === "open") {
-        this.#injectSeedAndMemory()
+      } else if (this.#engine.state === "open") {
+        sendLiveStartupContext(
+          this.#listConfigDeps(),
+          [...this.#alwaysMemory, ...this.#sessionMemory],
+          (text, channel) => this.#engine.sendContext(text, channel),
+        )
       }
     } catch (e: unknown) {
+      if (this.#opening !== attempt) return
       this.error =
         e instanceof Error && e.message === "live.token.noApiKey"
           ? "live.error.noApiKey"
           : "live.error.connect"
       this.#engine.close()
+    } finally {
+      if (this.#opening === attempt) this.#opening = undefined
     }
   }
 
@@ -456,48 +462,6 @@ export class Live {
     }
   }
 
-  /** Silent chat seed + memory layers right after Live opens. */
-  #injectSeedAndMemory(): void {
-    const bubbles = mapBubblesToLiveSeed(this.#session.bubbles ?? [])
-    const pending = this.#session.pendingPermission
-    const toolCall = pending?.params.toolCall
-    const seed = buildLiveSeed(
-      {
-        bubbles,
-        turnState: mapSessionTurnState(this.#session.turnState, pending != null),
-        pendingPermission: pending
-          ? {
-              toolName:
-                (toolCall && "title" in toolCall && typeof toolCall.title === "string"
-                  ? toolCall.title
-                  : undefined) ||
-                (toolCall && "name" in toolCall && typeof toolCall.name === "string"
-                  ? toolCall.name
-                  : undefined) ||
-                (toolCall && "kind" in toolCall && typeof toolCall.kind === "string"
-                  ? toolCall.kind
-                  : undefined) ||
-                "tool",
-            }
-          : null,
-        lastUserMessage: this.#session.lastUserMessage || null,
-      },
-      LIVE_SEED_LABELS,
-    )
-    for (const turn of seed.turns) {
-      this.#engine.sendContext(turn.text, "silent")
-    }
-
-    const combined = [...this.#alwaysMemory, ...this.#sessionMemory]
-    const mem = formatMemoryForPrompt(combined)
-    if (mem.length > 0) {
-      this.#engine.sendContext(`Secretary memory:\n${mem}`, "silent")
-    }
-
-    const configSnap = formatListConfigSnapshot(buildListConfigInput(this.#listConfigDeps()))
-    this.#engine.sendContext(formatConfigSeedProse(configSnap), "silent")
-  }
-
   #listConfigDeps(): LiveListConfigDeps {
     return {
       session: this.#session,
@@ -507,7 +471,7 @@ export class Live {
   }
 
   #deliverAgentAnswerIfPending(): void {
-    if (!this.isOpen || !this.#pendingAgentDelivery) return
+    if (this.state !== "open" || !this.#pendingAgentDelivery) return
     const answer = this.#session.recentAssistantMessages(1)[0]?.trim()
     if (!answer) return
     this.#engine.sendContext(formatAgentDelivery(answer), "speakable")
@@ -521,7 +485,7 @@ export class Live {
       this.#notifiedPermissionKey = null
       return
     }
-    if (!this.isOpen) return
+    if (this.state !== "open") return
 
     const key =
       pending.requestId !== undefined

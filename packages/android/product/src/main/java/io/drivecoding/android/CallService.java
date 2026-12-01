@@ -15,7 +15,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
-import androidx.core.content.ContextCompat;
 import java.util.UUID;
 
 /** The Activity, pending intent delivery, and the foreground lease are all main-thread owned. */
@@ -53,17 +52,19 @@ public final class CallService extends Service {
         return channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
-    static boolean requestStart(Context context, Lease candidate) {
-        if (queued != null || active != null) return false;
+    static boolean requestStart(ProductActivity activity, Lease candidate) {
+        if (queued != null || active != null || !candidate.owner.canPromote(candidate)) return false;
         queued = candidate;
-        Intent intent = new Intent(context, CallService.class).putExtra(TOKEN, candidate.token);
+        Intent intent = new Intent(activity, CallService.class).putExtra(TOKEN, candidate.token);
         try {
-            ContextCompat.startForegroundService(context, intent);
-            return true;
+            // Start from the visible Activity. Delivery can be canceled without an Android
+            // promotion deadline. Only a still-valid lease is promoted from onStartCommand.
+            if (activity.startService(intent) != null) return true;
         } catch (RuntimeException error) {
-            queued = null;
-            return false;
+            // Android can reject the start if visibility changes across the system call.
         }
+        queued = null;
+        return false;
     }
 
     static void stop(Lease candidate) {
@@ -85,7 +86,7 @@ public final class CallService extends Service {
         } else if (queued != null && queued.token.equals(token)) {
             startQueuedCall();
         }
-        // A canceled startForegroundService can still deliver its intent.
+        // A canceled start can still deliver its intent. A newer queued lease owns its own token.
         if (lease == null && queued == null) stopSelfResult(startId);
         return START_NOT_STICKY;
     }

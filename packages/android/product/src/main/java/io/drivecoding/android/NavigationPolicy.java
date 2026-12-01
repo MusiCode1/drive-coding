@@ -12,9 +12,12 @@ final class NavigationPolicy {
     enum Destination { APP, ACCESS, EXTERNAL_HTTPS, BLOCKED }
 
     private record Origin(String host, int port) {}
+    record AudioDocument(long revision, String url) {}
 
     private final Origin app;
     private final Origin access;
+    private long revision;
+    private boolean committedApp;
 
     NavigationPolicy(String appUrl, String accessUrl) {
         app = origin(URI.create(appUrl));
@@ -53,6 +56,37 @@ final class NavigationPolicy {
         } catch (IllegalArgumentException | NullPointerException error) {
             return Destination.BLOCKED;
         }
+    }
+
+    void invalidateDocument() {
+        revision++;
+        committedApp = false;
+    }
+
+    void commitMainFrame(String url) {
+        revision++;
+        committedApp = classify(url) == Destination.APP;
+    }
+
+    AudioDocument audioDocument(String url) {
+        if (!committedApp || classify(url) != Destination.APP) return null;
+        return new AudioDocument(revision, url);
+    }
+
+    boolean acceptsAudioProfile(AudioDocument document, String currentUrl, String result) {
+        return "true".equals(result) && document.equals(audioDocument(currentUrl));
+    }
+
+    boolean acceptsAudioMessage(String url, boolean mainFrame, String source) {
+        return mainFrame && isAppOrigin(source) && audioDocument(url) != null;
+    }
+
+    static boolean isFragmentNavigation(String current, String target) {
+        int fragment = target.indexOf('#');
+        if (current == null || current.equals(target) || fragment < 0) return false;
+        int currentFragment = current.indexOf('#');
+        String currentBase = currentFragment < 0 ? current : current.substring(0, currentFragment);
+        return currentBase.equals(target.substring(0, fragment));
     }
 
     private static boolean isAccessPath(String path) {

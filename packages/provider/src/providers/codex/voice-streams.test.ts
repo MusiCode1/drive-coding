@@ -195,7 +195,13 @@ describe("Codex voice attempt ownership", () => {
       expect(wire.downstream).toContainEqual(
         expect.objectContaining({ id: 3, error: expect.anything() }),
       )
-      wire.reply(wire.upstream[2], {})
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(wire.upstream.slice(1).map((frame) => frame.method)).toEqual([
+        "_codex/realtime/stop",
+        "_codex/realtime/stop",
+        "_codex/realtime/stop",
+      ])
+      wire.reply(wire.upstream[3], {})
       await vi.advanceTimersByTimeAsync(0)
       wire.send(4, "lease", { action: "reserve", attemptId: "new" })
       await Promise.resolve()
@@ -203,6 +209,7 @@ describe("Codex voice attempt ownership", () => {
         expect.objectContaining({ id: 4, error: expect.anything() }),
       )
       wire.reply(wire.upstream[1], {})
+      wire.reply(wire.upstream[2], {})
       await vi.advanceTimersByTimeAsync(0)
       wire.send(5, "lease", { action: "reserve", attemptId: "new" })
       await Promise.resolve()

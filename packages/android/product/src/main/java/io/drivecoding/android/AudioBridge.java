@@ -9,6 +9,7 @@ import android.os.SystemClock;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewFeature;
+import java.util.function.Consumer;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -28,6 +29,7 @@ final class AudioBridge {
     }
 
     private final ProductActivity activity;
+    private final Consumer<Consumer<Boolean>> verifyDocument;
     private final Runnable closeUnresponsivePage;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final CapturePermit permit = new CapturePermit();
@@ -37,8 +39,9 @@ final class AudioBridge {
     private Request call;
     private CallService.Lease lease;
 
-    AudioBridge(ProductActivity activity, Runnable closeUnresponsivePage) {
+    AudioBridge(ProductActivity activity, Consumer<Consumer<Boolean>> verifyDocument, Runnable closeUnresponsivePage) {
         this.activity = activity;
+        this.verifyDocument = verifyDocument;
         this.closeUnresponsivePage = closeUnresponsivePage;
     }
 
@@ -73,11 +76,16 @@ final class AudioBridge {
     private void prepare(Request request) {
         if (!begin(request)) return;
         permit.clear();
-        withPermission(request, Manifest.permission.RECORD_AUDIO, "Microphone permission was denied.");
+        withVerifiedDocument(request, () ->
+            withPermission(request, Manifest.permission.RECORD_AUDIO, "Microphone permission was denied."));
     }
 
     private void start(Request request) {
         if (!begin(request)) return;
+        withVerifiedDocument(request, () -> startVerified(request));
+    }
+
+    private void startVerified(Request request) {
         if (!permit.beginStart(request.session, SystemClock.elapsedRealtime())) {
             cancelPending("Prepare microphone access for this attempt before starting a voice call.");
             return;
@@ -87,6 +95,19 @@ final class AudioBridge {
         } else {
             launchService(request);
         }
+    }
+
+    private void withVerifiedDocument(Request request, Runnable continuation) {
+        verifyDocument.accept(verified -> {
+            if (pending != request) return;
+            if (!verified) {
+                cancelPending("Reload the drive-coding Android page before using the microphone.");
+            } else if (!activity.canStartAudio()) {
+                cancelPending("Return to drive-coding before using the microphone.");
+            } else {
+                continuation.run();
+            }
+        });
     }
 
     private boolean begin(Request request) {
@@ -116,7 +137,7 @@ final class AudioBridge {
             if (!granted) {
                 cancelPending(deniedMessage);
             } else if (activity.canStartAudio()) {
-                continueAfterPermission(request);
+                withVerifiedDocument(request, () -> continueAfterPermission(request));
             } else {
                 // Android can report the result before the system permission window returns focus.
                 returnedPermission = request;
@@ -129,7 +150,9 @@ final class AudioBridge {
     void onForeground() {
         Request request = returnedPermission;
         returnedPermission = null;
-        if (request != null && pending == request) continueAfterPermission(request);
+        if (request != null && pending == request) {
+            withVerifiedDocument(request, () -> continueAfterPermission(request));
+        }
     }
 
     void onBackground() {
@@ -150,9 +173,17 @@ final class AudioBridge {
         }
     }
 
-    boolean consumeCapturePermit() {
-        return activity.canStartAudio() && hasPermission(Manifest.permission.RECORD_AUDIO)
-            && permit.consume(SystemClock.elapsedRealtime());
+    CapturePermit.Grant captureGrant() {
+        if (!canGrantCapture()) return null;
+        return permit.availableGrant(SystemClock.elapsedRealtime());
+    }
+
+    boolean consumeCaptureGrant(CapturePermit.Grant expected) {
+        return canGrantCapture() && permit.consume(expected, SystemClock.elapsedRealtime());
+    }
+
+    private boolean canGrantCapture() {
+        return activity.canStartAudio() && hasPermission(Manifest.permission.RECORD_AUDIO);
     }
 
     private void launchService(Request request) {

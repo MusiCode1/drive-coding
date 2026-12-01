@@ -19,6 +19,7 @@ export type WakeWordLogEntry = { t: number; text: string; kind: "vad" | "detect"
 
 export class WakeWordVM {
   mode: WakeWordMode = $state("off")
+  #active = $derived(this.mode !== "off")
   level = $state(0)       // RMS גולמי (החלקה ב-VoiceOrb component)
   flashCount = $state(0)  // מוגדל בכל detect → component מפעיל אנימציה
   lastError: string | null = $state(null)
@@ -58,17 +59,17 @@ export class WakeWordVM {
     }
     this.#setupListeners()
 
-    // $effect: mode + selectedDeviceId → engine.start/stop (חוק זהב #4)
     $effect(() => {
-      const mode = this.mode
-      const deviceId = this.selectedDeviceId  // tracking dep — restart on device change
-      if (mode === "listening" || mode === "recording") {
-        this.#engine.start(deviceId).catch((err: unknown) => {
-          this.lastError =
-            err instanceof Error ? err.message : String(err)
-          this.mode = "off"
-        })
-      } else {
+      if (!this.#active) return
+      const deviceId = this.selectedDeviceId
+      let canceled = false
+      this.#engine.start(deviceId).catch((err: unknown) => {
+        if (canceled || !this.#active || this.selectedDeviceId !== deviceId) return
+        this.lastError = err instanceof Error ? err.message : String(err)
+        this.mode = "off"
+      })
+      return () => {
+        canceled = true
         this.#engine.stop().catch(() => {})
       }
     })

@@ -19,6 +19,7 @@ import {
 import type { LiveEvent } from "@drive-coding/core/voice/live-types"
 import { flushSync } from "svelte"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { geminiLive } from "../adapters/voice/live/gemini"
 import type { AgentSession } from "./agent-session.svelte"
 import { Live } from "./live.svelte"
 import type { Mic } from "./mic.svelte"
@@ -183,6 +184,42 @@ async function openLive(session: AgentSession) {
 }
 
 describe("Live.canOpen", () => {
+  it("cancels a pending microphone request and ignores its late failure during a new call", async () => {
+    const { live, dispose } = createLive({ session: mockSession() })
+    const firstCapture = Promise.withResolvers<void>()
+    const secondCapture = Promise.withResolvers<void>()
+    vi.mocked(geminiLive.connect).mockClear()
+    mockMicFramesStart.mockClear()
+    mockMicFramesStart
+      .mockReturnValueOnce(firstCapture.promise)
+      .mockReturnValueOnce(secondCapture.promise)
+
+    const first = live.toggle()
+    try {
+      await vi.waitFor(() => expect(mockMicFramesStart).toHaveBeenCalledOnce())
+      expect(live.state).toBe("connecting")
+      await live.toggle()
+      expect(live.state).toBe("closed")
+      expect(geminiLive.connect).not.toHaveBeenCalled()
+
+      const second = live.toggle()
+      await vi.waitFor(() => expect(mockMicFramesStart).toHaveBeenCalledTimes(2))
+      firstCapture.reject(new DOMException("Canceled", "AbortError"))
+      await first
+      expect(live.state).toBe("connecting")
+      expect(live.error).toBeNull()
+      secondCapture.resolve()
+      await second
+      expect(live.state).toBe("open")
+      expect(geminiLive.connect).toHaveBeenCalledOnce()
+    } finally {
+      firstCapture.resolve()
+      secondCapture.resolve()
+      if (live.isOpen) await live.toggle()
+      dispose()
+    }
+  })
+
   it("false when mic is recording", () => {
     const { live, dispose } = createLive({ mic: mockMic("recording"), session: mockSession() })
     try {

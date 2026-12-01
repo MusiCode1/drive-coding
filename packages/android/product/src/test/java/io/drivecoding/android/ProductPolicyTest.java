@@ -5,7 +5,9 @@ final class ProductPolicyTest {
 
     public static void main(String[] args) {
         exactOrigins();
+        audioProfileIsScopedToCurrentDocument();
         captureIsSingleUseAndScoped();
+        staleCaptureCannotConsumeReplacementGrant();
         cachedWebViewPermissionAllowsStart();
         permissionResultsStayWithTheOriginalRequest();
         System.out.println("Product Java policy: " + assertions + " assertions passed.");
@@ -36,13 +38,48 @@ final class ProductPolicyTest {
         }) check(!policy.isAppOrigin(untrusted));
     }
 
+    private static void audioProfileIsScopedToCurrentDocument() {
+        String origin = "https://app.example.test";
+        String app = origin + "/chat";
+        String access = origin + "/cdn-cgi/access/login/fixture";
+        var policy = new NavigationPolicy(origin, "https://access.example.test");
+        check(!policy.acceptsAudioMessage(app, true, origin));
+        policy.commitMainFrame(access);
+        check(!policy.acceptsAudioMessage(access, true, origin));
+        check(!policy.acceptsAudioMessage(app, true, origin));
+
+        policy.commitMainFrame(app);
+        var document = policy.audioDocument(app);
+        check(policy.acceptsAudioMessage(app, true, origin));
+        check(!policy.acceptsAudioMessage(app, false, origin));
+        check(!policy.acceptsAudioMessage(app, true, "https://app.example.test:444"));
+        check(!policy.acceptsAudioMessage(access, true, origin));
+        check(policy.acceptsAudioProfile(document, app, "true"));
+        check(!policy.acceptsAudioProfile(document, app, "false"));
+        check(!policy.acceptsAudioProfile(document, app, "\"true\""));
+        check(!policy.acceptsAudioProfile(document, app, null));
+        check(!policy.acceptsAudioProfile(document, app + "#other", "true"));
+        check(!policy.acceptsAudioProfile(document, access, "true"));
+
+        policy.invalidateDocument();
+        check(!policy.acceptsAudioProfile(document, app, "true"));
+        policy.commitMainFrame(app); // Same URL, different document after reload.
+        check(!policy.acceptsAudioProfile(document, app, "true"));
+        check(policy.acceptsAudioProfile(policy.audioDocument(app), app, "true"));
+        check(NavigationPolicy.isFragmentNavigation(app, app + "#message"));
+        check(NavigationPolicy.isFragmentNavigation(app + "#message", app + "#other"));
+        check(!NavigationPolicy.isFragmentNavigation(app, app));
+        check(!NavigationPolicy.isFragmentNavigation(app, access + "#message"));
+    }
+
     private static void captureIsSingleUseAndScoped() {
         var permit = new CapturePermit();
-        check(!permit.consume(0));
+        check(!permit.consume(null, 0));
         check(!permit.canStart("first", 0));
         permit.prepare("first", 5);
-        check(permit.consume(10));
-        check(!permit.consume(11));
+        var first = permit.availableGrant(10);
+        check(permit.consume(first, 10));
+        check(!permit.consume(first, 11));
         check(!permit.canStart("second", 11));
         check(permit.canStart("first", 11));
         permit.cancel("second");
@@ -50,26 +87,41 @@ final class ProductPolicyTest {
         permit.cancel("first");
         check(!permit.canStart("first", 12));
         permit.prepare("next", 13);
+        var next = permit.availableGrant(13);
         permit.clear(); // Main-document replacement or visibility change.
-        check(!permit.consume(14));
+        check(!permit.consume(next, 14));
         permit.prepare("stale", 0);
-        check(!permit.consume(10_000));
+        var stale = permit.availableGrant(0);
+        check(!permit.consume(stale, 10_000));
         permit.prepare("new", 10_000);
-        check(permit.consume(10_000));
+        check(permit.consume(permit.availableGrant(10_000), 10_000));
         check(!permit.canStart("stale", 10_001));
         check(!permit.canStart("new", 40_000));
+    }
+
+    private static void staleCaptureCannotConsumeReplacementGrant() {
+        var permit = new CapturePermit();
+        permit.prepare("first", 0);
+        var first = permit.availableGrant(1);
+        permit.cancel("first");
+        permit.prepare("retry", 2);
+        var retry = permit.availableGrant(3);
+        check(!permit.consume(first, 3));
+        check(permit.availableGrant(3) == retry);
+        check(permit.consume(retry, 3));
     }
 
     private static void cachedWebViewPermissionAllowsStart() {
         var permit = new CapturePermit();
         permit.prepare("push-to-talk", 0);
-        check(permit.consume(1));
+        check(permit.consume(permit.availableGrant(1), 1));
         permit.cancel("push-to-talk");
         permit.prepare("codex-live", 10_000);
+        var unused = permit.availableGrant(10_001);
         // This document already has WebView audio permission, so getUserMedia can skip the callback.
         check(!permit.beginStart("push-to-talk", 10_001));
         check(permit.beginStart("codex-live", 10_001));
-        check(!permit.consume(10_002));
+        check(!permit.consume(unused, 10_002));
         check(permit.canStart("codex-live", 39_999));
         permit.cancel("codex-live");
         check(!permit.canStart("codex-live", 40_000));

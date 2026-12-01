@@ -3,6 +3,8 @@ package io.drivecoding.android;
 import android.graphics.Bitmap;
 import android.net.http.SslError;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
@@ -18,14 +20,23 @@ import android.webkit.WebViewClient;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import java.util.Collections;
+import java.util.function.Consumer;
+import org.json.JSONObject;
 
 final class ProductPage {
     private static final String BRIDGE_NAME = "DriveCodingMicrophone";
+    private static final long PROFILE_CHECK_TIMEOUT_MS = 3_000;
+    private static final String CHECK_AUDIO_PROFILE = """
+        expectedUrl => window.top === window && location.href === expectedUrl && window.length === 0
+            && !!(document.head && document.head.querySelector(
+                'meta[name="drive-coding-android-profile"][content="1"]'))
+        """;
     private final ProductActivity activity;
     private final NavigationPolicy navigation = new NavigationPolicy(BuildConfig.APP_ORIGIN, BuildConfig.ACCESS_ORIGIN);
+    private final Handler timer = new Handler(Looper.getMainLooper());
     private WebView web;
     private AudioBridge audio;
-    private boolean committedApp;
+    private PermissionRequest pendingCapture;
     private boolean closing;
 
     ProductPage(ProductActivity activity) {
@@ -37,11 +48,13 @@ final class ProductPage {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false;
             web = new WebView(activity);
             configure();
-            audio = new AudioBridge(activity, () -> activity.showError(this, R.string.renderer_failed));
+            audio = new AudioBridge(activity, this::verifyAudioDocument,
+                () -> activity.showError(this, R.string.renderer_failed));
             WebViewCompat.addWebMessageListener(
                 web, BRIDGE_NAME, Collections.singleton(BuildConfig.APP_ORIGIN),
                 (view, message, source, mainFrame, reply) -> {
-                    if (view == web && mainFrame && isAppDocument() && navigation.isAppOrigin(source.toString())) {
+                    if (!closing && view == web && navigation.acceptsAudioMessage(
+                        view.getUrl(), mainFrame, source.toString())) {
                         audio.onMessage(message, reply);
                     }
                 }
@@ -73,21 +86,84 @@ final class ProductPage {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                String[] resources = request.getResources();
-                if (isAppDocument() && navigation.isAppOrigin(request.getOrigin().toString())
-                    && resources.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])
-                    && audio.consumeCapturePermit()) {
-                    request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
-                } else {
-                    request.deny();
-                }
+                requestCapture(request);
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingCapture == request) pendingCapture = null;
             }
         });
     }
 
-    private boolean isAppDocument() {
-        return !closing && committedApp && web != null
-            && navigation.classify(web.getUrl()) == NavigationPolicy.Destination.APP;
+    private void requestCapture(PermissionRequest request) {
+        String[] resources = request.getResources();
+        if (closing || pendingCapture != null || !navigation.isAppOrigin(request.getOrigin().toString())
+            || resources.length != 1 || !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])) {
+            request.deny();
+            return;
+        }
+        var grant = audio.captureGrant();
+        if (grant == null) {
+            request.deny();
+            return;
+        }
+        // PermissionRequest exposes origin and resources only. Check the current top-level
+        // document again before committing this grant. The served CSP isolates subframes.
+        pendingCapture = request;
+        verifyAudioDocument(verified -> {
+            if (pendingCapture != request) return;
+            pendingCapture = null;
+            if (verified && audio.consumeCaptureGrant(grant)) {
+                request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+            } else {
+                request.deny();
+            }
+        });
+    }
+
+    private void verifyAudioDocument(Consumer<Boolean> result) {
+        WebView view = web;
+        var document = closing || view == null ? null : navigation.audioDocument(view.getUrl());
+        if (document == null) {
+            result.accept(false);
+            return;
+        }
+        class ProfileCheck implements Runnable {
+            private boolean completed;
+
+            void finish(boolean verified) {
+                if (completed) return;
+                completed = true;
+                timer.removeCallbacks(this);
+                result.accept(verified);
+            }
+
+            @Override public void run() { finish(false); }
+        }
+        var check = new ProfileCheck();
+        timer.postDelayed(check, PROFILE_CHECK_TIMEOUT_MS);
+        try {
+            // Read the actual committed HTML, without a second HTTP request or a cached verdict.
+            view.evaluateJavascript("(" + CHECK_AUDIO_PROFILE + ")(" + JSONObject.quote(document.url()) + ")",
+                value -> check.finish(!closing && view == web
+                    && navigation.acceptsAudioProfile(document, view.getUrl(), value)));
+        } catch (RuntimeException unavailableDocument) {
+            check.finish(false);
+        }
+    }
+
+    private void denyPendingCapture() {
+        PermissionRequest request = pendingCapture;
+        pendingCapture = null;
+        if (request != null) request.deny();
+    }
+
+    private void invalidateAudioDocument() {
+        navigation.invalidateDocument();
+        timer.removeCallbacksAndMessages(null);
+        denyPendingCapture();
+        if (audio != null) audio.close();
     }
 
     void onForeground() {
@@ -95,6 +171,7 @@ final class ProductPage {
     }
 
     void onBackground() {
+        denyPendingCapture();
         if (audio != null) audio.onBackground();
     }
 
@@ -113,8 +190,7 @@ final class ProductPage {
 
     void close() {
         closing = true;
-        committedApp = false;
-        if (audio != null) audio.close();
+        invalidateAudioDocument();
         if (web != null) {
             WebView old = web;
             web = null;
@@ -132,21 +208,19 @@ final class ProductPage {
         WebView current = web;
         if (closing || current == null) return;
         closing = true;
-        committedApp = false;
-        audio.close();
+        invalidateAudioDocument();
         current.post(() -> activity.showError(this, message));
     }
 
     private final class ProductNavigation extends WebViewClient {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            if (closing) return true;
+            if (closing || view != web || !request.isForMainFrame()) return true;
             String url = request.getUrl().toString();
-            if (!request.isForMainFrame()) {
-                // The page's policy keeps active subframes out of the media trust boundary.
-                return navigation.classify(url) != NavigationPolicy.Destination.APP;
+            if (canLoad(url)) {
+                if (!NavigationPolicy.isFragmentNavigation(view.getUrl(), url)) invalidateAudioDocument();
+                return false;
             }
-            if (canLoad(url)) return false;
             if (request.hasGesture() && !request.isRedirect()
                 && navigation.classify(url) == NavigationPolicy.Destination.EXTERNAL_HTTPS) {
                 activity.openExternal(url);
@@ -158,9 +232,8 @@ final class ProductPage {
 
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
-            if (closing) return;
-            committedApp = false;
-            audio.close();
+            if (closing || view != web) return;
+            invalidateAudioDocument();
             // The navigation override callback does not see all top-level POSTs.
             if (!canLoad(url)) {
                 view.stopLoading();
@@ -170,13 +243,14 @@ final class ProductPage {
 
         @Override
         public void onPageCommitVisible(WebView view, String url) {
-            if (closing) return;
+            if (closing || view != web) return;
             if (!canLoad(url)) {
                 view.stopLoading();
                 showErrorSoon(R.string.untrusted_page);
                 return;
             }
-            committedApp = navigation.classify(url) == NavigationPolicy.Destination.APP;
+            invalidateAudioDocument();
+            navigation.commitMainFrame(url);
         }
 
         @Override

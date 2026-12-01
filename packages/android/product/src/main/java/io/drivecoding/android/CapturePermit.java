@@ -7,17 +7,25 @@ final class CapturePermit {
 
     private String session;
     private long expires;
-    private boolean grantAvailable;
+    static final class Grant {
+        private Grant() {}
+    }
+
+    private Grant grant;
 
     void prepare(String newSession, long now) {
         session = newSession;
         expires = now + PREPARE_MS;
-        grantAvailable = true;
+        grant = new Grant();
     }
 
-    boolean consume(long now) {
-        if (!grantAvailable || now >= expires) return false;
-        grantAvailable = false;
+    Grant availableGrant(long now) {
+        return now < expires ? grant : null;
+    }
+
+    boolean consume(Grant expected, long now) {
+        if (expected == null || expected != availableGrant(now)) return false;
+        grant = null;
         expires = now + START_MS;
         return true;
     }
@@ -29,7 +37,7 @@ final class CapturePermit {
     boolean beginStart(String requestedSession, long now) {
         if (!canStart(requestedSession, now)) return false;
         // The FE sends start after getUserMedia succeeds, including when WebView skips its callback.
-        grantAvailable = false;
+        grant = null;
         expires = now + START_MS;
         return true;
     }
@@ -41,6 +49,6 @@ final class CapturePermit {
     void clear() {
         session = null;
         expires = 0;
-        grantAvailable = false;
+        grant = null;
     }
 }
