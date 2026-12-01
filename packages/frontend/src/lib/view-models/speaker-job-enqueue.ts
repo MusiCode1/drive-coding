@@ -1,4 +1,5 @@
 import type { AudioPlaylist } from "$lib/engines/audio-playlist.svelte"
+import type { TtsPlaybackCycle } from "$lib/engines/tts-request-queue"
 /**
  * speaker-job-enqueue.ts — create pending TTS jobs + enqueue observability ring.
  *
@@ -21,6 +22,7 @@ export type FetchOutcome =
 
 export type TtsJob = {
   segmentId: string
+  cycle: TtsPlaybackCycle
   display: PlaybackSegmentDisplay
   kind: "message" | "thought" | "tool" // slice 22: הוסף "tool"
   messageId: string | null
@@ -41,6 +43,7 @@ export function createMessageThoughtJob(
   text: string,
   bubbleId: string | undefined,
   orderKey: OrderKey,
+  cycle: TtsPlaybackCycle,
 ): { job: TtsJob; bid: string } {
   const bid = bubbleId ?? messageId ?? safeUUID()
   const segmentId = safeUUID()
@@ -48,6 +51,7 @@ export function createMessageThoughtJob(
     bid,
     job: {
       segmentId,
+      cycle,
       display: new PlaybackSegmentDisplay(text),
       kind,
       messageId,
@@ -60,9 +64,15 @@ export function createMessageThoughtJob(
   }
 }
 
-export function createToolJob(bubbleId: string, toolCallId: string, orderKey: OrderKey): TtsJob {
+export function createToolJob(
+  bubbleId: string,
+  toolCallId: string,
+  orderKey: OrderKey,
+  cycle: TtsPlaybackCycle,
+): TtsJob {
   return {
     segmentId: safeUUID(),
+    cycle,
     display: new PlaybackSegmentDisplay(""),
     kind: "tool",
     messageId: null,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { consumeTtsAudio } from "./consume-tts-audio"
 import { classifyTtsFailure, TtsRequestFailure } from "./tts-request-failure"
-import { TtsRequestQueue } from "./tts-request-queue"
+import { type TtsPlaybackCycle, TtsRequestQueue } from "./tts-request-queue"
 
 async function settle() {
   for (let i = 0; i < 16; i++) await Promise.resolve()
@@ -37,6 +37,7 @@ afterEach(() => vi.useRealTimers())
 describe("shared playback request queue", () => {
   it("plays 69 pieces in order with at most two streaming requests and one piece prepared ahead", async () => {
     let cursor = 0
+    const cycle: TtsPlaybackCycle = { kind: "automatic" }
     const queue = new TtsRequestQueue(() => ({
       current: String(cursor),
       next: String(cursor + 1),
@@ -54,6 +55,7 @@ describe("shared playback request queue", () => {
       queue.request({
         segmentId: String(id),
         signal: owner.signal,
+        cycle,
         scope: "google:test",
         async run(attempt, onAudio) {
           started.push(id)
@@ -104,6 +106,7 @@ describe("shared playback request queue", () => {
 
   it("waits for cancellation of an existing stream before starting the new selection", async () => {
     let cursor = "first"
+    const cycle: TtsPlaybackCycle = { kind: "automatic" }
     const queue = new TtsRequestQueue(() => ({
       current: cursor,
       next: "second",
@@ -115,6 +118,7 @@ describe("shared playback request queue", () => {
     const run = vi.fn(async () => {})
     const previous = queue.request({
       segmentId: "first",
+      cycle,
       scope: "g",
       signal: owner.signal,
       async run(_attempt, firstAudio) {
@@ -125,6 +129,7 @@ describe("shared playback request queue", () => {
     void previous.catch(() => {})
     const pending = queue.request({
       segmentId: "second",
+      cycle,
       scope: "g",
       signal: owner.signal,
       async run() {
@@ -136,7 +141,13 @@ describe("shared playback request queue", () => {
 
     queue.cancelAll()
     cursor = "selected"
-    const selected = queue.request({ segmentId: "selected", scope: "g", signal: owner.signal, run })
+    const selected = queue.request({
+      segmentId: "selected",
+      cycle,
+      scope: "g",
+      signal: owner.signal,
+      run,
+    })
     expect(run).not.toHaveBeenCalled()
     first.resolve()
     await selected
@@ -147,6 +158,7 @@ describe("shared playback request queue", () => {
 
   it("pauses the scope and opens a single recovery attempt at Retry-After", async () => {
     vi.useFakeTimers()
+    const cycle: TtsPlaybackCycle = { kind: "automatic" }
     const queue = new TtsRequestQueue(() => ({ current: "a", next: "b", currentReady: true }))
     const owner = new AbortController()
     const probe = Promise.withResolvers<void>()
@@ -156,6 +168,7 @@ describe("shared playback request queue", () => {
       .mockReturnValueOnce(probe.promise)
     const first = queue.request({
       segmentId: "a",
+      cycle,
       scope: "model",
       signal: owner.signal,
       run: request,
@@ -164,6 +177,7 @@ describe("shared playback request queue", () => {
     const later = vi.fn(async () => {})
     const second = queue.request({
       segmentId: "b",
+      cycle,
       scope: "model",
       signal: owner.signal,
       run: later,
@@ -182,6 +196,7 @@ describe("shared playback request queue", () => {
 
   it("never admits the next request while playback is paused", async () => {
     let paused = false
+    const cycle: TtsPlaybackCycle = { kind: "automatic" }
     const queue = new TtsRequestQueue(() =>
       paused
         ? undefined
@@ -196,6 +211,7 @@ describe("shared playback request queue", () => {
     const { signal } = new AbortController()
     const first = queue.request({
       segmentId: "a",
+      cycle,
       scope: "model",
       signal,
       async run(_, onAudio) {
@@ -205,7 +221,7 @@ describe("shared playback request queue", () => {
       },
     })
     const run = vi.fn(async () => {})
-    const next = queue.request({ segmentId: "b", scope: "model", signal, run })
+    const next = queue.request({ segmentId: "b", cycle, scope: "model", signal, run })
     paused = true
     firstChunk.resolve()
     await settle()
@@ -218,40 +234,108 @@ describe("shared playback request queue", () => {
     expect(run).toHaveBeenCalledOnce()
   })
 
-  it("stops the current playback run when its one recovery attempt is rejected", async () => {
+  it.each(["Retry-After", "RetryInfo"])(
+    "stops only the failed cycle after two 429s and opens the next cycle at %s",
+    async (source) => {
+      vi.useFakeTimers()
+      let current = "a"
+      const cycle: TtsPlaybackCycle = { kind: "automatic" }
+      const queue = new TtsRequestQueue(() => ({ current, next: "b", currentReady: false }))
+      const { signal } = new AbortController()
+      const failure =
+        source === "Retry-After"
+          ? classifyTtsFailure("Try later", 429, "1")
+          : classifyTtsFailure('{"error":{"code":429,"details":[{"retryDelay":"1s"}]}}')
+      const run = vi.fn(async () => {
+        throw failure
+      })
+      const later = vi.fn(async () => {})
+      const request = (segmentId: string, playbackCycle: TtsPlaybackCycle, synthesize = later) =>
+        queue.request({ segmentId, cycle: playbackCycle, scope: "model", signal, run: synthesize })
+
+      const first = request("a", cycle, run)
+      const pending = request("b", cycle)
+      const rejected = Promise.allSettled([first, pending])
+      await settle()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(run).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await rejected).toEqual([
+        { status: "rejected", reason: failure },
+        { status: "rejected", reason: failure },
+      ])
+      expect(run).toHaveBeenCalledTimes(2)
+      expect(later).not.toHaveBeenCalled()
+
+      current = "next-cycle"
+      await vi.advanceTimersByTimeAsync(999)
+      await expect(request(current, { kind: "automatic" })).rejects.toBe(failure)
+      await expect(request(current, { kind: "explicit" })).rejects.toBe(failure)
+      expect(later).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(request(current, cycle)).rejects.toBe(failure)
+      await request(current, { kind: "automatic" })
+      current = "late-from-old-cycle"
+      await expect(request(current, cycle)).rejects.toBe(failure)
+      expect(later).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each([
+    classifyTtsFailure("Unauthorized", 401),
+    classifyTtsFailure('{"detail":{"status":"insufficient_credits"}}', 402),
+  ])("allows one new explicit probe after $reason", async (failure) => {
     vi.useFakeTimers()
-    let current = "a"
-    const queue = new TtsRequestQueue(() => ({ current, currentReady: false }))
+    const current = "first"
+    const queue = new TtsRequestQueue(() => ({ current, next: "b", currentReady: true }))
     const { signal } = new AbortController()
-    const failure = new TtsRequestFailure("rate-limited", 429, 100)
-    const run = vi.fn(async () => {
-      throw failure
-    })
-    const first = queue.request({ segmentId: current, scope: "model", signal, run })
-    const rejected = expect(first).rejects.toBe(failure)
-    await settle()
-    await vi.advanceTimersByTimeAsync(100)
-    await rejected
-    expect(run).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(100)
-    const later = vi.fn(async () => {})
-    current = "later"
-    await expect(
-      queue.request({ segmentId: current, scope: "model", signal, run: later }),
-    ).rejects.toBe(failure)
-    expect(later).not.toHaveBeenCalled()
+    const run = vi.fn<() => Promise<void>>().mockRejectedValue(failure)
+    const request = (segmentId: string, cycle: TtsPlaybackCycle) =>
+      queue.request({ segmentId, cycle, scope: "model", signal, run })
+
+    await expect(request(current, { kind: "automatic" })).rejects.toBe(failure)
     queue.cancelAll()
-    await queue.request({ segmentId: current, scope: "model", signal, run: later })
-    expect(later).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await expect(request(current, { kind: "automatic" })).rejects.toBe(failure)
+    expect(run).toHaveBeenCalledOnce()
+
+    const explicit: TtsPlaybackCycle = { kind: "explicit" }
+    const failedProbe = Promise.allSettled([request(current, explicit), request("b", explicit)])
+    expect(await failedProbe).toEqual([
+      { status: "rejected", reason: failure },
+      { status: "rejected", reason: failure },
+    ])
+    await expect(request(current, explicit)).rejects.toBe(failure)
+    await expect(request(current, { kind: "automatic" })).rejects.toBe(failure)
+    expect(run).toHaveBeenCalledTimes(2)
+
+    const interrupted: TtsPlaybackCycle = { kind: "explicit" }
+    run.mockRejectedValueOnce(new Error("network unavailable"))
+    const interruptedProbe = Promise.allSettled([
+      request(current, interrupted),
+      request("b", interrupted),
+    ])
+    const [probeResult, queuedResult] = await interruptedProbe
+    expect(probeResult).toMatchObject({ status: "rejected", reason: { reason: "failed" } })
+    expect(queuedResult).toEqual({ status: "rejected", reason: failure })
+    expect(run).toHaveBeenCalledTimes(3)
+
+    run.mockResolvedValue(undefined)
+    await request(current, { kind: "explicit" })
+    await request(current, { kind: "automatic" })
+    expect(run).toHaveBeenCalledTimes(5)
   })
 
   it("stops waiting jobs for a daily quota while a different model remains eligible", async () => {
+    vi.useFakeTimers()
     let cursor = "a"
+    const cycle: TtsPlaybackCycle = { kind: "automatic" }
     const queue = new TtsRequestQueue(() => ({ current: cursor, next: "b", currentReady: false }))
     const owner = new AbortController()
     const failure = new TtsRequestFailure("quota-exhausted", 429, 30_000)
     const first = queue.request({
       segmentId: "a",
+      cycle,
       scope: "google:one",
       signal: owner.signal,
       async run() {
@@ -261,6 +345,7 @@ describe("shared playback request queue", () => {
     const blocked = vi.fn(async () => {})
     const rest = queue.request({
       segmentId: "b",
+      cycle,
       scope: "google:one",
       signal: owner.signal,
       run: blocked,
@@ -275,11 +360,30 @@ describe("shared playback request queue", () => {
     cursor = "different"
     await queue.request({
       segmentId: cursor,
+      cycle,
       scope: "google:two",
       signal: owner.signal,
       run: blocked,
     })
     expect(blocked).toHaveBeenCalledTimes(1)
+
+    queue.cancelAll()
+    cursor = "after-stop"
+    const next = (kind: TtsPlaybackCycle["kind"]) =>
+      queue.request({
+        segmentId: cursor,
+        cycle: { kind },
+        scope: "google:one",
+        signal: owner.signal,
+        run: blocked,
+      })
+    await vi.advanceTimersByTimeAsync(29_999)
+    await expect(next("automatic")).rejects.toBe(failure)
+    await expect(next("explicit")).rejects.toBe(failure)
+    expect(blocked).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await next("explicit")
+    expect(blocked).toHaveBeenCalledTimes(2)
   })
 })
 

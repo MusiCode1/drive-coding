@@ -83,6 +83,7 @@ export async function executeSpeakerFetchJob(
       text,
       messageId: job.messageId,
       signal: attempt.signal,
+      cycle: job.cycle,
       requests: deps.requests,
       item: { id: job.segmentId, display: job.display },
       showProviderProgress: deps.settings.showPlaybackSegments,

@@ -30,7 +30,7 @@ import { PlaybackSegmentDisplay } from "$lib/features/playback-segments/playback
 import type { Bubble } from "$lib/types/bubble"
 import { safeUUID } from "$lib/util/uuid"
 import type { AgentSession } from "./agent-session.svelte"
-import { fetchBubblePlaybackSegment } from "./bubble-player-segment"
+import { type BubblePlaybackDeps, fetchBubblePlaybackSegment } from "./bubble-player-segment"
 import { ttsCapabilities } from "./capabilities.svelte"
 import type { Settings } from "./settings.svelte"
 import { speechLabels } from "./speech-labels"
@@ -206,7 +206,14 @@ export class BubblePlayer implements SegmentOwner {
 
     // שלב 1: reserve כל הסגמנטים לפלייליסט (reserve-on-enqueue)
     // nav-retain: כל reserve מקבל refetch thunk עם הטקסט + provider בסקופ (finding #1)
-    const deps = { playlist: this.#playlist, settings: this.#settings, provider, voiceId, modelId }
+    const deps: BubblePlaybackDeps = {
+      playlist: this.#playlist,
+      settings: this.#settings,
+      provider,
+      voiceId,
+      modelId,
+      cycle: { kind: "explicit" },
+    }
     const segments = parts.map((part) => ({
       id: safeUUID(),
       display: new PlaybackSegmentDisplay(part),

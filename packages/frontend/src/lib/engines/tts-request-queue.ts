@@ -8,7 +8,10 @@ const MAX_TIMER_MS = 2_147_483_647
 
 type QueueProgress = "queued" | "rate-limited" | "quota-exhausted" | "authorization"
 
+export type TtsPlaybackCycle = { readonly kind: "automatic" | "explicit" }
+
 type Request = {
+  cycle: TtsPlaybackCycle
   segmentId: string
   scope: string
   signal: AbortSignal
@@ -30,7 +33,7 @@ type Hold = {
   until: number
   probe?: Job
   closed: boolean
-  restartRequired: boolean
+  explicitOnly: boolean
 }
 
 export type PlaybackRequestWindow = {
@@ -44,6 +47,7 @@ export class TtsRequestQueue {
   readonly #jobs = new Map<string, Job>()
   readonly #active = new Set<Job>()
   readonly #holds = new Map<string, Hold>()
+  readonly #failedCycles = new WeakMap<TtsPlaybackCycle, Map<string, Hold>>()
   #timer?: ReturnType<typeof setTimeout>
 
   constructor(private readonly playbackWindow: () => PlaybackRequestWindow | undefined) {}
@@ -62,9 +66,10 @@ export class TtsRequestQueue {
     if (previous) return previous.done
 
     const hold = this.#holds.get(request.scope)
-    if (hold?.closed && (hold.restartRequired || hold.until > Date.now())) {
-      this.#reportHold(request, hold)
-      return Promise.reject(hold.error)
+    const blocked = this.#blockedHold(request, hold)
+    if (blocked) {
+      this.#reportHold(request, blocked)
+      return Promise.reject(blocked.error)
     }
 
     const { promise, resolve, reject } = Promise.withResolvers<void>()
@@ -111,7 +116,6 @@ export class TtsRequestQueue {
     clearTimeout(this.#timer)
     this.#timer = undefined
     for (const id of this.#jobs.keys()) this.cancel(id)
-    for (const hold of this.#holds.values()) hold.restartRequired = false
   }
 
   pump(): void {
@@ -130,13 +134,18 @@ export class TtsRequestQueue {
       const job = this.#jobs.get(id)
       if (!job || job.attempt) continue
       const hold = this.#holds.get(job.scope)
-      if (hold?.until && hold.until > Date.now()) {
+      const blocked = this.#blockedHold(job, hold)
+      if (blocked) {
+        this.#reportHold(job, blocked)
+        this.#settle(job, blocked.error, true)
+        continue
+      }
+      if (hold && !hold.closed && hold.until > Date.now()) {
         wakeAt = Math.min(wakeAt, hold.until)
         continue
       }
       if (hold?.probe) continue
-      if (hold?.closed) this.#holds.delete(job.scope)
-      else if (hold) hold.probe = job
+      if (hold) hold.probe = job
       void this.#start(job)
     }
     if (Number.isFinite(wakeAt)) {
@@ -149,7 +158,6 @@ export class TtsRequestQueue {
 
   async #start(job: Job): Promise<void> {
     const attempt = new AbortController()
-    const startingHold = this.#holds.get(job.scope)
     job.attempt = attempt
     job.firstAudio = false
     this.#active.add(job)
@@ -164,7 +172,7 @@ export class TtsRequestQueue {
         this.pump()
       })
       attempt.signal.throwIfAborted()
-      if (startingHold?.probe === job && this.#holds.get(job.scope) === startingHold) {
+      if (this.#holds.get(job.scope)?.probe === job) {
         this.#holds.delete(job.scope)
       }
       this.#settle(job)
@@ -183,40 +191,58 @@ export class TtsRequestQueue {
   #handleFailure(job: Job, error: unknown): void {
     const failure = classifyTtsFailure(error)
     const hold = this.#holds.get(job.scope)
-    if (hold?.closed && (hold.restartRequired || hold.until > Date.now())) {
-      this.#reportHold(job, hold)
-      this.#settle(job, hold.error, true)
+    const blocked = this.#blockedHold(job, hold)
+    if (blocked && hold?.probe !== job) {
+      this.#reportHold(job, blocked)
+      this.#settle(job, blocked.error, true)
       return
     }
-    if (failure.reason === "failed" || job.firstAudio) {
+    if (failure.reason === "failed") {
       this.#settle(job, failure, true)
+      if (hold?.probe === job) this.#holdScope(job, { ...hold, probe: undefined, closed: true })
       return
     }
 
     const rateLimit = failure.reason === "rate-limited"
-    const closed = !rateLimit || hold?.probe === job
-    const delay = failure.retryAfterMs ?? (rateLimit ? DEFAULT_COOLDOWN_MS : Infinity)
-    const nextHold = {
+    const closed = !rateLimit || job.firstAudio || hold?.probe === job || hold?.closed === true
+    const delay = failure.retryAfterMs ?? (rateLimit ? DEFAULT_COOLDOWN_MS : undefined)
+    this.#holdScope(job, {
       error: failure,
-      until: Math.max(Date.now() + delay, hold?.until ?? 0),
+      until: Math.max(delay === undefined ? 0 : Date.now() + delay, hold?.until ?? 0),
       // A late 429 from another request must leave a recovery probe in control.
       probe: closed ? undefined : hold?.probe,
       closed,
-      restartRequired: rateLimit && closed,
-    }
-    this.#holds.set(job.scope, nextHold)
+      explicitOnly: delay === undefined || (rateLimit && hold?.explicitOnly === true),
+    })
+  }
 
+  #holdScope(job: Job, hold: Hold): void {
+    this.#holds.set(job.scope, hold)
+    if (hold.closed) {
+      const scopes = this.#failedCycles.get(job.cycle) ?? new Map<string, Hold>()
+      scopes.set(job.scope, hold)
+      this.#failedCycles.set(job.cycle, scopes)
+    }
     for (const pending of this.#jobs.values()) {
       if (pending.scope !== job.scope || (pending.attempt && pending !== job)) continue
-      this.#reportHold(pending, nextHold)
-      if (closed) this.#settle(pending, failure, true)
+      if (hold.closed && pending.cycle !== job.cycle) continue
+      this.#reportHold(pending, hold)
+      if (hold.closed) this.#settle(pending, hold.error, true)
     }
+  }
+
+  #blockedHold(request: Request, hold: Hold | undefined): Hold | undefined {
+    const failed = this.#failedCycles.get(request.cycle)?.get(request.scope)
+    if (failed) return failed
+    if (!hold?.closed) return undefined
+    if (hold.explicitOnly && request.cycle.kind !== "explicit") return hold
+    return hold.until > Date.now() ? hold : undefined
   }
 
   #reportHold(request: Request, hold: Hold): void {
     const reason = hold.error.reason
     if (reason !== "failed") {
-      request.onStatus?.(reason, Number.isFinite(hold.until) ? hold.until : undefined)
+      request.onStatus?.(reason, hold.until || undefined)
     }
   }
 

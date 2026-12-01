@@ -9,7 +9,7 @@ import type { SpeechPace, SpeechTone } from "@drive-coding/core/voice/tts-types"
 import { resolveTts, type TtsModelPreferences } from "../adapters/voice/tts-resolve"
 import type { SegmentOpts } from "../engines/audio-sink"
 import { requestPlaybackAudio } from "../engines/request-playback-audio"
-import type { TtsRequestQueue } from "../engines/tts-request-queue"
+import type { TtsPlaybackCycle, TtsRequestQueue } from "../engines/tts-request-queue"
 import type { PlaybackSegmentDisplay } from "../features/playback-segments/playback-segment-display.svelte"
 import { ttsCapabilities } from "./capabilities.svelte"
 
@@ -23,6 +23,7 @@ export type SpeakerTtsSynthInput = {
   text: string
   messageId: string | null
   signal: AbortSignal
+  cycle: TtsPlaybackCycle
   requests: TtsRequestQueue
   item: { id: string; display: PlaybackSegmentDisplay }
   showProviderProgress: boolean
@@ -56,6 +57,7 @@ export async function synthesizeSpeakerSegment(input: SpeakerTtsSynthInput): Pro
       signal: input.signal,
       directing: { pace: input.geminiPace, tone: input.geminiTone },
     },
+    input.cycle,
     input.showProviderProgress,
     (stream, attempt) =>
       input.prepare(stream, attempt, {

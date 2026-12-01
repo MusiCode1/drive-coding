@@ -1004,10 +1004,10 @@
       "codeLines": 12
     },
     "packages/frontend/src/lib/view-models/speaker.svelte.ts": {
-      "metric": 709,
+      "metric": 676,
       "impurity": 4,
       "class": "mixed",
-      "codeLines": 445
+      "codeLines": 429
     },
     "packages/frontend/src/lib/view-models/theme.svelte.ts": {
       "metric": 49,
