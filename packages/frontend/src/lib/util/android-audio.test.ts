@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { MicFrames } from "../engines/mic-frames.js"
 import { androidMicrophone, captureAudio } from "./android-audio.js"
 
 const productUa = "Mozilla/5.0 DriveCodingAndroid/1"
@@ -123,6 +124,103 @@ describe("Android product microphone", () => {
     policy.resolve(profileHead())
     await expect(preparing).rejects.toMatchObject({ name: "AbortError" })
     expect(postMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([null, "selected-mic"])(
+    "does not ask for Android PCM capture after Stop during HEAD (%s)",
+    async (deviceId) => {
+      const policy = Promise.withResolvers<Response>()
+      const fetch = vi.fn(() => policy.promise)
+      const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] }))
+      const port = {
+        onmessage: undefined as ((event: { data: string }) => void) | undefined,
+        postMessage: vi.fn((data: string) => {
+          port.onmessage?.({ data: JSON.stringify({ id: JSON.parse(data).id, ok: true }) })
+        }),
+      }
+      vi.stubGlobal("fetch", fetch)
+      vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
+      stubProfile(port)
+      const mic = new MicFrames()
+      const starting = mic.start(deviceId)
+      const cancelled = expect(starting).rejects.toMatchObject({ name: "AbortError" })
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+      await mic.stop()
+      policy.resolve(profileHead())
+      await cancelled
+      expect(port.postMessage).not.toHaveBeenCalled()
+      expect(getUserMedia).not.toHaveBeenCalled()
+      expect(fetch).toHaveBeenCalledOnce()
+    },
+  )
+
+  it("sends Stop for the pending PCM prepare before its Android ACK arrives", async () => {
+    type Request = { action: string; id: string; session: string }
+    const prepare = Promise.withResolvers<Request>()
+    const sent: Request[] = []
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] }))
+    const port = {
+      onmessage: undefined as ((event: { data: string }) => void) | undefined,
+      reply(id: string) {
+        this.onmessage?.({ data: JSON.stringify({ id, ok: true }) })
+      },
+      postMessage(data: string) {
+        const request = JSON.parse(data) as Request
+        sent.push(request)
+        if (request.action === "prepare") prepare.resolve(request)
+        if (request.action === "stop") this.reply(request.id)
+      },
+    }
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => profileHead()),
+    )
+    vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
+    stubProfile(port)
+    const mic = new MicFrames()
+    const starting = mic.start()
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AbortError" })
+    const pending = await prepare.promise
+    await mic.stop()
+    const issuedBeforeAck = sent.slice()
+    port.reply(pending.id)
+    await cancelled
+    expect(issuedBeforeAck).toMatchObject([
+      { action: "prepare", session: pending.session },
+      { action: "stop", session: pending.session },
+    ])
+    expect(sent).toHaveLength(2)
+    expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it("releases the Android permit immediately while PCM getUserMedia is pending", async () => {
+    const stopTrack = vi.fn()
+    const media = Promise.withResolvers<{ getTracks(): Array<{ stop(): void }> }>()
+    const getUserMedia = vi.fn(() => media.promise)
+    const port = {
+      onmessage: undefined as ((event: { data: string }) => void) | undefined,
+      postMessage: vi.fn((data: string) => {
+        port.onmessage?.({ data: JSON.stringify({ id: JSON.parse(data).id, ok: true }) })
+      }),
+    }
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => profileHead()),
+    )
+    vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
+    stubProfile(port)
+    const mic = new MicFrames()
+    const starting = mic.start()
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AbortError" })
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce())
+    await mic.stop()
+    const issuedBeforeMedia = port.postMessage.mock.calls.slice()
+    media.resolve({ getTracks: () => [{ stop: stopTrack }] })
+    await cancelled
+    expect(issuedBeforeMedia).toHaveLength(2)
+    expect(issuedBeforeMedia[1]?.[0]).toContain('"action":"stop"')
+    expect(port.postMessage).toHaveBeenCalledTimes(2)
+    expect(stopTrack).toHaveBeenCalledOnce()
   })
 
   it.each([

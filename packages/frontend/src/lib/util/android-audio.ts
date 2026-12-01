@@ -76,7 +76,14 @@ function webMessageMicrophone(port: Port): AndroidMicrophone {
     async prepare(session, signal) {
       await requireAndroidProfile()
       signal?.throwIfAborted()
-      await send("prepare", session)
+      const cancel = () => void send("stop", session).catch(() => {})
+      signal?.addEventListener("abort", cancel, { once: true })
+      try {
+        await send("prepare", session)
+        signal?.throwIfAborted()
+      } finally {
+        signal?.removeEventListener("abort", cancel)
+      }
     },
     start: (session) => send("start", session),
     stop: (session) => send("stop", session),
@@ -106,14 +113,33 @@ export function androidMicrophone(): AndroidMicrophone | undefined {
   if (Capacitor?.getPlatform?.() === "android") return Capacitor.Plugins?.ProbeMicrophone
 }
 
-export async function captureAudio(constraints: MediaStreamConstraints): Promise<MediaStream> {
+export async function captureAudio(
+  constraints: MediaStreamConstraints,
+  signal?: AbortSignal,
+): Promise<MediaStream> {
+  signal?.throwIfAborted()
   if (!isAndroidApp()) return navigator.mediaDevices.getUserMedia(constraints)
   const microphone = androidMicrophone()
   const session = { session: crypto.randomUUID() }
-  try {
-    await microphone?.prepare?.(session)
-    return await navigator.mediaDevices.getUserMedia(constraints)
-  } finally {
+  let prepared = false
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
     void microphone?.stop(session).catch(() => {})
+  }
+  try {
+    await microphone?.prepare?.(session, signal)
+    prepared = true
+    signal?.throwIfAborted()
+    signal?.addEventListener("abort", release, { once: true })
+    return await navigator.mediaDevices.getUserMedia(constraints)
+  } catch (error) {
+    signal?.throwIfAborted()
+    throw error
+  } finally {
+    signal?.removeEventListener("abort", release)
+    // While prepare is pending it owns canceling its own native request.
+    if (prepared || !signal?.aborted) release()
   }
 }

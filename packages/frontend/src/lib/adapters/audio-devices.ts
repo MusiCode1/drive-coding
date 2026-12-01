@@ -25,14 +25,17 @@ export function onDeviceChange(cb: () => void): () => void {
   return () => md.removeEventListener("devicechange", cb)
 }
 
-export async function openAudioStream(deviceId: string | null): Promise<OpenedStream> {
+export async function openAudioStream(
+  deviceId: string | null,
+  signal?: AbortSignal,
+): Promise<OpenedStream> {
   const md = navigator.mediaDevices
   if (!md?.getUserMedia) {
     throw new Error("getUserMedia unavailable")
   }
 
   const openDefault = async (): Promise<OpenedStream> => {
-    const stream = await captureAudio({ audio: true })
+    const stream = await captureAudio({ audio: true }, signal)
     return { stream, deviceId: null, fellBack: false }
   }
 
@@ -41,17 +44,16 @@ export async function openAudioStream(deviceId: string | null): Promise<OpenedSt
   }
 
   try {
-    const stream = await captureAudio({
-      audio: { deviceId: { exact: deviceId } },
-    })
+    const stream = await captureAudio({ audio: { deviceId: { exact: deviceId } } }, signal)
     return { stream, deviceId, fellBack: false }
   } catch (firstErr) {
+    signal?.throwIfAborted()
     const name = firstErr instanceof Error ? firstErr.name : "UnknownError"
     console.warn("openAudioStream: exact deviceId failed, falling back to default", {
       deviceId,
       errName: name,
     })
-    const stream = await captureAudio({ audio: true })
+    const stream = await captureAudio({ audio: true }, signal)
     return { stream, deviceId: null, fellBack: true }
   }
 }

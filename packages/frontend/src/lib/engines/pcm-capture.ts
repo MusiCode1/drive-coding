@@ -19,7 +19,7 @@ export type PcmCapture = {
 export async function openPcmCapture(options: CaptureOptions): Promise<PcmCapture> {
   const { signal, onFrame } = options
   signal.throwIfAborted()
-  const { stream } = await openAudioStream(options.deviceId ?? null)
+  const { stream } = await openAudioStream(options.deviceId ?? null, signal)
   let context: AudioContext | undefined
   let processor: AudioWorkletNode | undefined
   let closing: Promise<void> | undefined
