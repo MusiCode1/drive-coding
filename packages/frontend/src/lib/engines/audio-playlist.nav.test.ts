@@ -692,7 +692,6 @@ describe("AudioPlaylist — ניווט (A4)", () => {
     expect(invalidate).not.toHaveBeenCalled()
   })
 
-
   it("(lifecycle-4b) stop()+reserve() → loop אחד בלבד", async () => {
     const sink = makeMockSink()
     const playlist = new AudioPlaylist(sink, undefined, { reserveTimeoutMs: 5000 })
@@ -732,8 +731,7 @@ describe("AudioPlaylist — ניווט (A4)", () => {
     }
     expect(playlist.cursor).toBe(4)
 
-    const playingCount = () =>
-      playlist.items.filter((it) => it.state === "playing").length
+    const playingCount = () => playlist.items.filter((it) => it.state === "playing").length
 
     playlist.prev()
     await flush(playlist, sink)
@@ -742,6 +740,107 @@ describe("AudioPlaylist — ניווט (A4)", () => {
     playlist.prev()
     await flush(playlist, sink)
     expect(playingCount()).toBeLessThanOrEqual(1)
+  })
+
+  it.each([false, true])(
+    "continues forward after three previous presses (evicted audio: %s)",
+    async (evicted) => {
+      const sink = makeMockSink()
+      const playlist = new AudioPlaylist(sink)
+      const owner = {
+        invalidate: vi.fn(),
+        refetch: vi.fn((id: string) => {
+          queueMicrotask(() => {
+            sink.noteBuffered(id)
+            playlist.markReady(id)
+          })
+        }),
+      }
+      installSyncInvariantChecks(playlist, sink)
+
+      for (let n = 1; n <= 11; n++) {
+        const id = `s${n}`
+        playlist.reserve(id, key(n), "message", owner)
+        sink.noteBuffered(id)
+        playlist.markReady(id)
+      }
+      await flush(playlist, sink)
+      for (let n = 1; n < 10; n++) {
+        sink.resolvePlay(`s${n}`)
+        await flush(playlist, sink)
+      }
+      expect(playlist.currentSegmentId).toBe("s10")
+
+      for (const id of ["s9", "s8", "s7"]) {
+        playlist.prev()
+        await flush(playlist, sink)
+        expect(playlist.currentSegmentId).toBe(id)
+      }
+      if (evicted) {
+        sink.bufferedSegments.delete("s8")
+        sink.completedSegments.delete("s8")
+      }
+
+      const replayStart = sink.playOrder.length - 1
+      for (const id of ["s7", "s8", "s9", "s10"]) {
+        sink.resolvePlay(id)
+        await flush(playlist, sink)
+      }
+      expect(sink.playOrder.slice(replayStart)).toEqual(["s7", "s8", "s9", "s10", "s11"])
+      expect(owner.refetch.mock.calls).toEqual(evicted ? [["s8"]] : [])
+      playlist.stop()
+    },
+  )
+
+  it("uses the latest target when navigating while paused after audio becomes ready", async () => {
+    const sink = makeMockSink()
+    const playlist = new AudioPlaylist(sink)
+    installSyncInvariantChecks(playlist, sink)
+
+    playlist.reserve("s0", key(0), "message")
+    playlist.reserve("s1", key(1), "message")
+    playlist.markReady("s0")
+    await flush(playlist, sink)
+    sink.resolvePlay("s0")
+    await flush(playlist, sink)
+
+    playlist.pause()
+    sink.noteBuffered("s1")
+    playlist.markReady("s1")
+    await flush(playlist, sink)
+    playlist.prev()
+    await flush(playlist, sink)
+    expect(sink.playOrder).toEqual(["s0"])
+
+    playlist.resume()
+    await flush(playlist, sink)
+    expect(sink.playOrder).toEqual(["s0", "s0"])
+    sink.resolvePlay("s0")
+    await flush(playlist, sink)
+    expect(sink.playOrder).toEqual(["s0", "s0", "s1"])
+    playlist.stop()
+  })
+
+  it("does not advance when rapid previous and next land back on the playing segment", async () => {
+    const sink = makeMockSink()
+    const playlist = new AudioPlaylist(sink)
+    installSyncInvariantChecks(playlist, sink)
+
+    for (const [seq, id] of ["s0", "s1", "s2"].entries()) {
+      playlist.reserve(id, key(seq), "message")
+      sink.noteBuffered(id)
+      playlist.markReady(id)
+    }
+    await flush(playlist, sink)
+    sink.resolvePlay("s0")
+    await flush(playlist, sink)
+
+    playlist.prev()
+    playlist.next()
+    await flush(playlist, sink)
+    expect(sink.playOrder).toEqual(["s0", "s1", "s1"])
+    expect(playlist.currentSegmentId).toBe("s1")
+    playlist.stop()
   })
 
   it("(lifecycle-4c) insert לפני cursor בזמן ניגון — cursor עוקב אחרי segmentId", async () => {
@@ -765,5 +864,4 @@ describe("AudioPlaylist — ניווט (A4)", () => {
 
     expect(playlist.items[playlist.cursor]?.segmentId).toBe(playingId)
   })
-
 })

@@ -34,6 +34,7 @@ import type { PlaybackSegmentDisplay } from "$lib/features/playback-segments/pla
 import {
   insertPlaylistItem,
   invalidateIncompleteItem,
+  PlaylistReplay,
   waitForPlaylistItem,
 } from "./audio-playlist-admission"
 import { lastPlayedIndex, recordPlaylistSkip, summarizePlaylist } from "./audio-playlist-display"
@@ -152,7 +153,6 @@ export class AudioPlaylist {
   #onPlaybackStart?: () => void
   readonly #reserveTimeoutMs: number
   #playing = false // re-entrancy guard
-  #stopped = false // אמת כש-stop() נקרא — #playLoop בודק אחרי כל await
   // לכל item ממתין — פונקציה שמפעילה אותו (נקראת כש-markReady/markError)
   #itemResolvers: Map<string, () => void> = new Map()
   // A3: resolver לשחרור pause — נקרא ע"י resume()
@@ -174,12 +174,7 @@ export class AudioPlaylist {
       },
     }
   })
-  /**
-   * ─── slice playlist-no-orphans ───
-   * האינדקס שאליו הגענו **בכוונה** (ניווט או איסוף-יתום). רק שם פריט
-   * `done` מנוגן שוב; בזחילה קדימה `done` נחצה בלי להישמע.
-   */
-  #jumpTarget: number | null = null
+  readonly #replay = new PlaylistReplay()
   #navResolve: (() => void) | null = null
   // nav-retain fix: resolver נפרד ל-idle-park. חייב להיות נפרד מ-#navResolve
   // (של #playWithNav) — אחרת reserve() בזמן נגינה פעילה יקטע את ה-play-race → קקפוניה.
@@ -471,9 +466,14 @@ export class AudioPlaylist {
    * (4) navSignal — מעיר את ה-#playLoop מה-await play.
    */
   #navigate(newIndex: number, resetTarget: boolean): void {
-    this.#audioStream.stopPlayback?.()
     const currentItem = this.items[this.#cursor]
     const targetItem = this.items[newIndex]
+    const origin = currentItem ?? this.items.at(-1)
+    this.#replay.navigate(
+      targetItem?.segmentId,
+      newIndex < this.#cursor ? origin?.orderKey : undefined,
+    )
+    this.#audioStream.stopPlayback?.()
     const cancel = (segmentId: string) => this.#audioStream.cancel(segmentId)
     const invalidate = (item: PlaylistItem) =>
       this.#notifyOwnerInvalidate(item.segmentId, item.owner)
@@ -508,8 +508,6 @@ export class AudioPlaylist {
     // (3) cursor חדש
     this.#cursor = newIndex
     this.ttsRequests.retainActive(landed?.segmentId, this.items[newIndex + 1]?.segmentId)
-    // slice playlist-no-orphans: הגעה **מכוונת** — כאן `done` מנוגן שוב.
-    this.#jumpTarget = newIndex
 
     // (4) פתור signals — גם play-race (#navResolve, לקטיעת ה-play הנוכחי)
     //     וגם park (#parkResolve), כי ניווט יכול לקרות בזמן נגינה או בזמן idle-park.
@@ -537,7 +535,6 @@ export class AudioPlaylist {
    */
   stop(): void {
     this.#loopGeneration += 1
-    this.#stopped = true
     this.transport = "stopped"
     this.ttsRequests.cancelAll()
     this.#audioStream.stopPlayback?.()
@@ -562,14 +559,14 @@ export class AudioPlaylist {
         }
       }
     }
-    // פתור את כל ה-resolvers כדי לשחרר המתנות תקועות (#playLoop יבדוק #stopped)
+    // פתור את כל ה-resolvers כדי לשחרר המתנות תקועות (הדור הקודם יזהה את העצירה)
     for (const resolve of this.#itemResolvers.values()) {
       resolve()
     }
     this.#itemResolvers.clear()
     this.items = []
+    this.#replay.clear()
     this.#playing = false
-    this.#stopped = false // אפס כדי לאפשר reserve() עתידי
     this.state = "idle"
     this.currentSegmentId = null
     this.#cursor = 0 // A4: אפס cursor
@@ -619,6 +616,7 @@ export class AudioPlaylist {
         // ⚠️ הסריקה מתקנת את ה**אינווריאנטה** ולא מסלול-הכנסה מסוים: כל דרך
         // עתידית שתכניס פריט מאחורי ה-cursor תירפא כאן מעצמה.
         if (this.#cursor >= this.items.length) {
+          this.#replay.clear()
           // ⚠️ **רק יתום שאחריו לא נוגן דבר.** אם התחלנו כבר קטע 33, אסור
           // לחזור ל-32 — השמעתו עכשיו תהיה מחוץ לסדר, וזה גרוע מהשמטתו.
           // אבל אם 32 נוגן, התקדמנו, ו-33 נשאר `ready` — 33 כן צריך להישמע.
@@ -630,7 +628,6 @@ export class AudioPlaylist {
           const orphan = this.items.findIndex((it, k) => k > lastPlayed && pending(it.state))
           if (orphan !== -1) {
             this.#cursor = orphan
-            this.#jumpTarget = orphan
             continue
           }
 
@@ -674,40 +671,15 @@ export class AudioPlaylist {
           continue
         }
 
-        // nav-retain: item done/skipped/ready + isComplete → replay מיידי
-        // ⚠️ `done`/`skipped` מנוגנים-מחדש **רק בהגעה מכוונת** (#jumpTarget).
-        if (
-          (item.state === "ready" ||
-            ((item.state === "done" || item.state === "skipped") &&
-              this.#cursor === this.#jumpTarget)) &&
-          this.#isComplete(item.segmentId)
-        ) {
-          // A3: בדוק pause לפני play
-          if (this.transport === "paused") {
-            await this.#waitForResume()
-            if (isDeadLoop()) break
+        const navigationRevision = this.#replay.revision
+        if (this.#replay.shouldReplay(item)) {
+          if (this.#isComplete(item.segmentId)) {
+            item.state = "ready"
+          } else if (item.state === "done" && item.owner) {
+            item.state = "reserved"
+            item.needsRefetch = true
+            this.#notifyOwnerInvalidate(item.segmentId, item.owner)
           }
-          const transportAfterResume = this.transport as AudioPlaylistTransport
-          if (transportAfterResume === "stopped" || isDeadLoop()) break
-
-          item.state = "playing"
-          this.currentSegmentId = item.segmentId
-          try {
-            await this.#playWithNav(item.segmentId)
-          } catch {
-            // בוטל / שגיאה → דלג
-          }
-          if (isDeadLoop()) break
-          // בדוק אם ניווט שינה cursor
-          const navigated = this.items[this.#cursor]?.segmentId !== item.segmentId
-          if (!navigated) {
-            item.state = "done"
-            this.currentSegmentId = null
-            this.#cursor++
-          } else {
-            this.currentSegmentId = null
-          }
-          continue
         }
 
         if (item.state === "reserved" || item.state === "loading") {
@@ -728,9 +700,7 @@ export class AudioPlaylist {
           )
           if (isDeadLoop()) break // stop() נקרא תוך כדי המתנה
           // A4: בדוק אם ניווט שינה את ה-cursor בזמן ה-await
-          if (this.items[this.#cursor]?.segmentId !== item.segmentId) {
-            continue
-          }
+          if (this.#replay.revision !== navigationRevision) continue
           if (!resolved) {
             // skip-telemetry: היה `item.state = "skipped"` שקט. עכשיו מתועד,
             // ו-`reconsiderable` הופך אותו למועמד לאיסוף אם יחזור מאוחר.
@@ -757,6 +727,7 @@ export class AudioPlaylist {
           if (this.transport === "paused") {
             await this.#waitForResume()
             if (isDeadLoop()) break
+            if (this.#replay.revision !== navigationRevision) continue
           }
           const transportAfterResume = this.transport as AudioPlaylistTransport
           if (transportAfterResume === "stopped" || isDeadLoop()) break
@@ -771,20 +742,16 @@ export class AudioPlaylist {
           }
           if (isDeadLoop()) break // stop() נקרא תוך כדי play
           // A4: בדוק אם ניווט שינה את ה-cursor בזמן ה-play
-          const navigated = this.items[this.#cursor]?.segmentId !== item.segmentId
-          if (!navigated) {
+          if (this.#replay.revision === navigationRevision) {
             if (this.#isComplete(item.segmentId)) {
               item.state = "done"
             } else {
               item.state = "reserved"
               item.needsRefetch = true
             }
-            this.currentSegmentId = null
             this.#cursor++
-          } else {
-            // ניווט קרה — cursor כבר מצביע על item החדש
-            this.currentSegmentId = null
           }
+          this.currentSegmentId = null
           continue
         }
 

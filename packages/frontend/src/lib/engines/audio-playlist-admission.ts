@@ -1,4 +1,4 @@
-import { compareOrderKey } from "@drive-coding/core/voice/tts-queue"
+import { compareOrderKey, type OrderKey } from "@drive-coding/core/voice/tts-queue"
 import type { PlaylistItem } from "./audio-playlist.svelte"
 
 export function insertPlaylistItem(
@@ -52,5 +52,36 @@ export function invalidateIncompleteItem(
     item.state = "reserved"
     item.needsRefetch = true
     invalidate(item)
+  }
+}
+
+/** Explicit navigation can replay its target and, when rewinding, already played audio through its origin. */
+export class PlaylistReplay {
+  revision = 0
+  #target?: string
+  #through?: OrderKey
+
+  navigate(target: string | undefined, rewindFrom: OrderKey | undefined): void {
+    this.revision++
+    this.#target = target
+    if (rewindFrom && (!this.#through || compareOrderKey(rewindFrom, this.#through) > 0)) {
+      this.#through = rewindFrom
+    }
+  }
+
+  shouldReplay(item: PlaylistItem): boolean {
+    if (this.#through && compareOrderKey(item.orderKey, this.#through) > 0)
+      this.#through = undefined
+    const targeted = item.segmentId === this.#target
+    this.#target = undefined
+    return (
+      (item.state === "done" && (targeted || this.#through !== undefined)) ||
+      (item.state === "skipped" && targeted)
+    )
+  }
+
+  clear(): void {
+    this.#target = undefined
+    this.#through = undefined
   }
 }

@@ -746,10 +746,10 @@
       "codeLines": 82
     },
     "packages/frontend/src/lib/engines/audio-playlist.svelte.ts": {
-      "metric": 846,
-      "impurity": 8,
+      "metric": 813,
+      "impurity": 6,
       "class": "mixed",
-      "codeLines": 491
+      "codeLines": 471
     },
     "packages/frontend/src/lib/engines/config-change-socket.ts": {
       "metric": 76,
