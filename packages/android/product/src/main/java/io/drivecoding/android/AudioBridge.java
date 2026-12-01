@@ -15,6 +15,7 @@ import org.json.JSONObject;
 
 final class AudioBridge {
     static final String NOTIFICATIONS_REQUIRED = "Enable voice call notifications so you can stop the microphone.";
+    private static final String MICROPHONE_CONTRACT = "drive-coding.android.microphone/1";
     private static final long REQUEST_TIMEOUT_MS = 30_000;
     private static final long STOP_GRACE_MS = 1_500;
     private static final int MAX_MESSAGE_SIZE = 2_048;
@@ -56,7 +57,11 @@ final class AudioBridge {
             if (id == null) return;
             String action = checkedString(object, "action");
             String session = checkedString(object, "session");
-            if (session == null || action == null || object.length() != 3) {
+            if (!MICROPHONE_CONTRACT.equals(object.opt("contract"))) {
+                send(reply, json("id", id, "ok", false, "error", "This page has an incompatible microphone bridge."));
+                return;
+            }
+            if (session == null || action == null || object.length() != 4) {
                 send(reply, json("id", id, "ok", false, "error", "Invalid microphone request."));
                 return;
             }
@@ -283,6 +288,7 @@ final class AudioBridge {
     private static JSONObject json(Object... fields) {
         var object = new JSONObject();
         try {
+            object.put("contract", MICROPHONE_CONTRACT);
             for (int i = 0; i < fields.length; i += 2) object.put((String) fields[i], fields[i + 1]);
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);

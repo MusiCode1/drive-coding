@@ -130,6 +130,11 @@ it("serves normal browser assets and enforces frame isolation on Android HTML an
     const probe = await app.request("/chat", { headers: { "User-Agent": "DriveCodingProbe/1" } })
     expect(await probe.text()).toBe(originalHtml)
     expect(probe.headers.get("Content-Security-Policy")).toBeNull()
+    const unsupported = await app.request("/chat", {
+      headers: { "User-Agent": "Mozilla/5.0 DriveCodingAndroid/999" },
+    })
+    expect(await unsupported.text()).toBe(originalHtml)
+    expect(unsupported.headers.get("X-Drive-Coding-Android-Profile")).toBeNull()
 
     const asset = await app.request("/_app/immutable/app.js", { headers })
     expect(await asset.text()).toBe("console.log('app')")

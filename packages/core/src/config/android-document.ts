@@ -1,3 +1,11 @@
+export const ANDROID_SHELL_UA = "DriveCodingAndroid/1"
+
+export function advertisedAndroidShell(userAgent: string): string | undefined {
+  return userAgent
+    .split(/\s+/)
+    .find((token) => token === "DriveCodingAndroid" || token.startsWith("DriveCodingAndroid/"))
+}
+
 export const ANDROID_PROFILE_REVISION = "3"
 export const ANDROID_PROFILE_HEADER = "X-Drive-Coding-Android-Profile"
 export const ANDROID_PROFILE_ATTRIBUTE = "data-drive-coding-android-profile"

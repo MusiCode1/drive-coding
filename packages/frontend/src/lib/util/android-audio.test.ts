@@ -3,8 +3,13 @@ import { MicFrames } from "../engines/mic-frames.js"
 import { androidMicrophone, captureAudio } from "./android-audio.js"
 
 const productUa = "Mozilla/5.0 DriveCodingAndroid/1"
+const productContract = "drive-coding.android.microphone/1"
 const productPolicy =
   "frame-src 'none'; child-src 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; worker-src 'self' blob:"
+
+function nativeMessage(fields: Record<string, unknown>): string {
+  return JSON.stringify({ contract: productContract, ...fields })
+}
 
 function stubProfile(
   port: { postMessage(message: string): void },
@@ -42,6 +47,51 @@ describe("Android product microphone", () => {
     expect(getUserMedia).not.toHaveBeenCalled()
   })
 
+  it.each(["DriveCodingAndroid", "DriveCodingAndroid/999"])(
+    "fails closed for an incompatible Android shell advertisement %s",
+    async (shell) => {
+      const getUserMedia = vi.fn()
+      const postMessage = vi.fn()
+      vi.stubGlobal("navigator", {
+        userAgent: `Mozilla/5.0 ${shell}`,
+        mediaDevices: { getUserMedia },
+      })
+      stubProfile({ postMessage })
+      expect(() => androidMicrophone()).toThrow("Update the drive-coding Android app")
+      await expect(captureAudio({ audio: true })).rejects.toThrow(
+        "Update the drive-coding Android app",
+      )
+      expect(postMessage).not.toHaveBeenCalled()
+      expect(getUserMedia).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([undefined, "drive-coding.android.microphone/999"])(
+    "rejects an incompatible native prepare ACK (%s) before browser capture",
+    async (contract) => {
+      const getUserMedia = vi.fn()
+      const port = {
+        onmessage: undefined as ((event: { data: string }) => void) | undefined,
+        postMessage: vi.fn((data: string) => {
+          const { id, action } = JSON.parse(data)
+          const reply =
+            action === "stop"
+              ? nativeMessage({ id, ok: true })
+              : JSON.stringify({ id, ok: true, contract })
+          port.onmessage?.({ data: reply })
+        }),
+      }
+      vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
+      stubProfile(port)
+      await expect(captureAudio({ audio: true })).rejects.toThrow("incompatible microphone bridge")
+      expect(getUserMedia).not.toHaveBeenCalled()
+      expect(port.postMessage.mock.calls.map(([json]) => JSON.parse(json))).toMatchObject([
+        { contract: productContract, action: "prepare" },
+        { contract: productContract, action: "stop" },
+      ])
+    },
+  )
+
   it("leaves browser capture and the local Capacitor probe on their existing paths", async () => {
     const stream = { getTracks: () => [] }
     const getUserMedia = vi.fn(async () => stream)
@@ -49,9 +99,11 @@ describe("Android product microphone", () => {
     const fetch = vi.fn()
     vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0", mediaDevices: { getUserMedia } })
     vi.stubGlobal("fetch", fetch)
-    vi.stubGlobal("window", {})
+    const postMessage = vi.fn()
+    stubProfile({ postMessage })
     expect(androidMicrophone()).toBeUndefined()
     await expect(captureAudio({ audio: true })).resolves.toBe(stream)
+    expect(postMessage).not.toHaveBeenCalled()
 
     vi.stubGlobal("window", {
       Capacitor: { getPlatform: () => "android", Plugins: { ProbeMicrophone: probe } },
@@ -66,7 +118,7 @@ describe("Android product microphone", () => {
       postMessage: (json: string) => void
     } = {
       postMessage: vi.fn((json: string) => {
-        port.onmessage?.({ data: JSON.stringify({ id: JSON.parse(json).id, ok: true }) })
+        port.onmessage?.({ data: nativeMessage({ id: JSON.parse(json).id, ok: true }) })
       }),
     }
     const fetch = vi.fn()
@@ -82,7 +134,11 @@ describe("Android product microphone", () => {
     }
     expect(vi.mocked(port.postMessage).mock.calls.map(([json]) => JSON.parse(json))).toMatchObject(
       ["first", "second"].flatMap((session) =>
-        ["prepare", "start", "stop"].map((action) => ({ session, action })),
+        ["prepare", "start", "stop"].map((action) => ({
+          contract: productContract,
+          session,
+          action,
+        })),
       ),
     )
     expect(fetch).not.toHaveBeenCalled()
@@ -100,7 +156,7 @@ describe("Android product microphone", () => {
     }
     const sent: Message[] = []
     vi.stubGlobal("navigator", { userAgent: productUa })
-    vi.stubGlobal("window", { DriveCodingMicrophone: port })
+    stubProfile(port)
     const microphone = androidMicrophone()
     if (!microphone) throw new Error("No product microphone")
     const onStop = vi.fn()
@@ -108,11 +164,13 @@ describe("Android product microphone", () => {
     const start = microphone.start({ session: "current" })
     expect(sent[0]).toMatchObject({ action: "start", session: "current" })
     port.onmessage?.({ data: JSON.stringify({ event: "stopRequested", session: "current" }) })
+    expect(onStop).not.toHaveBeenCalled()
+    port.onmessage?.({ data: nativeMessage({ event: "stopRequested", session: "current" }) })
     expect(onStop).toHaveBeenCalledWith({ session: "current" })
-    port.onmessage?.({ data: JSON.stringify({ id: sent[0]?.id, ok: true }) })
+    port.onmessage?.({ data: nativeMessage({ id: sent[0]?.id, ok: true }) })
     await expect(start).resolves.toBeUndefined()
     await subscription.remove()
-    port.onmessage?.({ data: JSON.stringify({ event: "stopRequested", session: "older" }) })
+    port.onmessage?.({ data: nativeMessage({ event: "stopRequested", session: "older" }) })
     expect(onStop).toHaveBeenCalledOnce()
   })
 
@@ -137,7 +195,7 @@ describe("Android product microphone", () => {
       const port = {
         onmessage: undefined as ((event: { data: string }) => void) | undefined,
         reply(id: string) {
-          this.onmessage?.({ data: JSON.stringify({ id, ok: true }) })
+          this.onmessage?.({ data: nativeMessage({ id, ok: true }) })
         },
         postMessage(data: string) {
           const request = JSON.parse(data) as Request
@@ -172,7 +230,7 @@ describe("Android product microphone", () => {
     const port = {
       onmessage: undefined as ((event: { data: string }) => void) | undefined,
       postMessage: vi.fn((data: string) => {
-        port.onmessage?.({ data: JSON.stringify({ id: JSON.parse(data).id, ok: true }) })
+        port.onmessage?.({ data: nativeMessage({ id: JSON.parse(data).id, ok: true }) })
       }),
     }
     vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
@@ -214,6 +272,9 @@ describe("Android product microphone", () => {
     stubProfile({ postMessage }, documentProfile)
 
     await expect(androidMicrophone()?.prepare?.({ session: "stale" })).rejects.toThrow(
+      "no isolated Android microphone profile",
+    )
+    await expect(androidMicrophone()?.start({ session: "stale" })).rejects.toThrow(
       "no isolated Android microphone profile",
     )
     expect(fetch).not.toHaveBeenCalled()

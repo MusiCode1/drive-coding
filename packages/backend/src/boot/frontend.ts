@@ -4,6 +4,8 @@ import {
   ANDROID_PROFILE_ATTRIBUTE,
   ANDROID_PROFILE_HEADER,
   ANDROID_PROFILE_REVISION,
+  ANDROID_SHELL_UA,
+  advertisedAndroidShell,
   androidDocumentPolicy,
 } from "@drive-coding/core/config/android-document"
 import { createLogger } from "@drive-coding/core/log"
@@ -41,7 +43,7 @@ export async function registerFrontend(app: Hono, feStaticDir?: string): Promise
     }
     if (!html) return
     c.header("Vary", "User-Agent", { append: true })
-    if (!/(?:^|\s)DriveCodingAndroid\/1(?:\s|$)/.test(c.req.header("User-Agent") ?? "")) return
+    if (advertisedAndroidShell(c.req.header("User-Agent") ?? "") !== ANDROID_SHELL_UA) return
     if (c.res.status !== 200) return
     c.header("Content-Length", undefined)
     c.header("ETag", undefined)
