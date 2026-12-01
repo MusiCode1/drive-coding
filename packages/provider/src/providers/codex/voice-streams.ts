@@ -74,8 +74,11 @@ export function createCodexVoiceStreams(): { toAgent: Transform; fromAgent: Tran
       if (frame && typeof frame.id === "string" && frame.method === undefined) {
         const reply = pending.get(frame.id)
         if (reply) {
-          pending.delete(frame.id)
-          reply(frame.error ? { error: frame.error } : { result: frame.result })
+          const response = voiceReply(frame)
+          if (response) {
+            pending.delete(frame.id)
+            reply(response)
+          }
           return []
         }
       }
@@ -95,11 +98,21 @@ export function createCodexVoiceStreams(): { toAgent: Transform; fromAgent: Tran
 }
 
 type Frame = {
+  jsonrpc?: string
   id?: string | number
   method?: string
   params?: unknown
   result?: unknown
   error?: { code: number; message: string; data?: unknown }
+}
+
+function voiceReply(frame: Frame): VoiceRpcReply | undefined {
+  if (frame.jsonrpc !== "2.0" || "result" in frame === "error" in frame) return undefined
+  if ("result" in frame) return { result: frame.result }
+  if (typeof frame.error?.code === "number" && typeof frame.error.message === "string") {
+    return { error: frame.error }
+  }
+  return undefined
 }
 
 function parseFrame(line: string): Frame | undefined {

@@ -1,4 +1,3 @@
-import { withTimeout } from "@drive-coding/core/async/with-timeout"
 import { createLogger } from "@drive-coding/core/log"
 import { parseExtParams } from "../../extensions/types.js"
 
@@ -22,17 +21,33 @@ type Invoke = (
   method: typeof START | typeof STOP,
   params: Record<string, unknown>,
 ) => Promise<VoiceRpcReply>
+
 type Attempt = {
   id?: string
-  start?: Promise<VoiceRpcReply>
-  close?: Promise<VoiceRpcReply>
+  start?: "pending" | "settled"
+  closing?: Closing
   timer?: ReturnType<typeof setTimeout>
-  pendingStops?: number
-  stopConfirmed?: boolean
+}
+
+type Closing = {
+  reply: Promise<VoiceRpcReply>
+  complete: (reply: VoiceRpcReply) => void
+  deadline?: ReturnType<typeof setTimeout>
+  pendingStops: number
+  earlyStops: number
+  finalStops: number
+  retryAt: number
+  confirmed: boolean
 }
 
 const success = { result: {} }
 const failed = (message: string, code = -32000): VoiceRpcReply => ({ error: { code, message } })
+const disconnected = failed("Voice provider disconnected")
+
+function completeClose(closing: Closing, reply: VoiceRpcReply) {
+  clearTimeout(closing.deadline)
+  closing.complete(reply)
+}
 
 /** One owner per thread on this provider connection, which can outlive an HTTP client or backend. */
 export function createVoiceAttempts(invoke: Invoke) {
@@ -45,75 +60,108 @@ export function createVoiceAttempts(invoke: Invoke) {
     attempt.timer.unref()
   }
 
+  function sendStop(sessionId: string, attempt: Attempt, closing: Closing) {
+    if (disposed || closing.confirmed || closing.pendingStops >= MAX_PENDING_STOPS) return
+    const afterStart = attempt.start !== "pending"
+    // Leave one slot for a definitive Stop even if all safeguards are still unanswered.
+    if (!afterStart && closing.earlyStops >= MAX_PENDING_STOPS - 1) return
+    const delay = closing.retryAt - Date.now()
+    if (delay > 0) {
+      schedule(attempt, () => sendStop(sessionId, attempt, closing), delay)
+      return
+    }
+    const stopNumber = afterStart ? ++closing.finalStops : ++closing.earlyStops
+    closing.pendingStops++
+    closing.retryAt = Date.now() + STOP_ACK_TIMEOUT_MS + STOP_RETRY_MS
+    schedule(
+      attempt,
+      () => sendStop(sessionId, attempt, closing),
+      STOP_ACK_TIMEOUT_MS + STOP_RETRY_MS,
+    )
+    void requestStop(sessionId, attempt, closing, afterStart, stopNumber)
+  }
+
   async function requestStop(
     sessionId: string,
     attempt: Attempt,
+    closing: Closing,
     afterStart: boolean,
-  ): Promise<VoiceRpcReply> {
-    attempt.pendingStops = (attempt.pendingStops ?? 0) + 1
+    stopNumber: number,
+  ) {
     const reply = await invoke(STOP, { sessionId }).catch(() =>
       failed("Voice Stop could not be sent"),
     )
-    attempt.pendingStops--
+    if (disposed) return
+    closing.pendingStops--
+    const unknownSession = `Unknown session: ${sessionId}`
     const absent =
       "error" in reply &&
       reply.error.code === -32602 &&
-      reply.error.message.startsWith("Unknown session:")
-    if (afterStart && ("result" in reply || absent || !attempt.start)) attempt.stopConfirmed = true
-    // Every older Stop must have settled before a new Start can use this thread. An
-    // acknowledgement can confirm the call ended even while that thread is still reserved.
-    if (
-      attempt.stopConfirmed &&
-      attempt.pendingStops === 0 &&
-      attempts.get(sessionId) === attempt
-    ) {
+      (reply.error.message === unknownSession ||
+        reply.error.message === `Invalid params: ${unknownSession}`)
+    if (afterStart && ("result" in reply || absent)) {
+      closing.confirmed = true
       clearTimeout(attempt.timer)
-      attempts.delete(sessionId)
+      completeClose(closing, absent && !attempt.id ? reply : success)
+    } else if (afterStart && stopNumber === 1) {
+      completeClose(closing, reply)
     }
-    return absent && attempt.id ? success : reply
-  }
-
-  async function finish(sessionId: string, attempt: Attempt): Promise<VoiceRpcReply> {
-    if (disposed) return failed("Voice provider disconnected")
-    if (attempt.stopConfirmed) return success
-    const retry = () => schedule(attempt, () => void finish(sessionId, attempt), STOP_RETRY_MS)
-    if ((attempt.pendingStops ?? 0) >= MAX_PENDING_STOPS) {
-      retry()
-      return failed("Voice Stop is still awaiting the provider")
+    // A definitive ACK confirms closure. Older thread-wide Stops can still affect a new Start.
+    if (closing.confirmed) {
+      if (closing.pendingStops === 0) attempts.delete(sessionId)
+      return
     }
-    try {
-      const reply = await withTimeout(
-        () => requestStop(sessionId, attempt, true),
-        STOP_ACK_TIMEOUT_MS,
-      )
-      if ("error" in reply && !attempt.stopConfirmed && !disposed) retry()
-      return reply
-    } catch {
-      if (attempt.stopConfirmed) return success
-      if (!disposed) {
-        log.warn({ pendingStops: attempt.pendingStops }, "Voice Stop acknowledgement timed out")
-        retry()
-      }
-      return failed("Voice Stop acknowledgement timed out")
+    const mostRecent = stopNumber === (afterStart ? closing.finalStops : closing.earlyStops)
+    if (mostRecent && afterStart === (attempt.start !== "pending")) {
+      closing.retryAt = Math.min(closing.retryAt, Date.now() + STOP_RETRY_MS)
     }
+    sendStop(sessionId, attempt, closing)
   }
 
   function close(sessionId: string, attempt: Attempt): Promise<VoiceRpcReply> {
-    if (attempt.stopConfirmed) return Promise.resolve(success)
-    if (attempt.close) return attempt.close
+    if (attempt.closing) {
+      return attempt.closing.confirmed ? Promise.resolve(success) : attempt.closing.reply
+    }
     clearTimeout(attempt.timer)
-    if (!attempt.start) {
+    if (!attempt.start && attempt.id) {
       attempts.delete(sessionId)
       return Promise.resolve(success)
     }
-    // The provider Stop addresses the whole thread. Keep the reservation until the pending
-    // Start and the ensuing Stop have settled, even if the HTTP caller already timed out.
-    schedule(attempt, () => void requestStop(sessionId, attempt, false), PENDING_STOP_MS)
-    attempt.close = attempt.start.then(() => {
-      clearTimeout(attempt.timer)
-      return finish(sessionId, attempt)
+    let complete!: Closing["complete"]
+    const reply = new Promise<VoiceRpcReply>((resolve) => {
+      complete = resolve
     })
-    return attempt.close
+    const closing: Closing = {
+      reply,
+      complete,
+      pendingStops: 0,
+      earlyStops: 0,
+      finalStops: 0,
+      retryAt: 0,
+      confirmed: false,
+    }
+    attempt.closing = closing
+    const waitingForStart = attempt.start === "pending"
+    // The local deadline only answers the caller. The thread stays owned until the pending
+    // Start and all issued Stops settle and a Stop ordered after Start confirms closure.
+    closing.deadline = setTimeout(
+      () => {
+        const startPending = attempt.start === "pending"
+        const message = startPending
+          ? "Voice Start and Stop are still unconfirmed"
+          : "Voice Stop acknowledgement timed out"
+        log.warn({ startPending, pendingStops: closing.pendingStops }, message)
+        completeClose(closing, failed(message))
+      },
+      STOP_ACK_TIMEOUT_MS + (waitingForStart ? PENDING_STOP_MS : 0),
+    )
+    closing.deadline.unref()
+    if (waitingForStart) {
+      schedule(attempt, () => sendStop(sessionId, attempt, closing), PENDING_STOP_MS)
+    } else {
+      sendStop(sessionId, attempt, closing)
+    }
+    return reply
   }
 
   function expiry(sessionId: string, attempt: Attempt, ms: number): VoiceRpcReply {
@@ -122,7 +170,7 @@ export function createVoiceAttempts(invoke: Invoke) {
   }
 
   async function handle(method: string, raw: unknown): Promise<VoiceRpcReply> {
-    if (disposed) return failed("Voice provider disconnected")
+    if (disposed) return disconnected
     try {
       if (method === LEASE) {
         const { sessionId, attemptId, action } = parseExtParams(LEASE, raw)
@@ -133,7 +181,7 @@ export function createVoiceAttempts(invoke: Invoke) {
           attempts.set(sessionId, reserved)
           return expiry(sessionId, reserved, RESERVATION_MS)
         }
-        if (!current?.start || current.close || current.id !== attemptId) {
+        if (!current?.start || current.closing || current.id !== attemptId) {
           return failed("Voice attempt has ended")
         }
         return expiry(sessionId, current, ACTIVE_LEASE_MS)
@@ -142,15 +190,24 @@ export function createVoiceAttempts(invoke: Invoke) {
         const { sessionId, attemptId, ...voice } = parseExtParams(START, raw)
         const current = attempts.get(sessionId)
         if (attemptId && current?.id !== attemptId) return failed("Voice reservation has ended")
-        if (current && (current.start || current.close || !attemptId)) {
+        if (current && (current.start || current.closing || !attemptId)) {
           return failed("Another voice call is active or still closing")
         }
         const attempt = current ?? {}
         attempts.set(sessionId, attempt)
-        attempt.start = invoke(START, { sessionId, ...voice })
+        attempt.start = "pending"
         if (attemptId) expiry(sessionId, attempt, ACTIVE_LEASE_MS)
-        const answer = await attempt.start
-        if (attempt.close) return failed("Voice attempt has ended")
+        const answer = await invoke(START, { sessionId, ...voice }).catch(() =>
+          failed("Voice Start could not be sent"),
+        )
+        if (disposed) return disconnected
+        attempt.start = "settled"
+        if (attempt.closing) {
+          clearTimeout(attempt.timer)
+          attempt.closing.retryAt = 0
+          sendStop(sessionId, attempt, attempt.closing)
+          return failed("Voice attempt has ended")
+        }
         if ("error" in answer) void close(sessionId, attempt)
         return answer
       }
@@ -162,11 +219,10 @@ export function createVoiceAttempts(invoke: Invoke) {
       }
       if (attemptId) return success
       // Older clients can still Stop an unmanaged provider call. Hold the thread until
-      // that provider request settles so it cannot race with a new managed Start.
+      // the provider confirms closure and all pending requests have settled.
       const stopping: Attempt = {}
       attempts.set(sessionId, stopping)
-      stopping.close = finish(sessionId, stopping)
-      return stopping.close
+      return close(sessionId, stopping)
     } catch (error) {
       return failed(error instanceof Error ? error.message : String(error), -32602)
     }
@@ -177,7 +233,10 @@ export function createVoiceAttempts(invoke: Invoke) {
     handle,
     dispose() {
       disposed = true
-      for (const attempt of attempts.values()) clearTimeout(attempt.timer)
+      for (const attempt of attempts.values()) {
+        clearTimeout(attempt.timer)
+        if (attempt.closing) completeClose(attempt.closing, disconnected)
+      }
       attempts.clear()
     },
   }

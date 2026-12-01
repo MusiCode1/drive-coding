@@ -1,4 +1,5 @@
 import { isAndroidApp } from "./android-app.js"
+import { requireAndroidProfile } from "./android-document-profile.js"
 
 type Session = { session: string }
 type StopListener = (session: Session) => void
@@ -17,38 +18,6 @@ type Port = {
 type AndroidWindow = Window & {
   DriveCodingMicrophone?: Port
   Capacitor?: { getPlatform?(): string; Plugins?: { ProbeMicrophone?: AndroidMicrophone } }
-}
-
-let verifiedProfile = false
-async function requireAndroidProfile(): Promise<void> {
-  // Check the currently loaded document as well as a fresh response from its origin.
-  if (
-    !document.querySelector('meta[name="drive-coding-android-profile"][content="1"]') ||
-    window.length > 0
-  ) {
-    throw new Error(
-      "This page has no isolated Android microphone profile. Reopen drive-coding to reload it.",
-    )
-  }
-  if (verifiedProfile) return
-  const response = await fetch(window.location.href, {
-    method: "HEAD",
-    cache: "no-store",
-    mode: "same-origin",
-    redirect: "error",
-    signal: AbortSignal.timeout(8_000),
-  })
-  const policy = response.headers.get("Content-Security-Policy") ?? ""
-  if (
-    !response.ok ||
-    response.headers.get("X-Drive-Coding-Android-Profile") !== "1" ||
-    !policy.includes("frame-src 'none'")
-  ) {
-    throw new Error(
-      "This server needs the drive-coding Android web profile to enable the microphone",
-    )
-  }
-  verifiedProfile = true
 }
 
 const clients = new WeakMap<Port, AndroidMicrophone>()

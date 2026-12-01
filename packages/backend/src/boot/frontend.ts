@@ -1,22 +1,25 @@
 import { createHash } from "node:crypto"
+import {
+  ANDROID_FRAME_ANCESTORS,
+  ANDROID_PROFILE_ATTRIBUTE,
+  ANDROID_PROFILE_HEADER,
+  ANDROID_PROFILE_REVISION,
+  androidDocumentPolicy,
+} from "@drive-coding/core/config/android-document"
 import { createLogger } from "@drive-coding/core/log"
 import { serveStatic } from "@hono/node-server/serve-static"
 import type { Hono } from "hono"
 import { isBinary } from "../binary.js"
 
 const log = createLogger("backend.server")
-const ANDROID_DOCUMENT = '<meta name="drive-coding-android-profile" content="1">'
+const DOCUMENT_HEAD = /^\s*(?:<!doctype\s+html>\s*)?(?:<html(?:\s[^>]*)?>\s*)?<head(?:\s[^>]*)?>/i
 
-function safeInlineScripts(html: string): string {
+function inlineScriptHashes(html: string): string[] {
   // Hash the generated SPA bootstrap. Local frames inherit this policy, so their own
   // inline scripts and event handlers cannot execute even on browsers allowing srcdoc.
-  return Array.from(
-    html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi),
-    ([, script = ""]) => {
-      const hash = createHash("sha256").update(script.replace(/\r\n?/g, "\n")).digest("base64")
-      return ` 'sha256-${hash}'`
-    },
-  ).join("")
+  return Array.from(html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi), ([, script = ""]) =>
+    createHash("sha256").update(script.replace(/\r\n?/g, "\n")).digest("base64"),
+  )
 }
 
 /** Use the same HTML and transport as the browser, with frame isolation for the native WebView. */
@@ -41,20 +44,21 @@ export async function registerFrontend(app: Hono, feStaticDir?: string): Promise
     c.header("Content-Length", undefined)
     c.header("ETag", undefined)
     // Hono may reuse the current body when updating finalized response headers.
-    const body = c.req.method === "HEAD" ? "" : await c.res.clone().text()
-    if (c.req.method !== "HEAD") {
-      const protectedBody = body.replace(/<head\b[^>]*>/i, (head) => `${head}${ANDROID_DOCUMENT}`)
+    const headRequest = c.req.method === "HEAD"
+    const body = headRequest ? "" : await c.res.clone().text()
+    const policy = androidDocumentPolicy(inlineScriptHashes(body))
+    const meta = `<meta http-equiv="Content-Security-Policy" ${ANDROID_PROFILE_ATTRIBUTE}="${ANDROID_PROFILE_REVISION}" content="${policy}">`
+    // The parser must install this policy before it processes any active content.
+    const protectedBody = body.replace(DOCUMENT_HEAD, (head) => `${head}${meta}`)
+    const hasProfile = protectedBody !== body
+    if (hasProfile) {
       const { headers, status, statusText } = c.res
       c.res = new Response(protectedBody, { headers, status, statusText })
     }
     c.header("Cache-Control", "no-store")
-    c.header(
-      "Content-Security-Policy",
-      `frame-src 'none'; child-src 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval'${safeInlineScripts(body)}; script-src-attr 'none'; worker-src 'self' blob:`,
-      { append: true },
-    )
+    c.header("Content-Security-Policy", `${policy}${ANDROID_FRAME_ANCESTORS}`, { append: true })
     c.header("Permissions-Policy", "microphone=(self), camera=()")
-    c.header("X-Drive-Coding-Android-Profile", "1")
+    if (headRequest || hasProfile) c.header(ANDROID_PROFILE_HEADER, ANDROID_PROFILE_REVISION)
   })
 
   if (!feStaticDir) {

@@ -2,6 +2,40 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { androidMicrophone, captureAudio } from "./android-audio.js"
 
 const productUa = "Mozilla/5.0 DriveCodingAndroid/1"
+const productPolicy =
+  "frame-src 'none'; child-src 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; worker-src 'self' blob:"
+
+function stubProfile(
+  port: { postMessage(message: string): void },
+  { revision = "2", content = productPolicy } = {},
+): void {
+  const productWindow = {
+    DriveCodingMicrophone: port,
+    length: 0,
+    location: { href: "https://app.example.test/chat" },
+  }
+  vi.stubGlobal("window", Object.assign(productWindow, { top: productWindow }))
+  vi.stubGlobal("document", {
+    head: {
+      firstElementChild: {
+        matches: (selector: string) =>
+          selector ===
+          `meta[http-equiv="Content-Security-Policy"][data-drive-coding-android-profile="${revision}"]`,
+        getAttribute: () => content,
+      },
+    },
+    querySelector: () => ({}),
+  })
+}
+
+function profileHead(revision = "2"): Response {
+  return new Response(null, {
+    headers: {
+      "X-Drive-Coding-Android-Profile": revision,
+      "Content-Security-Policy": `${productPolicy}; frame-ancestors 'none'`,
+    },
+  })
+}
 
 describe("Android product microphone", () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -17,7 +51,6 @@ describe("Android product microphone", () => {
   })
 
   it("requires the Android HTML policy before sending a prepare message", async () => {
-    vi.stubGlobal("document", { querySelector: () => ({}) })
     const port: {
       onmessage?: (event: { data: string }) => void
       postMessage: (json: string) => void
@@ -30,15 +63,12 @@ describe("Android product microphone", () => {
     const fetch = vi.fn(
       async () =>
         new Response(null, {
-          headers: { "X-Drive-Coding-Android-Profile": "1" },
+          headers: { "X-Drive-Coding-Android-Profile": "2" },
         }),
     )
     vi.stubGlobal("fetch", fetch)
     vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
-    vi.stubGlobal("window", {
-      DriveCodingMicrophone: port,
-      location: { href: "https://app.example.test/chat" },
-    })
+    stubProfile(port)
     await expect(captureAudio({ audio: true })).rejects.toThrow("Android web profile")
     expect(port.postMessage).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining('"action":"stop"'),
@@ -79,7 +109,6 @@ describe("Android product microphone", () => {
   })
 
   it("does not arm Android capture when the HTML profile check returns after Stop", async () => {
-    vi.stubGlobal("document", { querySelector: () => ({}) })
     const policy = Promise.withResolvers<Response>()
     const postMessage = vi.fn()
     vi.stubGlobal(
@@ -87,22 +116,30 @@ describe("Android product microphone", () => {
       vi.fn(() => policy.promise),
     )
     vi.stubGlobal("navigator", { userAgent: productUa })
-    vi.stubGlobal("window", {
-      DriveCodingMicrophone: { postMessage },
-      location: { href: "https://app.example.test/chat" },
-    })
+    stubProfile({ postMessage })
     const controller = new AbortController()
     const preparing = androidMicrophone()?.prepare?.({ session: "cancelled" }, controller.signal)
     controller.abort()
-    policy.resolve(
-      new Response(null, {
-        headers: {
-          "X-Drive-Coding-Android-Profile": "1",
-          "Content-Security-Policy": "frame-src 'none'",
-        },
-      }),
-    )
+    policy.resolve(profileHead())
     await expect(preparing).rejects.toMatchObject({ name: "AbortError" })
+    expect(postMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { revision: "1" },
+    { content: "" },
+    { content: productPolicy.replace("frame-src 'none'", "frame-src 'self'") },
+  ])("rejects a stale or weakened document profile: %j", async (documentProfile) => {
+    const fetch = vi.fn(async () => profileHead())
+    const postMessage = vi.fn()
+    vi.stubGlobal("fetch", fetch)
+    vi.stubGlobal("navigator", { userAgent: productUa })
+    stubProfile({ postMessage }, documentProfile)
+
+    await expect(androidMicrophone()?.prepare?.({ session: "stale" })).rejects.toThrow(
+      "no isolated Android microphone profile",
+    )
+    expect(fetch).not.toHaveBeenCalled()
     expect(postMessage).not.toHaveBeenCalled()
   })
 

@@ -85,15 +85,16 @@ function voiceWire() {
     toAgent.write(
       `${JSON.stringify({ jsonrpc: "2.0", id, method: `_drive/voice/${method}`, params: { sessionId: "s", ...params } })}\n`,
     )
-  const reply = (frame: Frame | undefined, result: unknown) => {
+  const respond = (frame: Frame | undefined, body: Record<string, unknown>) => {
     if (!frame) throw new Error("Missing provider request")
-    fromAgent.write(`${JSON.stringify({ jsonrpc: "2.0", id: frame.id, result })}\n`)
+    fromAgent.write(`${JSON.stringify({ jsonrpc: "2.0", id: frame.id, ...body })}\n`)
   }
+  const reply = (frame: Frame | undefined, result: unknown) => respond(frame, { result })
   const close = () => {
     toAgent.destroy()
     fromAgent.destroy()
   }
-  return { send, reply, upstream, downstream, close }
+  return { send, reply, respond, upstream, downstream, close }
 }
 
 describe("Codex voice attempt ownership", () => {
@@ -239,6 +240,199 @@ describe("Codex voice attempt ownership", () => {
       expect(wire.downstream).toContainEqual(expect.objectContaining({ id: 3, result: {} }))
       wire.reply(wire.upstream[1], {})
       await vi.advanceTimersByTimeAsync(0)
+    } finally {
+      wire.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it("bounds silent safeguards, reserves room for a definitive Stop and reuses a settled slot", async () => {
+    vi.useFakeTimers()
+    const wire = voiceWire()
+    try {
+      wire.send(1, "lease", { action: "reserve", attemptId: "old" })
+      wire.send(2, "start", { sdp: "offer", attemptId: "old" })
+      wire.send(3, "stop", { attemptId: "old" })
+      await vi.advanceTimersByTimeAsync(7_999)
+      expect(wire.upstream).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wire.upstream[1]?.method).toBe("_codex/realtime/stop")
+      await vi.advanceTimersByTimeAsync(6_999)
+      expect(wire.downstream.some(({ id }) => id === 3)).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wire.downstream).toContainEqual({
+        jsonrpc: "2.0",
+        id: 3,
+        error: { code: -32000, message: "Voice Start and Stop are still unconfirmed" },
+      })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(wire.upstream).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wire.upstream[2]?.method).toBe("_codex/realtime/stop")
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(wire.upstream).toHaveLength(3)
+      wire.send(4, "lease", { action: "reserve", attemptId: "next" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 4, error: expect.anything() }),
+      )
+
+      wire.reply(wire.upstream[0], { sdp: "late" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.upstream[3]?.method).toBe("_codex/realtime/stop")
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 2, error: expect.anything() }),
+      )
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(wire.upstream).toHaveLength(4)
+      wire.respond(wire.upstream[2], { error: { code: -32603, message: "Late Stop failed" } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.upstream[4]?.method).toBe("_codex/realtime/stop")
+      wire.reply(wire.upstream[4], {})
+      await vi.advanceTimersByTimeAsync(0)
+      wire.send(5, "stop", { attemptId: "old" })
+      wire.send(6, "lease", { action: "reserve", attemptId: "next" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(expect.objectContaining({ id: 5, result: {} }))
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 6, error: expect.anything() }),
+      )
+
+      wire.reply(wire.upstream[3], {})
+      await vi.advanceTimersByTimeAsync(0)
+      wire.send(7, "lease", { action: "reserve", attemptId: "next" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 7, error: expect.anything() }),
+      )
+      wire.reply(wire.upstream[1], {})
+      await vi.advanceTimersByTimeAsync(0)
+      wire.send(8, "lease", { action: "reserve", attemptId: "next" })
+      wire.send(9, "start", { sdp: "next", attemptId: "next" })
+      wire.reply(wire.upstream[1], {})
+      wire.reply(wire.upstream[4], {})
+      wire.reply(wire.upstream[5], { sdp: "new answer" })
+      await vi.advanceTimersByTimeAsync(12_000)
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 9, result: { sdp: "new answer" } }),
+      )
+      expect(wire.upstream).toHaveLength(6)
+    } finally {
+      wire.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it("retries legacy Stop after more than three timely errors and releases only on success", async () => {
+    vi.useFakeTimers()
+    const wire = voiceWire()
+    try {
+      wire.send(1, "stop")
+      const error = { code: -32603, message: "Provider Stop failed" }
+      for (let index = 0; index < 4; index++) {
+        expect(wire.upstream[index]?.method).toBe("_codex/realtime/stop")
+        wire.respond(wire.upstream[index], { error })
+        await vi.advanceTimersByTimeAsync(4_999)
+        expect(wire.upstream).toHaveLength(index + 1)
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      expect(wire.downstream).toContainEqual(expect.objectContaining({ id: 1, error }))
+      wire.send(2, "lease", { action: "reserve", attemptId: "next" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 2, error: expect.anything() }),
+      )
+      expect(wire.upstream[4]?.method).toBe("_codex/realtime/stop")
+      wire.reply(wire.upstream[4], {})
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(wire.upstream).toHaveLength(5)
+      wire.send(3, "lease", { action: "reserve", attemptId: "next" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 3, result: expect.anything() }),
+      )
+    } finally {
+      wire.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it("preserves a legacy unknown-session error and releases the absent thread", async () => {
+    const wire = voiceWire()
+    try {
+      wire.send(1, "stop")
+      const error = { code: -32602, message: "Invalid params: Unknown session: s" }
+      wire.respond(wire.upstream[0], { error })
+      await vi.waitFor(() =>
+        expect(wire.downstream).toContainEqual(expect.objectContaining({ id: 1, error })),
+      )
+      wire.send(2, "lease", { action: "reserve", attemptId: "next" })
+      await vi.waitFor(() =>
+        expect(wire.downstream).toContainEqual(
+          expect.objectContaining({ id: 2, result: expect.anything() }),
+        ),
+      )
+    } finally {
+      wire.close()
+    }
+  })
+
+  it("discards incomplete wire replies and recognizes the SDK's exact unknown-session error", async () => {
+    vi.useFakeTimers()
+    const wire = voiceWire()
+    try {
+      wire.send(1, "lease", { action: "reserve", attemptId: "old" })
+      wire.send(2, "start", { sdp: "offer", attemptId: "old" })
+      wire.reply(wire.upstream[0], { sdp: "answer" })
+      await vi.advanceTimersByTimeAsync(0)
+      wire.send(3, "stop", { attemptId: "old" })
+      wire.respond(wire.upstream[1], {})
+      wire.respond(wire.upstream[1], {
+        result: {},
+        error: { code: 0, message: "Conflicting reply" },
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream.some(({ id }) => id === 3)).toBe(false)
+      wire.respond(wire.upstream[1], {
+        error: { code: -32602, message: "Invalid params: Unknown session: s" },
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(expect.objectContaining({ id: 3, result: {} }))
+      wire.send(4, "lease", { action: "reserve", attemptId: "next" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 4, result: expect.anything() }),
+      )
+    } finally {
+      wire.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps ownership after an early unknown-session ACK while Start can still settle", async () => {
+    vi.useFakeTimers()
+    const wire = voiceWire()
+    try {
+      wire.send(1, "lease", { action: "reserve", attemptId: "old" })
+      wire.send(2, "start", { sdp: "offer", attemptId: "old" })
+      wire.send(3, "stop", { attemptId: "old" })
+      await vi.advanceTimersByTimeAsync(8_000)
+      wire.respond(wire.upstream[1], {
+        error: { code: -32602, message: "Invalid params: Unknown session: s" },
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream.some(({ id }) => id === 3)).toBe(false)
+      wire.send(4, "lease", { action: "reserve", attemptId: "new" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 4, error: expect.anything() }),
+      )
+      wire.reply(wire.upstream[0], { sdp: "late" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.upstream[2]?.method).toBe("_codex/realtime/stop")
+      wire.reply(wire.upstream[2], {})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(expect.objectContaining({ id: 3, result: {} }))
     } finally {
       wire.close()
       vi.useRealTimers()

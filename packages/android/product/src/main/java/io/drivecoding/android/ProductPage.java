@@ -26,10 +26,20 @@ import org.json.JSONObject;
 final class ProductPage {
     private static final String BRIDGE_NAME = "DriveCodingMicrophone";
     private static final long PROFILE_CHECK_TIMEOUT_MS = 3_000;
+    // Matches the policy served by registerFrontend and tested against its actual GET.
     private static final String CHECK_AUDIO_PROFILE = """
-        expectedUrl => window.top === window && location.href === expectedUrl && window.length === 0
-            && !!(document.head && document.head.querySelector(
-                'meta[name="drive-coding-android-profile"][content="1"]'))
+        expectedUrl => {
+            if (window.top !== window || location.href !== expectedUrl || window.length !== 0) return false;
+            const meta = document.head?.firstElementChild;
+            if (!meta?.matches('meta[http-equiv="Content-Security-Policy"][data-drive-coding-android-profile="2"]')) {
+                return false;
+            }
+            const policy = meta.getAttribute('content') ?? '';
+            const prefix = "frame-src 'none'; child-src 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'";
+            const suffix = "; script-src-attr 'none'; worker-src 'self' blob:";
+            return policy.startsWith(prefix) && policy.endsWith(suffix)
+                && /^(?: 'sha256-[A-Za-z0-9+/]{43}=')*$/.test(policy.slice(prefix.length, -suffix.length));
+        }
         """;
     private final ProductActivity activity;
     private final NavigationPolicy navigation = new NavigationPolicy(BuildConfig.APP_ORIGIN, BuildConfig.ACCESS_ORIGIN);
