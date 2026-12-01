@@ -21,6 +21,15 @@ type AndroidWindow = Window & {
 
 let verifiedProfile = false
 async function requireAndroidProfile(): Promise<void> {
+  // Check the currently loaded document as well as a fresh response from its origin.
+  if (
+    !document.querySelector('meta[name="drive-coding-android-profile"][content="1"]') ||
+    window.length > 0
+  ) {
+    throw new Error(
+      "This page has no isolated Android microphone profile. Reopen drive-coding to reload it.",
+    )
+  }
   if (verifiedProfile) return
   const response = await fetch(window.location.href, {
     method: "HEAD",

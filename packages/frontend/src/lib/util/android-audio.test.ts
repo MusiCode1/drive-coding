@@ -17,6 +17,7 @@ describe("Android product microphone", () => {
   })
 
   it("requires the Android HTML policy before sending a prepare message", async () => {
+    vi.stubGlobal("document", { querySelector: () => ({}) })
     const port: {
       onmessage?: (event: { data: string }) => void
       postMessage: (json: string) => void
@@ -78,6 +79,7 @@ describe("Android product microphone", () => {
   })
 
   it("does not arm Android capture when the HTML profile check returns after Stop", async () => {
+    vi.stubGlobal("document", { querySelector: () => ({}) })
     const policy = Promise.withResolvers<Response>()
     const postMessage = vi.fn()
     vi.stubGlobal(
@@ -101,6 +103,20 @@ describe("Android product microphone", () => {
       }),
     )
     await expect(preparing).rejects.toMatchObject({ name: "AbortError" })
+    expect(postMessage).not.toHaveBeenCalled()
+  })
+
+  it("rejects microphone preparation if a service worker returned an unprofiled document", async () => {
+    const fetch = vi.fn()
+    const postMessage = vi.fn()
+    vi.stubGlobal("document", { querySelector: () => null })
+    vi.stubGlobal("fetch", fetch)
+    vi.stubGlobal("navigator", { userAgent: productUa })
+    vi.stubGlobal("window", { DriveCodingMicrophone: { postMessage } })
+    await expect(androidMicrophone()?.prepare?.({ session: "stale" })).rejects.toThrow(
+      "no isolated Android microphone profile",
+    )
+    expect(fetch).not.toHaveBeenCalled()
     expect(postMessage).not.toHaveBeenCalled()
   })
 })

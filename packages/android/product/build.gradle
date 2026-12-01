@@ -1,0 +1,106 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.0'
+    }
+}
+
+apply plugin: 'com.android.application'
+
+apply from: '../android/variables.gradle'
+
+def requiredEnv = { String name ->
+    def value = providers.environmentVariable(name).orNull
+    if (value == null || value.isBlank()) {
+        throw new GradleException("Set ${name} to build the signed Android product.")
+    }
+    value
+}
+
+def requiredOrigin = { String name ->
+    def value = requiredEnv(name)
+    // Keep the accepted syntax in step with HttpsOrigin in the Android host.
+    def match = value =~ /^https:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)(?::([1-9][0-9]{0,4}))?$/
+    if (!match.matches() || (match[0][2] != null && match[0][2].toInteger() > 65535)) {
+        throw new GradleException("${name} must be a lowercase HTTPS origin with no path, trailing slash or credentials.")
+    }
+    def host = match[0][1]
+    if (host.endsWith('.localhost') || Character.isDigit(host.charAt(host.lastIndexOf('.') + 1))) {
+        throw new GradleException("${name} must use a DNS hostname.")
+    }
+    value.replaceFirst(/:443$/, '')
+}
+
+def appOrigin = requiredOrigin('DRIVE_CODING_ANDROID_APP_ORIGIN')
+def accessOrigin = requiredOrigin('DRIVE_CODING_ANDROID_ACCESS_ORIGIN')
+if (appOrigin == accessOrigin) {
+    throw new GradleException('App and Access team origins must be distinct.')
+}
+
+def signingFile = new File(requiredEnv('DRIVE_CODING_ANDROID_KEYSTORE'))
+if (!signingFile.isAbsolute() || !signingFile.isFile()) {
+    throw new GradleException('DRIVE_CODING_ANDROID_KEYSTORE must be the absolute path to the release keystore.')
+}
+
+def versionCodeInput = requiredEnv('DRIVE_CODING_ANDROID_VERSION_CODE')
+if (!(versionCodeInput ==~ /[1-9][0-9]{0,9}/) || versionCodeInput.toLong() > 2100000000L) {
+    throw new GradleException('DRIVE_CODING_ANDROID_VERSION_CODE must be an integer from 1 to 2100000000.')
+}
+def versionNameInput = requiredEnv('DRIVE_CODING_ANDROID_VERSION_NAME')
+if (!(versionNameInput ==~ /[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?/)) {
+    throw new GradleException('DRIVE_CODING_ANDROID_VERSION_NAME must be a release version such as 1.0.0.')
+}
+
+android {
+    namespace = 'io.drivecoding.android'
+    compileSdk = rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId = 'io.drivecoding.android'
+        minSdk = rootProject.ext.minSdkVersion
+        targetSdk = rootProject.ext.targetSdkVersion
+        versionCode = versionCodeInput.toInteger()
+        versionName = versionNameInput
+        buildConfigField 'String', 'APP_ORIGIN', '"' + appOrigin + '"'
+        buildConfigField 'String', 'ACCESS_ORIGIN', '"' + accessOrigin + '"'
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+
+    signingConfigs {
+        product {
+            storeFile = signingFile
+            storePassword = requiredEnv('DRIVE_CODING_ANDROID_STORE_PASSWORD')
+            keyAlias = requiredEnv('DRIVE_CODING_ANDROID_KEY_ALIAS')
+            keyPassword = requiredEnv('DRIVE_CODING_ANDROID_KEY_PASSWORD')
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.product
+        }
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType('debug')) { variant ->
+        variant.enable = false
+    }
+}
+
+dependencies {
+    implementation "androidx.activity:activity:$androidxActivityVersion"
+    implementation "androidx.core:core:$androidxCoreVersion"
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+}

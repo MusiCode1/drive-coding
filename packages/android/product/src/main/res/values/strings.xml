@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">drive-coding</string>
+    <string name="retry">Try again</string>
+    <string name="open_browser">Open in browser</string>
+    <string name="update_webview">Update Android System WebView to use drive-coding.</string>
+    <string name="load_failed">Could not load drive-coding. Check your connection or try signing in again.</string>
+    <string name="untrusted_page">This address cannot open inside drive-coding. Use the Access email login on this device.</string>
+    <string name="renderer_failed">The page stopped responding and microphone access was closed.</string>
+    <string name="call_channel">Active voice calls</string>
+    <string name="call_active">Voice call in progress</string>
+    <string name="call_stop">Stop call</string>
+</resources>

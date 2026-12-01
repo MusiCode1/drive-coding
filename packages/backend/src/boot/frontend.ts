@@ -1,9 +1,23 @@
+import { createHash } from "node:crypto"
 import { createLogger } from "@drive-coding/core/log"
 import { serveStatic } from "@hono/node-server/serve-static"
 import type { Hono } from "hono"
 import { isBinary } from "../binary.js"
 
 const log = createLogger("backend.server")
+const ANDROID_DOCUMENT = '<meta name="drive-coding-android-profile" content="1">'
+
+function safeInlineScripts(html: string): string {
+  // Hash the generated SPA bootstrap. Local frames inherit this policy, so their own
+  // inline scripts and event handlers cannot execute even on browsers allowing srcdoc.
+  return Array.from(
+    html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi),
+    ([, script = ""]) => {
+      const hash = createHash("sha256").update(script.replace(/\r\n?/g, "\n")).digest("base64")
+      return ` 'sha256-${hash}'`
+    },
+  ).join("")
+}
 
 /** Use the same HTML and transport as the browser, with frame isolation for the native WebView. */
 export async function registerFrontend(app: Hono, feStaticDir?: string): Promise<void> {
@@ -23,10 +37,19 @@ export async function registerFrontend(app: Hono, feStaticDir?: string): Promise
     if (!html) return
     c.header("Vary", "User-Agent", { append: true })
     if (!/(?:^|\s)DriveCodingAndroid\/1(?:\s|$)/.test(c.req.header("User-Agent") ?? "")) return
+    if (c.res.status !== 200) return
+    c.header("Content-Length", undefined)
+    c.header("ETag", undefined)
+    const body = c.req.method === "HEAD" ? "" : await c.res.text()
+    if (c.req.method !== "HEAD") {
+      const protectedBody = body.replace(/<head\b[^>]*>/i, (head) => `${head}${ANDROID_DOCUMENT}`)
+      const { headers, status, statusText } = c.res
+      c.res = new Response(protectedBody, { headers, status, statusText })
+    }
     c.header("Cache-Control", "no-store")
     c.header(
       "Content-Security-Policy",
-      "frame-src 'none'; child-src 'none'; object-src 'none'; frame-ancestors 'none'",
+      `frame-src 'none'; child-src 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval'${safeInlineScripts(body)}; script-src-attr 'none'; worker-src 'self' blob:`,
       { append: true },
     )
     c.header("Permissions-Policy", "microphone=(self), camera=()")

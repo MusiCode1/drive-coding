@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "apk:debug": "node scripts/build-probe.mjs"
+    "apk:debug": "node scripts/build-probe.mjs",
+    "apk:release": "node scripts/build-product.mjs",
+    "test:product": "node scripts/test-product.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.3.7",
