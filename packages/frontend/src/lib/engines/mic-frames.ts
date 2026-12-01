@@ -7,35 +7,13 @@
  * Slice: live-ears, Commit 0.
  */
 
-import { openAudioStream } from "../adapters/audio-devices"
 import { liveInfo } from "../util/live-log"
+import { openPcmCapture, type PcmCapture } from "./pcm-capture.js"
 
 export type MicFrame = Float32Array
 
 const SAMPLE_RATE = 16_000
 const FRAME_SIZE = 1280
-
-const AUDIO_PROCESSOR_CODE = `
-  class AudioProcessor extends AudioWorkletProcessor {
-    bufferSize = ${FRAME_SIZE};
-    _buffer = new Float32Array(this.bufferSize);
-    _pos = 0;
-    process(inputs) {
-      const input = inputs[0][0];
-      if (input) {
-        for (let i = 0; i < input.length; i++) {
-          this._buffer[this._pos++] = input[i];
-          if (this._pos === this.bufferSize) {
-            this.port.postMessage(this._buffer);
-            this._pos = 0;
-          }
-        }
-      }
-      return true;
-    }
-  }
-  registerProcessor('mic-frames-processor', AudioProcessor);
-`
 
 type Handler<T> = (payload: T) => void
 
@@ -69,14 +47,14 @@ type MicFramesEvents = {
   level: number
 }
 
+type CaptureAttempt = { controller: AbortController; capture?: PcmCapture }
+
 export class MicFrames {
   readonly sampleRate = SAMPLE_RATE
 
   readonly #emitter = createEmitter<MicFramesEvents>()
   #level = 0
-  #stream: MediaStream | null = null
-  #ctx: AudioContext | null = null
-  #node: AudioWorkletNode | null = null
+  #attempt: CaptureAttempt | null = null
 
   get level(): number {
     return this.#level
@@ -99,54 +77,35 @@ export class MicFrames {
   }
 
   async start(deviceId?: string | null): Promise<void> {
-    if (this.#stream) return
-
-    const { stream } = await openAudioStream(deviceId ?? null)
-    const ctx = new AudioContext({ sampleRate: SAMPLE_RATE })
-    const source = ctx.createMediaStreamSource(stream)
-
-    const blob = new Blob([AUDIO_PROCESSOR_CODE], { type: "application/javascript" })
-    const blobUrl = URL.createObjectURL(blob)
-    await ctx.audioWorklet.addModule(blobUrl)
-    URL.revokeObjectURL(blobUrl)
-
-    const node = new AudioWorkletNode(ctx, "mic-frames-processor")
-    node.port.onmessage = (e: MessageEvent<Float32Array>) => {
-      if (!e.data) return
-      const frame = e.data
-      this.#level = computeRms(frame)
-      this.#emitter.emit("frame", frame)
-      this.#emitter.emit("level", this.#level)
+    if (this.#attempt) return
+    const attempt: CaptureAttempt = { controller: new AbortController() }
+    this.#attempt = attempt
+    try {
+      const capture = await openPcmCapture({
+        deviceId,
+        sampleRate: SAMPLE_RATE,
+        frameSize: FRAME_SIZE,
+        signal: attempt.controller.signal,
+        onFrame: (frame) => {
+          this.#level = computeRms(frame)
+          this.#emitter.emit("frame", frame)
+          this.#emitter.emit("level", this.#level)
+        },
+      })
+      attempt.controller.signal.throwIfAborted()
+      attempt.capture = capture
+      liveInfo("mic-context", { requested: SAMPLE_RATE, actual: capture.sampleRate })
+    } catch (error) {
+      if (this.#attempt === attempt) this.#attempt = null
+      throw error
     }
-
-    source.connect(node)
-    // Keep the node in the graph so process() runs, but mute loopback —
-    // playing the mic into destination trips echo-cancellation on phones.
-    const mute = ctx.createGain()
-    mute.gain.value = 0
-    node.connect(mute)
-    mute.connect(ctx.destination)
-
-    this.#stream = stream
-    this.#ctx = ctx
-    this.#node = node
-    liveInfo("mic-context", { requested: SAMPLE_RATE, actual: ctx.sampleRate })
   }
 
   async stop(): Promise<void> {
-    if (this.#node) {
-      this.#node.port.onmessage = null
-      this.#node.disconnect()
-      this.#node = null
-    }
-    if (this.#ctx && this.#ctx.state !== "closed") {
-      await this.#ctx.close()
-    }
-    this.#ctx = null
-    if (this.#stream) {
-      for (const t of this.#stream.getTracks()) t.stop()
-      this.#stream = null
-    }
+    const attempt = this.#attempt
+    this.#attempt = null
     this.#level = 0
+    attempt?.controller.abort()
+    await attempt?.capture?.stop()
   }
 }

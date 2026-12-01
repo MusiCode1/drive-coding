@@ -1,3 +1,5 @@
+import { withTimeout } from "@drive-coding/core/async/with-timeout"
+import { createLogger } from "@drive-coding/core/log"
 import { parseExtParams } from "../../extensions/types.js"
 
 const START = "_drive/voice/start"
@@ -6,8 +8,11 @@ const LEASE = "_drive/voice/lease"
 const RESERVATION_MS = 15_000
 // Leave room for Chromium's throttled timers while the phone is locked.
 const ACTIVE_LEASE_MS = 90_000
-const PENDING_STOP_MS = 45_000
+const PENDING_STOP_MS = 8_000
+const STOP_ACK_TIMEOUT_MS = 7_000
 const STOP_RETRY_MS = 5_000
+const MAX_PENDING_STOPS = 3
+const log = createLogger("provider.codex.voice")
 
 export type VoiceRpcReply =
   | { result: unknown }
@@ -22,6 +27,8 @@ type Attempt = {
   start?: Promise<VoiceRpcReply>
   close?: Promise<VoiceRpcReply>
   timer?: ReturnType<typeof setTimeout>
+  pendingStops?: number
+  stopConfirmed?: boolean
 }
 
 const success = { result: {} }
@@ -38,24 +45,61 @@ export function createVoiceAttempts(invoke: Invoke) {
     attempt.timer.unref()
   }
 
-  async function finish(sessionId: string, attempt: Attempt): Promise<VoiceRpcReply> {
-    if (disposed) return failed("Voice provider disconnected")
-    const reply = await invoke(STOP, { sessionId })
-    if (disposed) return reply
-    // Unknown thread on this connection means there is no realtime call left to stop.
+  async function requestStop(
+    sessionId: string,
+    attempt: Attempt,
+    afterStart: boolean,
+  ): Promise<VoiceRpcReply> {
+    attempt.pendingStops = (attempt.pendingStops ?? 0) + 1
+    const reply = await invoke(STOP, { sessionId }).catch(() =>
+      failed("Voice Stop could not be sent"),
+    )
+    attempt.pendingStops--
     const absent =
       "error" in reply &&
       reply.error.code === -32602 &&
       reply.error.message.startsWith("Unknown session:")
-    if ("result" in reply || absent || !attempt.start) {
+    if (afterStart && ("result" in reply || absent || !attempt.start)) attempt.stopConfirmed = true
+    // Every older Stop must have settled before a new Start can use this thread. An
+    // acknowledgement can confirm the call ended even while that thread is still reserved.
+    if (
+      attempt.stopConfirmed &&
+      attempt.pendingStops === 0 &&
+      attempts.get(sessionId) === attempt
+    ) {
+      clearTimeout(attempt.timer)
       attempts.delete(sessionId)
-    } else {
-      schedule(attempt, () => void finish(sessionId, attempt), STOP_RETRY_MS)
     }
     return absent && attempt.id ? success : reply
   }
 
+  async function finish(sessionId: string, attempt: Attempt): Promise<VoiceRpcReply> {
+    if (disposed) return failed("Voice provider disconnected")
+    if (attempt.stopConfirmed) return success
+    const retry = () => schedule(attempt, () => void finish(sessionId, attempt), STOP_RETRY_MS)
+    if ((attempt.pendingStops ?? 0) >= MAX_PENDING_STOPS) {
+      retry()
+      return failed("Voice Stop is still awaiting the provider")
+    }
+    try {
+      const reply = await withTimeout(
+        () => requestStop(sessionId, attempt, true),
+        STOP_ACK_TIMEOUT_MS,
+      )
+      if ("error" in reply && !attempt.stopConfirmed && !disposed) retry()
+      return reply
+    } catch {
+      if (attempt.stopConfirmed) return success
+      if (!disposed) {
+        log.warn({ pendingStops: attempt.pendingStops }, "Voice Stop acknowledgement timed out")
+        retry()
+      }
+      return failed("Voice Stop acknowledgement timed out")
+    }
+  }
+
   function close(sessionId: string, attempt: Attempt): Promise<VoiceRpcReply> {
+    if (attempt.stopConfirmed) return Promise.resolve(success)
     if (attempt.close) return attempt.close
     clearTimeout(attempt.timer)
     if (!attempt.start) {
@@ -64,17 +108,9 @@ export function createVoiceAttempts(invoke: Invoke) {
     }
     // The provider Stop addresses the whole thread. Keep the reservation until the pending
     // Start and the ensuing Stop have settled, even if the HTTP caller already timed out.
-    let earlyStop: Promise<VoiceRpcReply> | undefined
-    schedule(
-      attempt,
-      () => {
-        earlyStop = invoke(STOP, { sessionId })
-      },
-      PENDING_STOP_MS,
-    )
-    attempt.close = attempt.start.then(async () => {
+    schedule(attempt, () => void requestStop(sessionId, attempt, false), PENDING_STOP_MS)
+    attempt.close = attempt.start.then(() => {
       clearTimeout(attempt.timer)
-      await earlyStop
       return finish(sessionId, attempt)
     })
     return attempt.close

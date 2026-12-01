@@ -8,14 +8,14 @@
  * אין $state כאן — זה engine, לא VM.
  */
 
-import { openAudioStream } from "../../adapters/audio-devices"
 import * as ort from "onnxruntime-web"
-import type { WakeWordConfig, WakeWordEventMap } from "./types.js"
-import { MODEL_FILE_MAP, DETECT_THRESHOLD, VAD_THRESHOLD } from "./types.js"
-import { computeRms, FRAME_SIZE, SAMPLE_RATE } from "./audio-math.js"
-import { createVadState, runVadStep } from "./vad.js"
-import { createScorePipeline } from "./pipeline.js"
 import { ONNX_WASM_BASE_URL } from "../onnx-assets.js"
+import { openPcmCapture, type PcmCapture } from "../pcm-capture.js"
+import { computeRms, FRAME_SIZE, SAMPLE_RATE } from "./audio-math.js"
+import { createScorePipeline } from "./pipeline.js"
+import type { WakeWordConfig, WakeWordEventMap } from "./types.js"
+import { DETECT_THRESHOLD, MODEL_FILE_MAP, VAD_THRESHOLD } from "./types.js"
+import { createVadState, runVadStep } from "./vad.js"
 
 // single-thread mode — עוקף COOP/COEP שאינן מוגדרות (לקח מה-POC)
 ort.env.wasm.numThreads = 1
@@ -46,29 +46,7 @@ function createEmitter<Events extends Record<string, unknown>>() {
   }
 }
 
-// ─── AudioWorklet processor code (inline string) ─────────────────────────────
-
-const AUDIO_PROCESSOR_CODE = `
-  class AudioProcessor extends AudioWorkletProcessor {
-    bufferSize = ${FRAME_SIZE};
-    _buffer = new Float32Array(this.bufferSize);
-    _pos = 0;
-    process(inputs) {
-      const input = inputs[0][0];
-      if (input) {
-        for (let i = 0; i < input.length; i++) {
-          this._buffer[this._pos++] = input[i];
-          if (this._pos === this.bufferSize) {
-            this.port.postMessage(this._buffer);
-            this._pos = 0;
-          }
-        }
-      }
-      return true;
-    }
-  }
-  registerProcessor('audio-processor', AudioProcessor);
-`
+type MicAttempt = { controller: AbortController; capture?: PcmCapture }
 
 // ─── WakeWordEngine ───────────────────────────────────────────────────────────
 
@@ -86,7 +64,7 @@ export class WakeWordEngine {
   } | null = null
   private pipeline: ReturnType<typeof createScorePipeline> | null = null
   private vadState: ReturnType<typeof createVadState> | null = null
-  private mic: { setGain(v: number): void; stop(): Promise<void> } | null = null
+  private mic: MicAttempt | null = null
   private loaded = false
   #loadFailed = false
 
@@ -123,10 +101,7 @@ export class WakeWordEngine {
     return this.emitter.on(event, handler)
   }
 
-  off<K extends keyof WakeWordEventMap>(
-    event: K,
-    handler: Handler<WakeWordEventMap[K]>,
-  ): void {
+  off<K extends keyof WakeWordEventMap>(event: K, handler: Handler<WakeWordEventMap[K]>): void {
     this.emitter.off(event, handler)
   }
 
@@ -166,10 +141,7 @@ export class WakeWordEngine {
       this.emitter.emit("ready", undefined as never)
     } catch (err) {
       this.#loadFailed = true
-      this.emitter.emit(
-        "error",
-        err instanceof Error ? err : new Error(String(err)),
-      )
+      this.emitter.emit("error", err instanceof Error ? err : new Error(String(err)))
     }
   }
 
@@ -177,18 +149,41 @@ export class WakeWordEngine {
     if (!this.loaded) throw new Error("call load() before start()")
     if (this.mic) return
     this.resetRuntime()
-    this.mic = await this.createMicStream(deviceId)
-  }
-
-  async stop(): Promise<void> {
-    if (this.mic) {
-      await this.mic.stop()
-      this.mic = null
+    const attempt: MicAttempt = { controller: new AbortController() }
+    this.mic = attempt
+    try {
+      attempt.capture = await openPcmCapture({
+        deviceId,
+        sampleRate: SAMPLE_RATE,
+        frameSize: FRAME_SIZE,
+        signal: attempt.controller.signal,
+        gain: this.config.gain,
+        onFrame: (frame) => {
+          this.queue = this.queue
+            .then(() => {
+              if (!attempt.controller.signal.aborted) return this.onFrame(frame)
+            })
+            .catch((error: unknown) =>
+              this.emitter.emit("error", error instanceof Error ? error : new Error(String(error))),
+            )
+        },
+      })
+      attempt.controller.signal.throwIfAborted()
+    } catch (error) {
+      if (this.mic === attempt) this.mic = null
+      throw error
     }
   }
 
+  async stop(): Promise<void> {
+    const attempt = this.mic
+    this.mic = null
+    attempt?.controller.abort()
+    await attempt?.capture?.stop()
+  }
+
   setGain(v: number): void {
-    this.mic?.setGain(v)
+    this.mic?.capture?.setGain(v)
   }
 
   private resetRuntime(): void {
@@ -199,52 +194,6 @@ export class WakeWordEngine {
     this.cooling = false
     this.pipeline?.reset()
     if (this.loaded) this.vadState = createVadState(ort)
-  }
-
-  private async createMicStream(deviceId?: string | null): Promise<{
-    setGain(v: number): void
-    stop(): Promise<void>
-  }> {
-    const { stream } = await openAudioStream(deviceId ?? null)
-    const ctx = new AudioContext({ sampleRate: SAMPLE_RATE })
-    const source = ctx.createMediaStreamSource(stream)
-    const gainNode = ctx.createGain()
-    gainNode.gain.value = this.config.gain
-
-    const blob = new Blob([AUDIO_PROCESSOR_CODE], { type: "application/javascript" })
-    const blobUrl = URL.createObjectURL(blob)
-    await ctx.audioWorklet.addModule(blobUrl)
-    URL.revokeObjectURL(blobUrl)
-
-    const node = new AudioWorkletNode(ctx, "audio-processor")
-    node.port.onmessage = (e: MessageEvent<Float32Array>) => {
-      if (e.data) {
-        const frame = e.data
-        // סידור אסינכרוני של frames — לא ינתח frames במקביל
-        this.queue = this.queue
-          .then(() => this.onFrame(frame))
-          .catch((err: unknown) =>
-            this.emitter.emit("error", err instanceof Error ? err : new Error(String(err))),
-          )
-      }
-    }
-
-    source.connect(gainNode)
-    gainNode.connect(node)
-    node.connect(ctx.destination)
-
-    return {
-      setGain(v: number) {
-        gainNode.gain.value = v
-      },
-      async stop() {
-        node.port.onmessage = null
-        node.disconnect()
-        gainNode.disconnect()
-        if (ctx.state !== "closed") await ctx.close()
-        stream.getTracks().forEach((t) => t.stop())
-      },
-    }
   }
 
   private async onFrame(frame: Float32Array): Promise<void> {
@@ -271,8 +220,7 @@ export class WakeWordEngine {
       this.hangover--
       if (this.hangover <= 0) {
         this.isSpeech = false
-        const frames =
-          this.vadStartFrame != null ? this.frameIdx - this.vadStartFrame : null
+        const frames = this.vadStartFrame != null ? this.frameIdx - this.vadStartFrame : null
         this.emitter.emit("vadEnd", { frames })
       }
     }
@@ -285,8 +233,7 @@ export class WakeWordEngine {
         const score = scores[name] ?? 0
         if (score > this.config.detectThreshold && this.isSpeech && !this.cooling) {
           this.cooling = true
-          const since =
-            this.vadStartFrame != null ? this.frameIdx - this.vadStartFrame : null
+          const since = this.vadStartFrame != null ? this.frameIdx - this.vadStartFrame : null
           this.emitter.emit("detect", { keyword: name, score, sinceVadStart: since })
           setTimeout(() => {
             this.cooling = false

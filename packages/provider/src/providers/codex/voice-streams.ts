@@ -7,14 +7,16 @@
 
 import { randomUUID } from "node:crypto"
 import { Transform, type TransformCallback } from "node:stream"
+import { StringDecoder } from "node:string_decoder"
 import { createVoiceAttempts, type VoiceRpcReply } from "./voice-attempts.js"
 import { createCodexVoiceWire } from "./voice-wire.js"
 
 function lineTransform(map: (line: string) => string[]): Transform {
   let buffer = ""
+  const decoder = new StringDecoder("utf8")
   return new Transform({
     transform(chunk: Buffer | string, _enc: BufferEncoding, done: TransformCallback) {
-      buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8")
+      buffer += typeof chunk === "string" ? decoder.end() + chunk : decoder.write(chunk)
       let idx = buffer.indexOf("\n")
       while (idx !== -1) {
         const line = buffer.slice(0, idx)
@@ -25,6 +27,7 @@ function lineTransform(map: (line: string) => string[]): Transform {
       done()
     },
     flush(done: TransformCallback) {
+      buffer += decoder.end()
       if (buffer.length > 0) for (const out of map(buffer)) this.push(`${out}\n`)
       buffer = ""
       done()

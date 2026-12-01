@@ -54,6 +54,19 @@ describe("createCodexVoiceStreams", () => {
       "_drive/voice": { kind: "speech", role: "user" },
     })
   })
+
+  it("preserves a UTF-8 character split across buffers", async () => {
+    const { fromAgent } = createCodexVoiceStreams()
+    const done = collect(fromAgent)
+    const frame = Buffer.from(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 2, result: { label: "שלום" } })}\n`,
+    )
+    const split = frame.indexOf(Buffer.from("ש")) + 1
+    expect(split).toBeGreaterThan(1)
+    fromAgent.write(frame.subarray(0, split))
+    fromAgent.end(frame.subarray(split))
+    expect(await done).toBe(frame.toString("utf8"))
+  })
 })
 
 function voiceWire() {
@@ -159,6 +172,66 @@ describe("Codex voice attempt ownership", () => {
       expect(wire.downstream).toContainEqual(
         expect.objectContaining({ id: 4, error: expect.anything() }),
       )
+    } finally {
+      wire.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it("retries a silent Stop without releasing the thread while an older Stop is outstanding", async () => {
+    vi.useFakeTimers()
+    const wire = voiceWire()
+    try {
+      wire.send(1, "lease", { action: "reserve", attemptId: "old" })
+      wire.send(2, "start", { sdp: "offer", attemptId: "old" })
+      wire.reply(wire.upstream[0], { sdp: "answer" })
+      await vi.advanceTimersByTimeAsync(0)
+      wire.send(3, "stop", { attemptId: "old" })
+      await vi.advanceTimersByTimeAsync(12_000)
+      expect(wire.upstream.slice(1).map((frame) => frame.method)).toEqual([
+        "_codex/realtime/stop",
+        "_codex/realtime/stop",
+      ])
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 3, error: expect.anything() }),
+      )
+      wire.reply(wire.upstream[2], {})
+      await vi.advanceTimersByTimeAsync(0)
+      wire.send(4, "lease", { action: "reserve", attemptId: "new" })
+      await Promise.resolve()
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 4, error: expect.anything() }),
+      )
+      wire.reply(wire.upstream[1], {})
+      await vi.advanceTimersByTimeAsync(0)
+      wire.send(5, "lease", { action: "reserve", attemptId: "new" })
+      await Promise.resolve()
+      expect(wire.downstream).toContainEqual(
+        expect.objectContaining({ id: 5, result: expect.anything() }),
+      )
+    } finally {
+      wire.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it("sends definitive Stop after a late Start even with the earlier safeguard still unacknowledged", async () => {
+    vi.useFakeTimers()
+    const wire = voiceWire()
+    try {
+      wire.send(1, "lease", { action: "reserve", attemptId: "old" })
+      wire.send(2, "start", { sdp: "offer", attemptId: "old" })
+      wire.send(3, "stop", { attemptId: "old" })
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(wire.upstream[1]?.method).toBe("_codex/realtime/stop")
+      wire.reply(wire.upstream[0], { sdp: "late" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.upstream[2]?.method).toBe("_codex/realtime/stop")
+      wire.reply(wire.upstream[2], {})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wire.downstream).toContainEqual(expect.objectContaining({ id: 3, result: {} }))
+      wire.reply(wire.upstream[1], {})
+      await vi.advanceTimersByTimeAsync(0)
     } finally {
       wire.close()
       vi.useRealTimers()

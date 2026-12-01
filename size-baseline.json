@@ -794,10 +794,10 @@
       "codeLines": 130
     },
     "packages/frontend/src/lib/engines/mic-frames.ts": {
-      "metric": 152,
-      "impurity": 3,
+      "metric": 111,
+      "impurity": 2,
       "class": "mixed",
-      "codeLines": 100
+      "codeLines": 85
     },
     "packages/frontend/src/lib/engines/notify.svelte.ts": {
       "metric": 131,
@@ -848,10 +848,10 @@
       "codeLines": 32
     },
     "packages/frontend/src/lib/engines/wake-word/wake-word-engine.ts": {
-      "metric": 298,
-      "impurity": 10,
+      "metric": 245,
+      "impurity": 7,
       "class": "mixed",
-      "codeLines": 224
+      "codeLines": 198
     },
     "packages/frontend/src/lib/log.ts": {
       "metric": 38,
