@@ -17,9 +17,9 @@
 import { withTimeout } from "@drive-coding/core/async/with-timeout"
 import type { TtsProvider, TtsRequest } from "@drive-coding/core/voice/tts-types"
 import { classifyTtsFailure } from "$lib/engines/tts-request-failure"
-import { observeTtsResponse } from "$lib/features/playback-segments/tts-response-progress"
 import { beUrl } from "$lib/util/be-url"
 import { ttsCacheHeaders } from "./cache-headers"
+import { notifyTtsProgress, observeTtsResponse } from "./tts-response-progress"
 
 const TTS_CONNECT_TIMEOUT_MS = 10000
 
@@ -27,7 +27,8 @@ export const elevenLabsTts: TtsProvider = {
   format: "mp3",
   synthesize(req: TtsRequest): Promise<ReadableStream<Uint8Array>> {
     return requestAudio(req).catch((error) => {
-      req.onProgress?.(req.signal?.aborted ? "cancelled" : "failed")
+      if (req.onProgress)
+        notifyTtsProgress(req.onProgress, req.signal?.aborted ? "cancelled" : "failed")
       throw error
     })
   },
@@ -46,7 +47,7 @@ async function requestAudio(req: TtsRequest): Promise<ReadableStream<Uint8Array>
   const response = await withTimeout(
     async (s) => {
       req.signal?.throwIfAborted()
-      req.onProgress?.("sent")
+      if (req.onProgress) notifyTtsProgress(req.onProgress, "sent")
       return fetch(beUrl(`/proxy/elevenlabs/v1/text-to-speech/${req.voiceId}/stream`), {
         method: "POST",
         headers: {

@@ -1,5 +1,7 @@
 import { compareOrderKey, type OrderKey } from "@drive-coding/core/voice/tts-queue"
-import type { PlaylistItem } from "./audio-playlist.svelte"
+import type { AudioPlaylistTransport, PlaylistItem } from "./audio-playlist.svelte"
+import { observePlaybackRequest } from "./playback-request-observation"
+import type { PlaybackRequestWindow, TtsRequestQueue } from "./tts-request-queue"
 
 export function insertPlaylistItem(
   items: PlaylistItem[],
@@ -16,6 +18,38 @@ export function insertPlaylistItem(
   items.splice(index, 0, item)
   // At idle-park, an insertion at the cursor is the next new item.
   return index < cursor || (index === cursor && pointedAtItem)
+}
+
+export function playlistRequestWindow(
+  items: readonly PlaylistItem[],
+  cursor: number,
+  transport: AudioPlaylistTransport,
+  isComplete: (segmentId: string) => boolean,
+): PlaybackRequestWindow | undefined {
+  const head = items[cursor]
+  if (transport !== "playing" || !head) return undefined
+  const next = items[cursor + 1]
+  return {
+    current: head.segmentId,
+    next: next?.segmentId,
+    currentReady: isComplete(head.segmentId),
+    admit(id) {
+      const item = id === head.segmentId ? head : next
+      item?.owner?.preparePending?.(id)
+    },
+  }
+}
+
+export function announcePlaylistReservation(
+  queue: TtsRequestQueue,
+  items: readonly PlaylistItem[],
+  cursor: number,
+  segmentId: string,
+  text?: string,
+): void {
+  // Publish only after insertion so observers can match the live playlist entry.
+  observePlaybackRequest(queue, segmentId, text)?.("queued")
+  queue.retainActive(items[cursor]?.segmentId, items[cursor + 1]?.segmentId)
 }
 
 export function waitForPlaylistItem(

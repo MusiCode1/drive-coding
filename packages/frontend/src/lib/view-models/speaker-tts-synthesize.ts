@@ -10,7 +10,6 @@ import { resolveTts, type TtsModelPreferences } from "../adapters/voice/tts-reso
 import type { SegmentOpts } from "../engines/audio-sink"
 import { requestPlaybackAudio } from "../engines/request-playback-audio"
 import type { TtsPlaybackCycle, TtsRequestQueue } from "../engines/tts-request-queue"
-import type { PlaybackSegmentDisplay } from "../features/playback-segments/playback-segment-display.svelte"
 import { ttsCapabilities } from "./capabilities.svelte"
 
 export type SpeakerTtsSynthInput = {
@@ -25,8 +24,7 @@ export type SpeakerTtsSynthInput = {
   signal: AbortSignal
   cycle: TtsPlaybackCycle
   requests: TtsRequestQueue
-  item: { id: string; display: PlaybackSegmentDisplay }
-  showProviderProgress: boolean
+  segmentId: string
   prepare: (
     stream: ReadableStream<Uint8Array>,
     attempt: AbortController,
@@ -47,7 +45,7 @@ export async function synthesizeSpeakerSegment(input: SpeakerTtsSynthInput): Pro
   const textHash = await cacheKeyFor(input.text, voiceId, modelId)
   await requestPlaybackAudio(
     input.requests,
-    input.item,
+    input.segmentId,
     provider,
     {
       text: input.text,
@@ -58,7 +56,6 @@ export async function synthesizeSpeakerSegment(input: SpeakerTtsSynthInput): Pro
       directing: { pace: input.geminiPace, tone: input.geminiTone },
     },
     input.cycle,
-    input.showProviderProgress,
     (stream, attempt) =>
       input.prepare(stream, attempt, {
         messageId: input.messageId,

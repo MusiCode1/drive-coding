@@ -85,8 +85,7 @@ export async function executeSpeakerFetchJob(
       signal: attempt.signal,
       cycle: job.cycle,
       requests: deps.requests,
-      item: { id: job.segmentId, display: job.display },
-      showProviderProgress: deps.settings.showPlaybackSegments,
+      segmentId: job.segmentId,
       prepare: (stream, abort, meta) => deps.prepareSegment(job.segmentId, stream, abort, meta),
     })
     if (!synth) {

@@ -410,7 +410,7 @@ export class Speaker implements SegmentOwner {
     )
     this.#jobs.push(job)
     this.#pendingCount += 1
-    this.#player.reserve(job.segmentId, orderKey, bid, this, job.display)
+    this.#player.reserve(job.segmentId, orderKey, bid, this, job.text)
     recordEnqueueObservability(this.#recentTexts, this.#recentSources, text, bubbleId)
   }
 
@@ -547,7 +547,7 @@ export class Speaker implements SegmentOwner {
       const job = createToolJob(bid, tc.toolCallId, orderKey, this.#ttsCycle)
       this.#jobs.push(job)
       this.#pendingCount += 1
-      this.#player.reserve(job.segmentId, orderKey, bid, this, job.display)
+      this.#player.reserve(job.segmentId, orderKey, bid, this, job.text)
     }
   }
 

@@ -30,16 +30,16 @@
 
 import type { OrderKey } from "@drive-coding/core/voice/tts-queue"
 import { type PlaylistDebugInfo, registerPlaylist } from "$lib/debug/playback-registry"
-import type { PlaybackSegmentDisplay } from "$lib/features/playback-segments/playback-segment-display.svelte"
 import {
+  announcePlaylistReservation,
   insertPlaylistItem,
   invalidateIncompleteItem,
   PlaylistReplay,
+  playlistRequestWindow,
   waitForPlaylistItem,
 } from "./audio-playlist-admission"
 import { lastPlayedIndex, recordPlaylistSkip, summarizePlaylist } from "./audio-playlist-display"
 import type { AudioSink } from "./audio-sink"
-
 import { TtsRequestQueue } from "./tts-request-queue"
 
 export interface SegmentOwner {
@@ -99,7 +99,6 @@ export type PlaylistItem = {
    * owner מעביר אותו ב-reserve(); מייצר stream→prepareSegment→markReady/markError.
    */
   owner?: SegmentOwner
-  display?: PlaybackSegmentDisplay
   /** דור fetch — נקבע לפני refetch; markReady מיושן אם invalidate הקדים. */
   fetchEpoch?: number
   /**
@@ -160,20 +159,9 @@ export class AudioPlaylist {
   // A4: cursor כשדה $state — מאפשר next/prev/jumpTo לשנות אותו מחוץ ל-#playLoop.
   // #navSignal/resolver — מעיר את ה-#playLoop מה-await play הנוכחי בעת ניווט.
   #cursor: number = $state(0)
-  readonly ttsRequests = new TtsRequestQueue(() => {
-    const head = this.items[this.#cursor]
-    if (this.transport !== "playing" || !head) return undefined
-    const next = this.items[this.#cursor + 1]
-    return {
-      current: head.segmentId,
-      next: next?.segmentId,
-      currentReady: this.#isComplete(head.segmentId),
-      admit(id) {
-        const item = id === head.segmentId ? head : next
-        item?.owner?.preparePending?.(id)
-      },
-    }
-  })
+  readonly ttsRequests = new TtsRequestQueue(() =>
+    playlistRequestWindow(this.items, this.#cursor, this.transport, (id) => this.#isComplete(id)),
+  )
   readonly #replay = new PlaylistReplay()
   #navResolve: (() => void) | null = null
   // nav-retain fix: resolver נפרד ל-idle-park. חייב להיות נפרד מ-#navResolve
@@ -285,7 +273,7 @@ export class AudioPlaylist {
     orderKey: OrderKey,
     bubbleId: string,
     owner?: SegmentOwner,
-    display?: PlaybackSegmentDisplay,
+    text?: string,
   ): void {
     // A3: תור חדש אחרי stop — חזור למצב ניגון
     if (this.transport === "stopped") {
@@ -298,16 +286,12 @@ export class AudioPlaylist {
       state: "reserved",
       bubbleId,
       owner,
-      display,
       fetchEpoch: this.#segmentEpoch.get(segmentId) ?? 0,
     }
     if (insertPlaylistItem(this.items, newItem, this.#cursor) && this.#playing) {
       this.#cursor += 1
     }
-    this.ttsRequests.retainActive(
-      this.items[this.#cursor]?.segmentId,
-      this.items[this.#cursor + 1]?.segmentId,
-    )
+    announcePlaylistReservation(this.ttsRequests, this.items, this.#cursor, segmentId, text)
 
     if (!this.#playing) {
       void this.#playLoop()

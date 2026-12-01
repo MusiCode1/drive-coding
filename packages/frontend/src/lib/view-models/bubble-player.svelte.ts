@@ -26,7 +26,6 @@ import type { OrderAllocator } from "@drive-coding/core/voice/tts-queue"
 import { playUserRecording } from "$lib/adapters/voice/play-bubble"
 import { resolveTts } from "$lib/adapters/voice/tts-resolve"
 import type { AudioPlaylist, SegmentOwner } from "$lib/engines/audio-playlist.svelte"
-import { PlaybackSegmentDisplay } from "$lib/features/playback-segments/playback-segment-display.svelte"
 import type { Bubble } from "$lib/types/bubble"
 import { safeUUID } from "$lib/util/uuid"
 import type { AgentSession } from "./agent-session.svelte"
@@ -216,7 +215,7 @@ export class BubblePlayer implements SegmentOwner {
     }
     const segments = parts.map((part) => ({
       id: safeUUID(),
-      display: new PlaybackSegmentDisplay(part),
+      text: part,
       generation: 0,
     }))
     for (const segment of segments) {
@@ -228,7 +227,7 @@ export class BubblePlayer implements SegmentOwner {
         this.#orderAlloc.next(bubbleId),
         bubbleId,
         this,
-        segment.display,
+        segment.text,
       )
     }
 

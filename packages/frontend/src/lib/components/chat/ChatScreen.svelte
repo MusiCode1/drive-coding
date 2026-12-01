@@ -11,7 +11,7 @@ import ChatSessionStatus from "$lib/components/chat/ChatSessionStatus.svelte"
 // בשקט — ר' הערת ה-mic-toggle למטה.
 import RecordFooter from "$lib/components/chat/RecordFooter.svelte"
 import AppShell from "$lib/components/layout/AppShell.svelte"
-import SessionMemoPad from "$lib/components/session/SessionMemoPad.svelte"
+import ChatOverlay from "./ChatOverlay.svelte"
 import { getBubblePlayer, getCues, getMic, getSession, getVoiceMode } from "$lib/context"
 import { btChatAction, PROBE_CUE_GAP_MS } from "$lib/engines/bt-chat-actions.js"
 import {
@@ -107,7 +107,7 @@ onMount(() => {
 
     <!-- slice session-memo-pad: ממו הסשן צף מעל הצ'אט (מצומצם כברירת מחדל). -->
     {#snippet overlay()}
-      <SessionMemoPad />
+      <ChatOverlay />
     {/snippet}
 
     {#snippet footer()}

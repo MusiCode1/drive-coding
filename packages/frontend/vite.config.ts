@@ -51,7 +51,10 @@ const BE_PORT = Number(process.env.BE_PORT ?? 4000)
 process.env.PUBLIC_SESSION_TRANSPORT = process.env.FE_SESSION_TRANSPORT ?? "ws"
 
 export default defineConfig({
-  define: { __DC_ENABLED__: JSON.stringify(DC_ENABLED) },
+  define: {
+    __DC_ENABLED__: JSON.stringify(DC_ENABLED),
+    __FE_PLAYBACK_SEGMENTS__: process.env.FE_PLAYBACK_SEGMENTS === "1",
+  },
   plugins: [tailwindcss(), sveltekit()],
   build: {
     sourcemap: SOURCEMAP,

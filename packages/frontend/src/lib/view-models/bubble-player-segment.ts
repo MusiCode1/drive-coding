@@ -2,7 +2,6 @@ import type { TtsProvider } from "@drive-coding/core/voice/tts-types"
 import type { AudioPlaylist } from "$lib/engines/audio-playlist.svelte"
 import { requestPlaybackAudio } from "$lib/engines/request-playback-audio"
 import type { TtsPlaybackCycle } from "$lib/engines/tts-request-queue"
-import type { PlaybackSegmentDisplay } from "$lib/features/playback-segments/playback-segment-display.svelte"
 import type { Settings } from "./settings.svelte"
 
 export type BubblePlaybackDeps = {
@@ -14,7 +13,7 @@ export type BubblePlaybackDeps = {
   modelId: string | undefined
 }
 
-type Segment = { id: string; display: PlaybackSegmentDisplay; generation: number }
+type Segment = { id: string; text: string; generation: number }
 
 export async function fetchBubblePlaybackSegment(
   segment: Segment,
@@ -25,17 +24,16 @@ export async function fetchBubblePlaybackSegment(
   try {
     await requestPlaybackAudio(
       playlist.ttsRequests,
-      segment,
+      segment.id,
       provider,
       {
-        text: segment.display.text,
+        text: segment.text,
         voiceId,
         modelId,
         signal: abort.signal,
         directing: { pace: settings.geminiPace, tone: settings.geminiTone },
       },
       cycle,
-      settings.showPlaybackSegments,
       (stream, attempt) =>
         playlist.prepareSegmentForBubble(segment.id, stream, attempt, { format: provider.format }),
     )

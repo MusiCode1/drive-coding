@@ -7,7 +7,6 @@ import type { TtsPlaybackCycle } from "$lib/engines/tts-request-queue"
  */
 
 import type { OrderKey } from "@drive-coding/core/voice/tts-queue"
-import { PlaybackSegmentDisplay } from "$lib/features/playback-segments/playback-segment-display.svelte"
 import { safeUUID } from "$lib/util/uuid"
 
 export type TtsJobStatus = "pending" | "fetching" | "ready" | "error" | "stale"
@@ -23,7 +22,6 @@ export type FetchOutcome =
 export type TtsJob = {
   segmentId: string
   cycle: TtsPlaybackCycle
-  display: PlaybackSegmentDisplay
   kind: "message" | "thought" | "tool" // slice 22: הוסף "tool"
   messageId: string | null
   text: string
@@ -52,7 +50,6 @@ export function createMessageThoughtJob(
     job: {
       segmentId,
       cycle,
-      display: new PlaybackSegmentDisplay(text),
       kind,
       messageId,
       text,
@@ -73,7 +70,6 @@ export function createToolJob(
   return {
     segmentId: safeUUID(),
     cycle,
-    display: new PlaybackSegmentDisplay(""),
     kind: "tool",
     messageId: null,
     text: "",

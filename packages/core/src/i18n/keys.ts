@@ -21,6 +21,13 @@ export const LOCALES: readonly Locale[] = ["he", "en"]
 
 export type MessageKey =
   | "settings.toggle.showPlaybackSegments"
+  | "playbackSegments.move"
+  | "playbackSegments.top-left"
+  | "playbackSegments.top-right"
+  | "playbackSegments.bottom-left"
+  | "playbackSegments.bottom-right"
+  | "playbackSegments.nextRequest"
+  | "playbackSegments.follow"
   | "playbackSegments.title"
   | "playbackSegments.empty"
   | "playbackSegments.preparing"

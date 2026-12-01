@@ -1,5 +1,16 @@
 import type { TtsRequestProgress } from "@drive-coding/core/voice/tts-types"
 
+export function notifyTtsProgress(
+  report: (progress: TtsRequestProgress) => void,
+  progress: TtsRequestProgress,
+): void {
+  try {
+    report(progress)
+  } catch {
+    // Observation cannot interrupt synthesis or stream delivery.
+  }
+}
+
 export function observeTtsResponse(
   body: ReadableStream<Uint8Array>,
   report: (progress: TtsRequestProgress) => void,
@@ -18,7 +29,8 @@ export function observeTtsResponse(
           if (cancelled) return
           if (result.done) {
             reader.releaseLock()
-            report(
+            notifyTtsProgress(
+              report,
               signal?.aborted
                 ? "cancelled"
                 : receivedAudio
@@ -32,19 +44,19 @@ export function observeTtsResponse(
           }
           if (!receivedAudio && result.value.byteLength > 0) {
             receivedAudio = true
-            report("receiving")
+            notifyTtsProgress(report, "receiving")
           }
           controller.enqueue(result.value)
         } catch (error) {
           if (cancelled) return
           reader.releaseLock()
-          report(signal?.aborted ? "cancelled" : "failed")
+          notifyTtsProgress(report, signal?.aborted ? "cancelled" : "failed")
           controller.error(error)
         }
       },
       async cancel(reason) {
         cancelled = true
-        report("cancelled")
+        notifyTtsProgress(report, "cancelled")
         try {
           await reader.cancel(reason)
         } finally {

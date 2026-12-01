@@ -8,7 +8,7 @@
  *  - withTimeout מוcked (כמו transcribe.test.ts).
  *  - בודקים: stream מוחזר, timeout דוחה, streaming-safety (body מוחזר מחוץ ל-withTimeout).
  */
-import { describe, expect, it, vi, beforeEach } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@drive-coding/core/async/with-timeout", () => ({
   withTimeout: vi.fn(),
@@ -166,6 +166,30 @@ describe("ElevenLabs request progress", () => {
       expect(onProgress.mock.calls).toEqual([["sent"], ["receiving"], [completion]])
     },
   )
+
+  it("returns the original response body when observation is off", async () => {
+    const body = new ReadableStream<Uint8Array>()
+    const response = new Response(body)
+    mockWithTimeout.mockImplementation(passthroughWithTimeout)
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response))
+    expect(await elevenLabsTts.synthesize({ text: "test", voiceId: "v1" })).toBe(response.body)
+    expect(body.locked).toBe(false)
+  })
+
+  it("delivers the stream even if a progress listener throws", async () => {
+    const audio = openAudioStream()
+    const onProgress = vi.fn(() => {
+      throw new Error("broken progress listener")
+    })
+    const reader = (
+      await elevenLabsTts.synthesize({ text: "test", voiceId: "v1", onProgress })
+    ).getReader()
+    audio.enqueue(Uint8Array.of(1))
+    audio.close()
+    expect((await reader.read()).value).toEqual(Uint8Array.of(1))
+    expect((await reader.read()).done).toBe(true)
+    expect(onProgress.mock.calls).toEqual([["sent"], ["receiving"], ["complete"]])
+  })
 
   it("reports a mid-stream failure without converting it to completion", async () => {
     const audio = openAudioStream()

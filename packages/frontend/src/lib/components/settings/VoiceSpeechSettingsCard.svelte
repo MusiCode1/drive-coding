@@ -108,7 +108,7 @@ $effect(() => applyTtsProviderFallback(caps, settings.ttsProvider, settings.setT
       onCheckedChange={(v) => settings.setTranslateThoughts(v)}
       disabled={translateDisabled}
     />
-    <PlaybackSegmentsSetting />
+    {#if __FE_PLAYBACK_SEGMENTS__}<PlaybackSegmentsSetting />{/if}
     <SettingToggle
       label={t("settings.toggle.carMode")}
       checked={settings.carMode}
