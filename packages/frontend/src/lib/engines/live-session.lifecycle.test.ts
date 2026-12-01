@@ -7,6 +7,7 @@
  * user had closed it, `session.close()` was never called, and a live Gemini
  * session stayed open — burning the microphone and the budget with no UI.
  */
+import type { LiveEvent } from "@drive-coding/core/voice/live-types"
 import { describe, expect, it, vi } from "vitest"
 import { LiveSessionEngine } from "./live-session"
 
@@ -20,6 +21,44 @@ const frames = { on: () => () => {}, stop: async () => {} }
 const token = { token: "t", model: "m", sessionConfig: {} }
 
 describe("F2 — close() during connect()", () => {
+  it("ignores an old provider's close event after a new session opens", async () => {
+    const first = deferred<{ close: () => void; send: () => void }>()
+    const oldClose = vi.fn()
+    const newClose = vi.fn()
+    const connect = vi
+      .fn()
+      .mockImplementationOnce(({ onEvent }: { onEvent: (event: LiveEvent) => void }) => {
+        oldClose.mockImplementation(() => onEvent({ type: "closed" }))
+        return first.promise
+      })
+      .mockResolvedValueOnce({ close: newClose, send: vi.fn() })
+    const engine = new LiveSessionEngine({
+      connector: {
+        fetchToken: async () => token,
+        provider: {
+          id: "fake",
+          inputSampleRate: 16_000,
+          outputSampleRate: 24_000,
+          supportsSilentContext: true,
+          connect,
+        },
+      },
+      frames,
+    })
+
+    const opening = engine.open()
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+    engine.close()
+    await engine.open()
+    first.resolve({ close: oldClose, send: vi.fn() })
+    await opening
+
+    expect(oldClose).toHaveBeenCalledOnce()
+    expect(newClose).not.toHaveBeenCalled()
+    expect(engine.state).toBe("open")
+    engine.close()
+  })
+
   it("shuts the session that arrives after close(), and stays closed", async () => {
     const gate = deferred<{ close: () => void; send: () => void }>()
     const close = vi.fn()

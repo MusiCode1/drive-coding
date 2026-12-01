@@ -168,7 +168,7 @@ export class LiveSessionEngine {
         model,
         providerConfig: sessionConfig,
         connectTimeoutMs: this.#connectTimeoutMs,
-        onEvent: (event) => this.#handleEvent(event),
+        onEvent: (event) => this.#handleEvent(event, epoch),
       })
 
       if (epoch !== this.#openEpoch) {
@@ -233,11 +233,8 @@ export class LiveSessionEngine {
     } catch {
       batches = [frame]
     }
-    if (this.#paused || this.#session !== session) {
-      this.#endAudioStream(session)
-      return
-    }
-    if (batches.length === 0) {
+    if (this.#session !== session) return
+    if (this.#paused || batches.length === 0) {
       this.#endAudioStream(session)
       return
     }
@@ -288,7 +285,8 @@ export class LiveSessionEngine {
     void this.#frames.stop()
   }
 
-  #handleEvent(event: LiveEvent): void {
+  #handleEvent(event: LiveEvent, epoch: number): void {
+    if (epoch !== this.#openEpoch) return
     switch (event.type) {
       case "session_started":
         liveNoteSessionStarted()

@@ -236,6 +236,40 @@ describe("LiveSessionEngine", () => {
     expect(send.mock.calls.map((c) => c[0]?.type)).toEqual(["audio", "audio_stream_end"])
   })
 
+  it("a filtered frame from a closed session cannot end the new session's audio stream", async () => {
+    const frames = mockFrames()
+    const oldSend = vi.fn()
+    const newSend = vi.fn()
+    const provider = mockProvider()
+    vi.mocked(provider.connect)
+      .mockResolvedValueOnce({ send: oldSend, close: vi.fn() })
+      .mockResolvedValueOnce({ send: newSend, close: vi.fn() })
+    const delayed = Promise.withResolvers<readonly Float32Array[]>()
+    const frame = new Float32Array([0.5])
+    const ingest = vi.fn().mockReturnValueOnce(delayed.promise).mockReturnValue([frame])
+    const engine = new LiveSessionEngine({
+      connector: {
+        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+        provider,
+      },
+      frames,
+      speechFilter: { ingest, reset: vi.fn() },
+    })
+
+    await engine.open()
+    frames.emitFrame(frame)
+    engine.close()
+    await engine.open()
+    frames.emitFrame(frame)
+    await Promise.resolve()
+    delayed.resolve([])
+    await Promise.resolve()
+    engine.setPaused(true)
+
+    expect(oldSend).not.toHaveBeenCalled()
+    expect(newSend.mock.calls.map((call) => call[0]?.type)).toEqual(["audio", "audio_stream_end"])
+  })
+
   it("setPaused after audio sends audio_stream_end", async () => {
     const frames = mockFrames()
     const send = vi.fn()
