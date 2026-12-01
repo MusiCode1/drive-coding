@@ -74,8 +74,8 @@ function webMessageMicrophone(port: Port): AndroidMicrophone {
 
   const microphone: AndroidMicrophone = {
     async prepare(session, signal) {
-      await requireAndroidProfile()
       signal?.throwIfAborted()
+      requireAndroidProfile()
       const cancel = () => void send("stop", session).catch(() => {})
       signal?.addEventListener("abort", cancel, { once: true })
       try {

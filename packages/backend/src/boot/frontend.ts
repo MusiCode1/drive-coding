@@ -12,7 +12,9 @@ import type { Hono } from "hono"
 import { isBinary } from "../binary.js"
 
 const log = createLogger("backend.server")
-const DOCUMENT_HEAD = /^\s*(?:<!doctype\s+html>\s*)?(?:<html(?:\s[^>]*)?>\s*)?<head(?:\s[^>]*)?>/i
+// Recognize the generated document prefix and consume quoted attributes as a unit.
+const DOCUMENT_HEAD =
+  /^[ \t\n\f\r]*(?:<!doctype[ \t\n\f\r]+html>[ \t\n\f\r]*)?(?:<html(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?>[ \t\n\f\r]*)?<head(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i
 
 function inlineScriptHashes(html: string): string[] {
   // Hash the generated SPA bootstrap. Local frames inherit this policy, so their own
@@ -58,7 +60,7 @@ export async function registerFrontend(app: Hono, feStaticDir?: string): Promise
     c.header("Cache-Control", "no-store")
     c.header("Content-Security-Policy", `${policy}${ANDROID_FRAME_ANCESTORS}`, { append: true })
     c.header("Permissions-Policy", "microphone=(self), camera=()")
-    if (headRequest || hasProfile) c.header(ANDROID_PROFILE_HEADER, ANDROID_PROFILE_REVISION)
+    c.header(ANDROID_PROFILE_HEADER, hasProfile ? ANDROID_PROFILE_REVISION : undefined)
   })
 
   if (!feStaticDir) {

@@ -8,33 +8,24 @@ const productPolicy =
 
 function stubProfile(
   port: { postMessage(message: string): void },
-  { revision = "2", content = productPolicy } = {},
+  { revision = "3", content = productPolicy, frameCount = 0, topLevel = true, early = true } = {},
 ): void {
   const productWindow = {
     DriveCodingMicrophone: port,
-    length: 0,
-    location: { href: "https://app.example.test/chat" },
+    length: frameCount,
   }
-  vi.stubGlobal("window", Object.assign(productWindow, { top: productWindow }))
+  vi.stubGlobal("window", Object.assign(productWindow, { top: topLevel ? productWindow : {} }))
   vi.stubGlobal("document", {
     head: {
       firstElementChild: {
         matches: (selector: string) =>
+          early &&
           selector ===
-          `meta[http-equiv="Content-Security-Policy"][data-drive-coding-android-profile="${revision}"]`,
+            `meta[http-equiv="Content-Security-Policy"][data-drive-coding-android-profile="${revision}"]`,
         getAttribute: () => content,
       },
     },
     querySelector: () => ({}),
-  })
-}
-
-function profileHead(revision = "2"): Response {
-  return new Response(null, {
-    headers: {
-      "X-Drive-Coding-Android-Profile": revision,
-      "Content-Security-Policy": `${productPolicy}; frame-ancestors 'none'`,
-    },
   })
 }
 
@@ -51,7 +42,25 @@ describe("Android product microphone", () => {
     expect(getUserMedia).not.toHaveBeenCalled()
   })
 
-  it("requires the Android HTML policy before sending a prepare message", async () => {
+  it("leaves browser capture and the local Capacitor probe on their existing paths", async () => {
+    const stream = { getTracks: () => [] }
+    const getUserMedia = vi.fn(async () => stream)
+    const probe = { prepare: vi.fn(), start: vi.fn(), stop: vi.fn(), addListener: vi.fn() }
+    const fetch = vi.fn()
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0", mediaDevices: { getUserMedia } })
+    vi.stubGlobal("fetch", fetch)
+    vi.stubGlobal("window", {})
+    expect(androidMicrophone()).toBeUndefined()
+    await expect(captureAudio({ audio: true })).resolves.toBe(stream)
+
+    vi.stubGlobal("window", {
+      Capacitor: { getPlatform: () => "android", Plugins: { ProbeMicrophone: probe } },
+    })
+    expect(androidMicrophone()).toBe(probe)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("permits two legitimate starts in the same document without a HEAD request", async () => {
     const port: {
       onmessage?: (event: { data: string }) => void
       postMessage: (json: string) => void
@@ -60,25 +69,23 @@ describe("Android product microphone", () => {
         port.onmessage?.({ data: JSON.stringify({ id: JSON.parse(json).id, ok: true }) })
       }),
     }
-    const getUserMedia = vi.fn()
-    const fetch = vi.fn(
-      async () =>
-        new Response(null, {
-          headers: { "X-Drive-Coding-Android-Profile": "2" },
-        }),
-    )
+    const fetch = vi.fn()
     vi.stubGlobal("fetch", fetch)
-    vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
+    vi.stubGlobal("navigator", { userAgent: productUa })
     stubProfile(port)
-    await expect(captureAudio({ audio: true })).rejects.toThrow("Android web profile")
-    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining('"action":"stop"'),
+    const microphone = androidMicrophone()
+    if (!microphone?.prepare) throw new Error("Missing Android product microphone")
+    for (const session of ["first", "second"]) {
+      await microphone.prepare({ session })
+      await microphone.start({ session })
+      await microphone.stop({ session })
+    }
+    expect(vi.mocked(port.postMessage).mock.calls.map(([json]) => JSON.parse(json))).toMatchObject(
+      ["first", "second"].flatMap((session) =>
+        ["prepare", "start", "stop"].map((action) => ({ session, action })),
+      ),
     )
-    expect(fetch).toHaveBeenCalledWith(
-      "https://app.example.test/chat",
-      expect.objectContaining({ method: "HEAD", mode: "same-origin" }),
-    )
-    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it("resolves product RPCs and routes a Stop event without resolving another request", async () => {
@@ -109,89 +116,54 @@ describe("Android product microphone", () => {
     expect(onStop).toHaveBeenCalledOnce()
   })
 
-  it("does not arm Android capture when the HTML profile check returns after Stop", async () => {
-    const policy = Promise.withResolvers<Response>()
+  it("does not arm Android capture when it has already been stopped", async () => {
     const postMessage = vi.fn()
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => policy.promise),
-    )
     vi.stubGlobal("navigator", { userAgent: productUa })
     stubProfile({ postMessage })
     const controller = new AbortController()
-    const preparing = androidMicrophone()?.prepare?.({ session: "cancelled" }, controller.signal)
     controller.abort()
-    policy.resolve(profileHead())
+    const preparing = androidMicrophone()?.prepare?.({ session: "cancelled" }, controller.signal)
     await expect(preparing).rejects.toMatchObject({ name: "AbortError" })
     expect(postMessage).not.toHaveBeenCalled()
   })
 
   it.each([null, "selected-mic"])(
-    "does not ask for Android PCM capture after Stop during HEAD (%s)",
+    "sends Stop before the Android PCM prepare ACK (%s)",
     async (deviceId) => {
-      const policy = Promise.withResolvers<Response>()
-      const fetch = vi.fn(() => policy.promise)
+      type Request = { action: string; id: string; session: string }
+      const prepare = Promise.withResolvers<Request>()
+      const sent: Request[] = []
       const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] }))
       const port = {
         onmessage: undefined as ((event: { data: string }) => void) | undefined,
-        postMessage: vi.fn((data: string) => {
-          port.onmessage?.({ data: JSON.stringify({ id: JSON.parse(data).id, ok: true }) })
-        }),
+        reply(id: string) {
+          this.onmessage?.({ data: JSON.stringify({ id, ok: true }) })
+        },
+        postMessage(data: string) {
+          const request = JSON.parse(data) as Request
+          sent.push(request)
+          if (request.action === "prepare") prepare.resolve(request)
+          if (request.action === "stop") this.reply(request.id)
+        },
       }
-      vi.stubGlobal("fetch", fetch)
       vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
       stubProfile(port)
       const mic = new MicFrames()
       const starting = mic.start(deviceId)
       const cancelled = expect(starting).rejects.toMatchObject({ name: "AbortError" })
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+      const pending = await prepare.promise
       await mic.stop()
-      policy.resolve(profileHead())
+      const issuedBeforeAck = sent.slice()
+      port.reply(pending.id)
       await cancelled
-      expect(port.postMessage).not.toHaveBeenCalled()
+      expect(issuedBeforeAck).toMatchObject([
+        { action: "prepare", session: pending.session },
+        { action: "stop", session: pending.session },
+      ])
+      expect(sent).toHaveLength(2)
       expect(getUserMedia).not.toHaveBeenCalled()
-      expect(fetch).toHaveBeenCalledOnce()
     },
   )
-
-  it("sends Stop for the pending PCM prepare before its Android ACK arrives", async () => {
-    type Request = { action: string; id: string; session: string }
-    const prepare = Promise.withResolvers<Request>()
-    const sent: Request[] = []
-    const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] }))
-    const port = {
-      onmessage: undefined as ((event: { data: string }) => void) | undefined,
-      reply(id: string) {
-        this.onmessage?.({ data: JSON.stringify({ id, ok: true }) })
-      },
-      postMessage(data: string) {
-        const request = JSON.parse(data) as Request
-        sent.push(request)
-        if (request.action === "prepare") prepare.resolve(request)
-        if (request.action === "stop") this.reply(request.id)
-      },
-    }
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => profileHead()),
-    )
-    vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
-    stubProfile(port)
-    const mic = new MicFrames()
-    const starting = mic.start()
-    const cancelled = expect(starting).rejects.toMatchObject({ name: "AbortError" })
-    const pending = await prepare.promise
-    await mic.stop()
-    const issuedBeforeAck = sent.slice()
-    port.reply(pending.id)
-    await cancelled
-    expect(issuedBeforeAck).toMatchObject([
-      { action: "prepare", session: pending.session },
-      { action: "stop", session: pending.session },
-    ])
-    expect(sent).toHaveLength(2)
-    expect(getUserMedia).not.toHaveBeenCalled()
-  })
 
   it("releases the Android permit immediately while PCM getUserMedia is pending", async () => {
     const stopTrack = vi.fn()
@@ -203,10 +175,6 @@ describe("Android product microphone", () => {
         port.onmessage?.({ data: JSON.stringify({ id: JSON.parse(data).id, ok: true }) })
       }),
     }
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => profileHead()),
-    )
     vi.stubGlobal("navigator", { userAgent: productUa, mediaDevices: { getUserMedia } })
     stubProfile(port)
     const mic = new MicFrames()
@@ -224,11 +192,22 @@ describe("Android product microphone", () => {
   })
 
   it.each([
-    { revision: "1" },
+    { revision: "2" },
     { content: "" },
     { content: productPolicy.replace("frame-src 'none'", "frame-src 'self'") },
+    { early: false },
+    { topLevel: false },
+    { frameCount: 1 },
   ])("rejects a stale or weakened document profile: %j", async (documentProfile) => {
-    const fetch = vi.fn(async () => profileHead())
+    const fetch = vi.fn(
+      async () =>
+        new Response(null, {
+          headers: {
+            "X-Drive-Coding-Android-Profile": "3",
+            "Content-Security-Policy": `${productPolicy}; frame-ancestors 'none'`,
+          },
+        }),
+    )
     const postMessage = vi.fn()
     vi.stubGlobal("fetch", fetch)
     vi.stubGlobal("navigator", { userAgent: productUa })

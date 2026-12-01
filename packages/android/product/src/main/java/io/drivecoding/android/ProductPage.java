@@ -31,7 +31,7 @@ final class ProductPage {
         expectedUrl => {
             if (window.top !== window || location.href !== expectedUrl || window.length !== 0) return false;
             const meta = document.head?.firstElementChild;
-            if (!meta?.matches('meta[http-equiv="Content-Security-Policy"][data-drive-coding-android-profile="2"]')) {
+            if (!meta?.matches('meta[http-equiv="Content-Security-Policy"][data-drive-coding-android-profile="3"]')) {
                 return false;
             }
             const policy = meta.getAttribute('content') ?? '';

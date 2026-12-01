@@ -1,4 +1,4 @@
-export const ANDROID_PROFILE_REVISION = "2"
+export const ANDROID_PROFILE_REVISION = "3"
 export const ANDROID_PROFILE_HEADER = "X-Drive-Coding-Android-Profile"
 export const ANDROID_PROFILE_ATTRIBUTE = "data-drive-coding-android-profile"
 export const ANDROID_PROFILE_SELECTOR = `meta[http-equiv="Content-Security-Policy"][${ANDROID_PROFILE_ATTRIBUTE}="${ANDROID_PROFILE_REVISION}"]`

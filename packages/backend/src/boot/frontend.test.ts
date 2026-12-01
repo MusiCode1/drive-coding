@@ -16,11 +16,14 @@ it("serves normal browser assets and enforces frame isolation on Android HTML an
   const root = await mkdtemp(join(tmpdir(), "dc-android-html-"))
   try {
     const bootstrap = "window.ready = true\r\n"
-    const originalHtml = `<!doctype html>\n<html lang="en"><head><title>App</title></head><body><script>${bootstrap}</script></body></html>`
+    const head = `<head data-test="x > y">`
+    const originalHtml = `<!doctype html>\n<html lang="en">${head}<title>App</title></head><body><script>${bootstrap}</script></body></html>`
     await writeFile(join(root, "index.html"), originalHtml)
     await writeFile(join(root, "invalid.html"), "<head-test></head-test>")
     const lateHead = "<script>window.ready = true</script><head><title>Late head</title></head>"
     await writeFile(join(root, "late.html"), lateHead)
+    const impliedHead = "\u00a0<head><title>Implicit head precedes this tag</title></head>"
+    await writeFile(join(root, "implied.html"), impliedHead)
     await mkdir(join(root, "_app", "immutable"), { recursive: true })
     await writeFile(join(root, "_app", "immutable", "app.js"), "console.log('app')")
     const app = new Hono()
@@ -56,7 +59,7 @@ it("serves normal browser assets and enforces frame isolation on Android HTML an
           .digest("base64")
         const [profileMeta, metaPolicy] =
           body.match(
-            /<meta http-equiv="Content-Security-Policy" data-drive-coding-android-profile="2" content="([^"]+)">/,
+            /<meta http-equiv="Content-Security-Policy" data-drive-coding-android-profile="3" content="([^"]+)">/,
           ) ?? []
         if (!profileMeta || !metaPolicy) throw new Error("Missing Android CSP meta")
         expect(metaPolicy).toContain(`'sha256-${hash}'`)
@@ -64,7 +67,7 @@ it("serves normal browser assets and enforces frame isolation on Android HTML an
         expect(android.headers.get("Content-Security-Policy")).toBe(
           `${metaPolicy}; frame-ancestors 'none'`,
         )
-        expect(body).toBe(originalHtml.replace("<head>", `<head>${profileMeta}`))
+        expect(body).toBe(originalHtml.replace(head, `${head}${profileMeta}`))
 
         const javaSource = await readFile(nativeProductPage, "utf8")
         const [, check] = javaSource.match(/CHECK_AUDIO_PROFILE = """\n([\s\S]+?)""";/) ?? []
@@ -80,7 +83,7 @@ it("serves normal browser assets and enforces frame isolation on Android HTML an
                   matches: (selector: string) =>
                     currentRevision &&
                     selector ===
-                      'meta[http-equiv="Content-Security-Policy"][data-drive-coding-android-profile="2"]',
+                      'meta[http-equiv="Content-Security-Policy"][data-drive-coding-android-profile="3"]',
                   getAttribute: () => content,
                 }
           const document = {
@@ -109,7 +112,9 @@ it("serves normal browser assets and enforces frame isolation on Android HTML an
       } else {
         expect(body).toBe("")
       }
-      expect(android.headers.get("X-Drive-Coding-Android-Profile")).toBe("2")
+      expect(android.headers.get("X-Drive-Coding-Android-Profile")).toBe(
+        method === "GET" ? "3" : null,
+      )
     }
 
     const invalid = await app.request("/invalid.html", { headers })
@@ -118,6 +123,13 @@ it("serves normal browser assets and enforces frame isolation on Android HTML an
     const late = await app.request("/late.html", { headers })
     expect(await late.text()).toBe(lateHead)
     expect(late.headers.get("X-Drive-Coding-Android-Profile")).toBeNull()
+    const implied = await app.request("/implied.html", { headers })
+    expect(await implied.text()).toBe(impliedHead)
+    expect(implied.headers.get("X-Drive-Coding-Android-Profile")).toBeNull()
+
+    const probe = await app.request("/chat", { headers: { "User-Agent": "DriveCodingProbe/1" } })
+    expect(await probe.text()).toBe(originalHtml)
+    expect(probe.headers.get("Content-Security-Policy")).toBeNull()
 
     const asset = await app.request("/_app/immutable/app.js", { headers })
     expect(await asset.text()).toBe("console.log('app')")
