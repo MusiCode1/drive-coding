@@ -45,15 +45,19 @@ async function voiceRpc(
   })
   let body: RpcBody = {}
   try {
-    body = (await res.json()) as RpcBody
+    body = ((await res.json()) as RpcBody | null) ?? {}
   } catch {
     // non-JSON body: fall through to the status check
   }
+  if (body.timedOut === true) throw new Error(`${method}: timed out`)
   if (!res.ok || body.ok === false) {
-    const detail = typeof body.error === "string" ? body.error : `HTTP ${res.status}`
+    const { error } = body
+    const message =
+      typeof error === "object" && error !== null && "message" in error ? error.message : error
+    const fallback = res.ok ? "RPC failed" : `HTTP ${res.status}`
+    const detail = typeof message === "string" && message.trim() ? message : fallback
     throw new Error(`${method}: ${detail}`)
   }
-  if (body.timedOut) throw new Error(`${method}: timed out`)
   return parseExtResult(method, body.result)
 }
 

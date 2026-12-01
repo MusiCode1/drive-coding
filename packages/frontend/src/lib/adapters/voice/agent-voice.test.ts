@@ -40,7 +40,14 @@ describe("agent-voice adapter", () => {
   it.each([
     ["HTTP error with message", 502, { error: "realtime SDP answer timed out" }, /timed out/],
     ["ok:false", 200, { ok: false, error: "Unknown session" }, /Unknown session/],
-    ["wait timed out", 200, { ok: true, timedOut: true }, /timed out/],
+    ["wait timed out", 200, { ok: false, timedOut: true }, /timed out/],
+    [
+      "structured provider error",
+      200,
+      { ok: false, timedOut: false, error: { message: "Provider failed", code: -32603 } },
+      /Provider failed/,
+    ],
+    ["RPC failure with no message", 200, { ok: false, timedOut: false }, /RPC failed/],
     ["no SDP in result", 200, { ok: true, timedOut: false, result: {} }, /sdp/],
     ["non-JSON body", 500, undefined, /HTTP 500/],
   ])("start rejects on %s", async (_name, status, body, message) => {
@@ -69,6 +76,11 @@ describe("agent-voice adapter", () => {
       ([, init]) => JSON.parse(String(init?.body)).params.method,
     )
     expect(methods).toEqual(["_drive/voice/stop", "_drive/voice/speak"])
+  })
+
+  it("stop reports an RPC timeout even with HTTP 200", async () => {
+    stubFetch(200, { ok: false, timedOut: true })
+    await expect(stopAgentVoice("a", "s")).rejects.toThrow("_drive/voice/stop: timed out")
   })
 
   it("listVoices returns the provider's voices and default", async () => {
