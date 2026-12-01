@@ -43,6 +43,7 @@ test.each([false, true])("playback survives with observation enabled=%s", async 
     "segment",
     { format: "mp3", synthesize },
     { text: "test", voiceId: "test", signal: new AbortController().signal },
+    { kind: "automatic" },
     async (audio) => {
       bytes.push(...new Uint8Array(await new Response(audio).arrayBuffer()))
     },
