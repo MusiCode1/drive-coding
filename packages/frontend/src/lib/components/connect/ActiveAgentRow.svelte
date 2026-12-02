@@ -61,18 +61,6 @@ function reconnectTitle(a: AgentPublic): string {
         <span class="opened-by" title={t("connect.agents.openedBy")}><bdi>{props.agent.openedByEmail}</bdi></span>
       {/if}
       <span class="folder-name" title={props.agent.cwd}><bdi>{basename(props.agent.cwd)}</bdi></span>
-      {#if (props.agent.connectionCount ?? 0) >= 2}
-        <span class="meta-sep">·</span>
-        <span class="watcher-count" title={t("connect.agents.watcherCount")}>
-          {props.agent.connectionCount} {t("connect.agents.watcherCount")}
-        </span>
-      {/if}
-      {#if props.childCount > 0}
-        <span class="meta-sep">·</span>
-        <span class="child-count" title={t("connect.agents.childCount")}>
-          {props.childCount} {t("connect.agents.childCount")}
-        </span>
-      {/if}
       {#if props.agent.title}
         <span class="meta-sep">·</span>
         <span class="session-title" title={props.agent.title}><bdi>{props.agent.title}</bdi></span>
@@ -144,6 +132,18 @@ function reconnectTitle(a: AgentPublic): string {
   <div class="agent-meta">
     <span class="cwd-full" title={props.agent.cwd}><bdi>{props.agent.cwd}</bdi></span>
     <span class="meta-right">
+      {#if (props.agent.connectionCount ?? 0) >= 2}
+        <span class="watcher-count" title={t("connect.agents.watcherCount")}>
+          {props.agent.connectionCount} {t("connect.agents.watcherCount")}
+        </span>
+        <span class="meta-sep">·</span>
+      {/if}
+      {#if props.childCount > 0}
+        <span class="child-count" title={t("connect.agents.childCount")}>
+          {props.childCount} {t("connect.agents.childCount")}
+        </span>
+        <span class="meta-sep">·</span>
+      {/if}
       {#if props.agent.acpSessionId}
         <span class="session-id">{props.agent.acpSessionId.slice(0, 8)}</span>
         <span class="meta-sep">·</span>
@@ -177,7 +177,8 @@ function reconnectTitle(a: AgentPublic): string {
   .agent-info {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    white-space: nowrap;
     gap: 0.4rem;
     flex: 1;
     min-width: 0;
@@ -225,8 +226,8 @@ function reconnectTitle(a: AgentPublic): string {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex: 0 1 auto;
-    min-width: 0;
+    flex: 0 0 auto;
+    max-width: 40%;
   }
 
   .role-label,
@@ -237,7 +238,19 @@ function reconnectTitle(a: AgentPublic): string {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 10rem;
+  }
+
+  .last-msg,
+  .busy-indicator {
     flex-shrink: 0;
+    color: var(--fg-dim);
+  }
+
+  .meta-right > span {
+    white-space: nowrap;
   }
 
   .session-title {

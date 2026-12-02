@@ -1,7 +1,12 @@
 <script lang="ts">
 import type { ProcessRow } from "@drive-coding/core"
 import { getI18n } from "$lib/context"
-import { buildProcessTree, displayCpuMetric, displayRssMetric, type ProcessTreeNode } from "$lib/util/process-diag-display"
+import {
+  buildProcessTree,
+  displayCpuMetric,
+  displayRssMetric,
+  type ProcessTreeNode,
+} from "$lib/util/process-diag-display"
 
 interface Props {
   processes: ProcessRow[]
@@ -24,18 +29,18 @@ function metricLabel(kind: ReturnType<typeof displayCpuMetric>): string {
 </script>
 
 {#snippet treeNode(node: ProcessTreeNode, depth: number)}
-  <li class="tree-row" style:--depth={depth} data-testid="process-tree-node">
-    <span class="pid">pid {node.row.pid}</span>
+  <li
+    class="tree-row"
+    style:--depth={depth}
+    data-testid="process-tree-node"
+    title={`ppid ${node.row.ppid} · ${t("processMetrics.namespace")}: ${node.row.envLabel}`}
+  >
+    <span class="name"><bdi>{node.row.name}</bdi></span>
+    <span class="pid">{node.row.pid}</span>
     <span class="sep">·</span>
-    <span class="ppid">ppid {node.row.ppid}</span>
+    <span class="metric">{t("processMetrics.cpu")} {metricLabel(displayCpuMetric(node.row.cpu))}</span>
     <span class="sep">·</span>
-    <span class="name" title={node.row.name}><bdi>{node.row.name}</bdi></span>
-    <span class="sep">·</span>
-    <span class="env" title={t("processMetrics.namespace")}><bdi>{node.row.envLabel}</bdi></span>
-    <span class="sep">·</span>
-    <span class="cpu">{t("processMetrics.cpu")}: {metricLabel(displayCpuMetric(node.row.cpu))}</span>
-    <span class="sep">·</span>
-    <span class="rss">{t("processMetrics.rss")}: {metricLabel(displayRssMetric(node.row.rss))}</span>
+    <span class="metric">{t("processMetrics.rss")} {metricLabel(displayRssMetric(node.row.rss))}</span>
     {#if node.row.truncated}
       <span class="sep">·</span>
       <span class="flag">{t("processMetrics.truncated")}</span>
@@ -67,40 +72,39 @@ function metricLabel(kind: ReturnType<typeof displayCpuMetric>): string {
   }
 
   .tree-children {
-    padding-inline-start: calc(0.75rem + var(--depth, 0) * 0.5rem);
+    padding-inline-start: 0.6rem;
     border-inline-start: 1px solid var(--border-str);
-    margin-inline-start: 0.35rem;
+    margin-inline-start: 0.3rem;
   }
 
   .tree-row {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
     align-items: baseline;
+    gap: 0.3rem;
+    min-width: 0;
+    padding: 0.1rem 0;
     font-size: 0.68rem;
     color: var(--fg-dim);
-    padding: 0.15rem 0;
     direction: ltr;
-  }
-
-  .pid,
-  .ppid {
-    font-family: monospace;
+    white-space: nowrap;
   }
 
   .name {
-    max-width: 12rem;
+    color: var(--fg);
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    flex: 0 1 auto;
   }
 
-  .env {
-    font-style: italic;
-    max-width: 8rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .pid {
+    font-family: monospace;
+    opacity: 0.7;
+    flex-shrink: 0;
+  }
+
+  .metric {
+    flex-shrink: 0;
   }
 
   .flag {
