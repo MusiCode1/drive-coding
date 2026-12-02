@@ -259,7 +259,7 @@ function reconnectTitle(a: AgentPublic): string {
     text-overflow: ellipsis;
     white-space: nowrap;
     flex: 1 1 auto;
-    min-width: 0;
+    min-width: 3rem;
   }
 
   .cwd-full {

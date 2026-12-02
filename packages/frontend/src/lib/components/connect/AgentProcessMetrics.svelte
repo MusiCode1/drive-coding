@@ -55,19 +55,16 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
         </span>
       {/if}
       {#if block.unitMemory}
-        <span class="sep">·</span>
         <span data-testid="agent-unit-memory">
           {t("processMetrics.unitMemory")}: {summaryMetric(displayRssMetric(block.unitMemory))}
         </span>
       {/if}
       {#if block.processTotalRss}
-        <span class="sep">·</span>
         <span data-testid="agent-total-rss">
           Σ {t("processMetrics.rss")}: {summaryMetric(displayRssMetric(block.processTotalRss))}
         </span>
       {/if}
       {#if block.processes.length > 0}
-        <span class="sep">·</span>
         <button
           type="button"
           class="process-disclosure"
@@ -114,19 +111,24 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
     row-gap: 0.15rem;
   }
 
-  .summary > span {
+  .summary > * {
     white-space: nowrap;
   }
 
-  .sep {
+  /* Separator belongs to the next item, so a wrapped line never ends with a dangling dot. */
+  .summary > * + *::before {
+    content: "·";
+    margin-inline-end: 0.35rem;
     opacity: 0.45;
+    color: var(--fg-dim);
   }
 
-  /* Explicit reset: the global button style paints an accent pill on touch/focus. */
-  .process-disclosure,
-  .process-disclosure:hover,
-  .process-disclosure:active,
-  .process-disclosure:focus {
+  /* `.connect button:hover:not(:disabled)` paints an accent pill and sticks after a tap;
+     the doubled scope outranks it in every state. */
+  .agent-metrics .process-disclosure,
+  .agent-metrics .process-disclosure:hover:not(:disabled),
+  .agent-metrics .process-disclosure:active,
+  .agent-metrics .process-disclosure:focus {
     display: inline-flex;
     align-items: center;
     gap: 0.2rem;
