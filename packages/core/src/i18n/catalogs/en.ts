@@ -183,6 +183,7 @@ export const en: Catalog = {
   // ─── settings-redesign ─── (redesign-3)
   "settings.connection": "Connection",
   "settings.voiceSpeech": "Voice & Speech",
+  "settings.debugging": "Debugging",
   "settings.folder.label": "Working directory",
   "settings.folder.pick": "Browse…",
   "settings.model.label": "Model",

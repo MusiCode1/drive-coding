@@ -21,7 +21,7 @@ const core = resolve(frontend, "../../core/src")
 const feature = resolve(frontend, "lib/features/playback-segments")
 const connectors = new Set([
   resolve(frontend, "lib/components/chat/ChatOverlay.svelte"),
-  resolve(frontend, "lib/components/settings/VoiceSpeechSettingsCard.svelte"),
+  resolve(frontend, "lib/components/settings/SettingsScreen.svelte"),
 ])
 
 function featureReferences(file: string, text: string): string[] {

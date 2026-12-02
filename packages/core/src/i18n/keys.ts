@@ -213,6 +213,7 @@ export type MessageKey =
   // ─── settings-redesign ─── (redesign-3)
   | "settings.connection"
   | "settings.voiceSpeech"
+  | "settings.debugging"
   | "settings.folder.label"
   | "settings.folder.pick"
   | "settings.model.label"

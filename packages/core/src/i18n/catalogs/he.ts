@@ -178,6 +178,7 @@ export const he: Catalog = {
   // ─── settings-redesign ─── (redesign-3)
   "settings.connection": "חיבור",
   "settings.voiceSpeech": "קול ודיבור",
+  "settings.debugging": "בדיקת באגים",
   "settings.folder.label": "תיקיית עבודה",
   "settings.folder.pick": "בחר…",
   "settings.model.label": "מודל",
