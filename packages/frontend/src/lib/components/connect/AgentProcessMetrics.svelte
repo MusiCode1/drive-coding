@@ -64,26 +64,26 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
           Σ {t("processMetrics.rss")}: {summaryMetric(displayRssMetric(block.processTotalRss))}
         </span>
       {/if}
-      {#if block.processes.length > 0}
-        <button
-          type="button"
-          class="process-disclosure"
-          data-testid="agent-process-toggle"
-          aria-expanded={expanded}
-          onclick={() => {
-            expanded = !expanded
-          }}
-        >
-          <span class="chevron" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-          {expanded ? t("processMetrics.collapseProcesses") : t("processMetrics.expandProcesses")}
-          ({block.processes.length})
-        </button>
-      {/if}
       {#if block.truncated}
         <span class="flag">{t("processMetrics.truncated")}</span>
       {/if}
     {/if}
     </div>
+    {#if !providerDown && block.processes.length > 0}
+      <button
+        type="button"
+        class="process-disclosure"
+        data-testid="agent-process-toggle"
+        aria-expanded={expanded}
+        onclick={() => {
+          expanded = !expanded
+        }}
+      >
+        <span class="chevron" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+        {expanded ? t("processMetrics.collapseProcesses") : t("processMetrics.expandProcesses")}
+        ({block.processes.length})
+      </button>
+    {/if}
     {#if expanded && !providerDown && block.processes.length > 0}
       <div class="tree" bind:this={treeEl}>
         <AgentProcessTree processes={block.processes} />
@@ -125,6 +125,10 @@ const providerDown = $derived(block != null && block.providerStatus === "unavail
 
   /* `.connect button:hover:not(:disabled)` paints an accent pill and sticks after a tap;
      the doubled scope outranks it in every state. */
+  .agent-metrics .process-disclosure {
+    align-self: flex-start;
+  }
+
   .agent-metrics .process-disclosure,
   .agent-metrics .process-disclosure:hover:not(:disabled),
   .agent-metrics .process-disclosure:active,

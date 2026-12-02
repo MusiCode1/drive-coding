@@ -72,12 +72,6 @@ function reconnectTitle(a: AgentPublic): string {
           <span class="busy-label">{t("connect.agents.working")}</span>
         </span>
       {/if}
-      {#if props.agent.lastMessageAt != null}
-        <span class="meta-sep">·</span>
-        <span class="last-msg" title={t("connect.agents.lastMessage")}>
-          {formatRelativeTime(props.agent.lastMessageAt, i18n.locale)}
-        </span>
-      {/if}
     </div>
 
     <div class="agent-actions">
@@ -132,6 +126,12 @@ function reconnectTitle(a: AgentPublic): string {
   <div class="agent-meta">
     <span class="cwd-full" title={props.agent.cwd}><bdi>{props.agent.cwd}</bdi></span>
     <span class="meta-right">
+      {#if props.agent.lastMessageAt != null}
+        <span class="last-msg" title={t("connect.agents.lastMessage")}>
+          {formatRelativeTime(props.agent.lastMessageAt, i18n.locale)}
+        </span>
+        <span class="meta-sep">·</span>
+      {/if}
       {#if (props.agent.connectionCount ?? 0) >= 2}
         <span class="watcher-count" title={t("connect.agents.watcherCount")}>
           {props.agent.connectionCount} {t("connect.agents.watcherCount")}
@@ -175,6 +175,7 @@ function reconnectTitle(a: AgentPublic): string {
   }
 
   .agent-info {
+    overflow: hidden;
     display: flex;
     align-items: center;
     flex-wrap: nowrap;
