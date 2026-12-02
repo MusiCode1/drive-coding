@@ -1,28 +1,21 @@
 /**
- * http-fs-file.ts — HTTP endpoint שמגיש קובץ מקומי לפי URI (slice fs-file-proxy).
- *
- * GET /api/fs/file?uri=<file:// | absolute path>
- *
- * מודל-איום (זהה להערת מודל-האיום בראש http-cli-logo.ts ול-/api/fs/browse): ל-BE אין שכבת-אימות,
- * ו-POST /api/agents כבר מרים תהליך CLI בכל cwd. ⇒ הגבלת-נתיבים כאן **אינה**
- * גבול-אבטחה, והיא שוברת את התרחיש שביקש המשתמש (docs-for-llm הוא symlink אל
- * ~/Projects/docs-repo — מחוץ ל-cwd). realpath = פתרון-symlink, לא הגנת-traversal.
- *
- * 🔴 מה כן גבול אמיתי — **הפרוקסי לעולם לא מגיש text/html**. קובץ HTML שיוגש
- * מה-origin שלנו ירוץ בתוכו (same-origin script). לכן .html/.htm/.xhtml/.svgz
- * **אינם** ב-map, ואין sniffing: הסיומת קובעת את ה-Content-Type. לא-מוכר → 415.
+ * File proxy for local and split project files. The closed MIME allowlist
+ * excludes HTML. Split mode routes paths through explicit workspace roots.
  */
-
-import { readFile, realpath, stat } from "node:fs/promises"
-import { extname, relative, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { extname, resolve } from "node:path"
+import { localFileSize, resolveLocalFilePath } from "@drive-coding/project-files/local"
+import { isAbsolutePath } from "@drive-coding/project-files/path"
+import { classifySplitPath } from "@drive-coding/project-files/split-classify"
 import type { Hono } from "hono"
+import { serveRemoteProjectFile } from "../project-files/serve-remote-file.js"
+import type { SplitFileContext } from "../project-files/split-context.js"
 import { serveAudioFile } from "./http-fs-file-audio.js"
-import { isAbsolutePath, normalizeRealpath } from "./http-history.js"
 
 export type { ParsedBytesRange } from "./http-fs-file-range.js"
 export { parseBytesRange } from "./http-fs-file-range.js"
 
-const MAX_FILE_BYTES = 8 * 1024 * 1024 // 8MB
+export const MAX_FILE_BYTES = 8 * 1024 * 1024 // 8MB
 export const MAX_AUDIO_FULL_BYTES = 32 * 1024 * 1024 // 32MB — GET without Range
 export const MAX_AUDIO_FILE_BYTES = 512 * 1024 * 1024 // 512MB — file cap when Range is used
 
@@ -95,9 +88,11 @@ export function registerFsFileHttp(
      * הפרמטר קיים כדי שהטסט השלילי יהיה בר-הרצה בלי restart של התהליך.
      */
     allowedBase?: string
+    splitFile?: SplitFileContext
   } = {},
 ): void {
   const allowedBase = opts.allowedBase
+  const splitFile = opts.splitFile
 
   app.get("/api/fs/file", async (c) => {
     const uri = c.req.query("uri")
@@ -144,38 +139,29 @@ export function registerFsFileHttp(
       return c.json({ error: "unsupported file type" }, 415)
     }
 
-    // 3. realpath — פתרון-symlink + בדיקת-קיום.
-    let real: string
-    try {
-      real = normalizeRealpath(await realpath(resolve(rawPath)))
-    } catch {
-      return c.json({ error: "file not found" }, 404)
-    }
-
-    // 4. 🔴 דלתא 2 — הכלה opt-in. מועתק אחד-לאחד מבלוק ה-"access denied" ב-http-history.ts.
-    if (allowedBase !== undefined) {
-      const safeBase = await realpath(allowedBase).catch(() => allowedBase)
-      if (real !== safeBase) {
-        const rel = relative(safeBase, real)
-        if (rel.startsWith("..") || isAbsolutePath(rel)) {
-          return c.json({ error: "access denied" }, 403)
-        }
+    const normalized = resolve(rawPath)
+    if (splitFile !== undefined) {
+      const route = classifySplitPath(normalized, splitFile.projectRoots, splitFile.beServeRoots)
+      if (route === "forbidden") {
+        return c.json({ error: "access denied" }, 403)
+      }
+      if (route === "project") {
+        return serveRemoteProjectFile(c, normalized, splitFile, contentType)
       }
     }
 
-    // 5. תקרת-גודל
-    let size: number
-    try {
-      size = (await stat(real)).size
-    } catch {
-      return c.json({ error: "file not found" }, 404)
-    }
+    const local = await resolveLocalFilePath(normalized, allowedBase, splitFile?.beServeRoots)
+    if (local.status === 403) return c.json({ error: "access denied" }, 403)
+    if (local.status !== 200) return c.json({ error: "file not found" }, 404)
+    const real = local.path
+    const size = await localFileSize(real)
+    if (size === undefined) return c.json({ error: "file not found" }, 404)
 
     if (isAudioContentType(contentType)) {
       const rangeHeader = c.req.header("Range")
       const hasRange = rangeHeader !== undefined && rangeHeader.trim() !== ""
-      const maxBytes = hasRange ? MAX_AUDIO_FILE_BYTES : MAX_AUDIO_FULL_BYTES
-      if (size > maxBytes) {
+      const maxCap = hasRange ? MAX_AUDIO_FILE_BYTES : MAX_AUDIO_FULL_BYTES
+      if (size > maxCap) {
         return c.json({ error: "file too large" }, 413)
       }
       return serveAudioFile(real, size, contentType, rangeHeader)
@@ -185,26 +171,8 @@ export function registerFsFileHttp(
       return c.json({ error: "file too large" }, 413)
     }
 
-    // 6. הגשה.
-    // 🔴 דלתא 5 — r2 כתב `{…}.filter(…)` על אובייקט-ליטרל. נמדד:
-    // TypeError: ({a:"1"}).filter is not a function ⇒ כל 200 היה נופל ל-500.
-    // הבנייה כאן היא Record רגיל + השמה מותנית.
     const bytes = new Uint8Array(await readFile(real))
-
-    // 🔴 מדרג-ה-charset. שלוש תוצאות, ואף אחת מהן אינה ניחוש:
-    //   · לא-טקסט            → הסוג כפי שהוא (תמונות/PDF/SVG לא נוגעים)
-    //   · טקסט + UTF-8 חוקי  → `; charset=utf-8` — **מדידה, לא הנחה**
-    //   · טקסט שאינו UTF-8   → `application/octet-stream`
-    //
-    // הענף השלישי הוא הכרעה, לא פשרה: הכלל הוא כמו של git — בתים שאינם UTF-8
-    // חוקי **אינם טקסט**. השמטת ה-charset לבדה הייתה מחזירה את הדפדפן לניחוש-
-    // לפי-לוקאל, כלומר בדיוק לכשל שאנחנו מתקנים; ואמרנו לו `nosniff` ("אל
-    // תנחש"), אז שלא ננחש גם אנחנו.
-    //
-    // 🔴 והבסיס המכריע לצד-הלקוח: `Response.text()` מפענח UTF-8 **תמיד**
-    // ומתעלם מה-charset (spec של fetch) ⇒ קובץ שאינו UTF-8 יפיק ג'יבריש בענף
-    // הטקסט **בכל מקרה**. לכן ההפניה ל-blob אינה החמרה — היא הדבר היחיד שנותן
-    // למשתמש תוצאה שמישה: קובץ שאפשר לפתוח בכלי שיודע את הקידוד.
+    // Text is served as UTF-8 only after validation. Other encodings remain downloadable.
     let effectiveContentType = contentType
     if (TEXT_EXTS.has(ext)) {
       effectiveContentType = isValidUtf8(bytes)

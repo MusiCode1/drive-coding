@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { connectUnix, listenUnix, type UnixListenHandle } from "@drive-coding/acp-wire/node"
 import { afterEach, describe, expect, it } from "vitest"
-import { agentSocketPath, listAgentSockets, probeAgentSocket } from "../src/agents/agent-sockets.js"
+import { agentSocketPath, listAgentSockets, probeAgentSocket } from "@drive-coding/agent-runtime/sockets"
 
 const dirs: string[] = []
 const handles: UnixListenHandle[] = []

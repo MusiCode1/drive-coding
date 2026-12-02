@@ -6,11 +6,11 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import type { AcpClient, AcpClientCallbacks } from "@drive-coding/provider/client"
 import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { AcpTransport } from "@drive-coding/provider/transport"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createInMemoryAgentRegistry } from "../src/agents/registry.js"
 import { asTokenUsageStore } from "../src/history/session-history-as-token-usage.js"
 import {
   createSessionHistoryStore,

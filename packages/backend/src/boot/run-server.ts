@@ -1,11 +1,12 @@
 import { createServer as httpsCreateServer } from "node:https"
+import { restorePersistedAgents } from "@drive-coding/agent-runtime/client"
 import { configDefault } from "@drive-coding/core/config/specs"
 import { createLogger } from "@drive-coding/core/log"
 import { type ServerType, serve } from "@hono/node-server"
-import { restorePersistedAgents } from "../agents/restore-agents.js"
 import { resolveAppVersion } from "../app-version.js"
 import { preferPathClaudeExecutable } from "../config/prefer-path-cli.js"
 import { removeInstance, setSelfBaseUrl, writeInstance } from "../instances.js"
+import { getStateDir } from "../paths.js"
 import { resolveTls } from "../tls.js"
 import { buildApp } from "./app.js"
 import { createAppWithCors } from "./create-app.js"
@@ -33,6 +34,7 @@ export async function startBackendServer(): Promise<void> {
       registry: deps.registry,
       connections: deps.connectionRegistry,
       acpSessionIds: deps.acpSessionIdCache,
+      stateDirFallback: getStateDir,
     }),
   ])
   ws.wireRoutes(app, deps)

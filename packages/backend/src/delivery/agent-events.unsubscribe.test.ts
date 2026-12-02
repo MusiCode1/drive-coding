@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { Hono } from "hono"
@@ -11,7 +12,6 @@ import {
   resetAllowAlwaysGrantsForTests,
   SCOPE_HEADER,
 } from "../agent-scope.js"
-import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import type { AgentOrchestrator } from "../app/agent-orchestrator.js"
 import { resetScopePolicyForTests, setScopePolicyOverride } from "../scope-policy.js"
 import { createAgentEventBus } from "../session-host/agent-events.js"

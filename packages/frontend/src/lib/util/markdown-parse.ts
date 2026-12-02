@@ -28,6 +28,7 @@
 import katex from "katex"
 import { marked, type Tokens } from "marked"
 import { escapeHtml, highlightCode } from "./code-highlight"
+import { canonicalFileUri, fsFileProxyUrl } from "./file-uri-codec"
 import { decideImageSrc } from "./markdown-image-src"
 
 // ─── Sentinel (Private-Use Area) ─────────────────────────────────────────────
@@ -128,6 +129,12 @@ marked.use({
 
       // ה-sentinel עצמאי (block-level) — pre+code+spans כולם בתוך ה-fragment
       return storeCodePlaceholder(fullBlock)
+    },
+    link(token: Tokens.Link): string | false {
+      if (!/^file:\/\/\//i.test(token.href)) return false
+      const uri = canonicalFileUri(token.href)
+      const label = this.parser.parseInline(token.tokens)
+      return uri ? `<a href="${escapeHtml(fsFileProxyUrl(uri))}">${label}</a>` : label
     },
     image(token: Tokens.Image): string {
       const decision = decideImageSrc(token.href, currentCwd)
@@ -286,7 +293,10 @@ export function normalizeInvisibles(text: string): string {
  *
  * ⚠️ אסור להשתמש ב-html שמוחזר ישירות ב-{@html} — חייב לעבור sanitize ב-renderMarkdown.
  */
-export function parseToHtml(text: string, opts?: MarkdownRenderOptions): {
+export function parseToHtml(
+  text: string,
+  opts?: MarkdownRenderOptions,
+): {
   html: string
   katexFragments: string[]
   codeFragments: string[]

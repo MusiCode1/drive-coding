@@ -23,7 +23,7 @@ import {
   defaultModeFor,
   HOSTABLE,
   SIDECAR_BACKENDS,
-} from "../src/agents/sidecar-backend.js"
+} from "@drive-coding/agent-runtime/host"
 
 afterEach(() => {
   vi.unstubAllEnvs()

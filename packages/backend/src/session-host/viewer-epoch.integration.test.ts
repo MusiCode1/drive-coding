@@ -1,4 +1,5 @@
 import { once } from "node:events"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import {
   type ChannelFrame,
   createInitialSessionState,
@@ -10,7 +11,6 @@ import { Hono } from "hono"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 import { createConnectionRegistry } from "../acp/connection-registry.js"
-import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import type { BootDeps } from "../boot/deps.js"
 import { createWsStack } from "../boot/ws.js"
 import { openViewer } from "./channel/viewer-stream.js"
@@ -18,6 +18,7 @@ import { createAgentSessionRegistry } from "./registry.js"
 import type { ExtendedSessionHost } from "./session-host.js"
 
 vi.mock("../acp/open-connection.js", () => ({
+  selectProviderRoute: vi.fn(() => "spawn"),
   openProviderConnection: vi.fn(async () => ({
     capabilities: {},
     wire: { onLine: () => () => {}, write: () => true },

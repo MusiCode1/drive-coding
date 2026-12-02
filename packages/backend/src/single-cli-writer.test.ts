@@ -4,11 +4,13 @@ import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
-const srcDir = fileURLToPath(new URL(".", import.meta.url))
+// The sidecar wire moved to agent-runtime, so the rule covers both packages.
+const packagesDir = fileURLToPath(new URL("../../", import.meta.url))
+const srcDirs = ["backend/src", "agent-runtime/src"].map((dir) => join(packagesDir, dir))
 const allowedFiles = {
-  "wire.write": "agents/sidecar-backend.ts",
-  "wire.onLine": "agents/sidecar-backend.ts",
-  createFromLineWire: "session-host/session-host.ts",
+  "wire.write": "agent-runtime/src/host/sidecar-backend.ts",
+  "wire.onLine": "agent-runtime/src/host/sidecar-backend.ts",
+  createFromLineWire: "backend/src/session-host/session-host.ts",
 } as const
 type Call = keyof typeof allowedFiles
 type Source = { path: string; text: string }
@@ -18,7 +20,9 @@ function productionSources(dir: string): Source[] {
     const file = join(dir, entry.name)
     if (entry.isDirectory()) return productionSources(file)
     if (!/\.[cm]?[jt]sx?$/.test(entry.name) || /\.(?:test|spec)\./.test(entry.name)) return []
-    return [{ path: relative(srcDir, file).split(sep).join("/"), text: readFileSync(file, "utf8") }]
+    return [
+      { path: relative(packagesDir, file).split(sep).join("/"), text: readFileSync(file, "utf8") },
+    ]
   })
 }
 
@@ -69,13 +73,13 @@ describe("L6 — backend CLI wire entry points", () => {
     ["const { wire } = conn; wire.onLine(handler)", "wire.onLine"],
     ["createFromLineWire({ wire })", "createFromLineWire"],
   ])("rejects %s outside the allowed file and ignores commented calls", (text, call) => {
-    const path = "delivery/fixture.ts"
+    const path = "backend/src/delivery/fixture.ts"
     expect(violations([{ path, text }])).toEqual([`${path}: ${call}`])
     expect(violations([{ path, text: `/* ${text} */\nexport const ok = true` }])).toEqual([])
   })
 
   it("finds each expected entry point and permits it only in its allowed file", () => {
-    const sources = productionSources(srcDir)
+    const sources = srcDirs.flatMap((dir) => productionSources(dir))
     for (const [call, path] of Object.entries(allowedFiles)) {
       const source = sources.find((candidate) => candidate.path === path)
       if (!source) throw new Error(`Missing L6 allowlisted file: ${path}`)

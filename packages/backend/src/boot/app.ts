@@ -19,6 +19,7 @@ import { registerCliAvailabilityHttp } from "../delivery/http-cli-availability.j
 import { registerCliLogoHttp } from "../delivery/http-cli-logo.js"
 import { registerCliUsageHttp } from "../delivery/http-cli-usage.js"
 import { registerClientLogHttp } from "../delivery/http-client-log.js"
+import { registerDiagProcessesHttp } from "../delivery/http-diag-processes.js"
 import { registerDocsHttp } from "../delivery/http-docs.js"
 import { registerFsFileHttp } from "../delivery/http-fs-file.js"
 import { registerHealthHttp } from "../delivery/http-health.js"
@@ -38,7 +39,8 @@ import { registerSessionLookupHttp } from "../delivery/http-session-lookup.js"
 import { registerTokenUsageHttp } from "../delivery/http-token-usage.js"
 import { registerTtsCapabilitiesHttp } from "../delivery/http-tts-capabilities.js"
 import { registerUsageHttp } from "../delivery/http-usage.js"
-import { ensureStateSubdir } from "../paths.js"
+import { ensureStateSubdir, getStateDir } from "../paths.js"
+import { resolveSplitFileContext } from "../project-files/split-context.js"
 import type { BootDeps } from "./deps.js"
 
 const log = createLogger("backend.server")
@@ -73,7 +75,8 @@ export async function buildApp(
   const urlConfig = config
 
   registerHttp(app)
-  registerHttpOptions(app)
+  const splitFile = resolveSplitFileContext(env, getStateDir())
+  registerHttpOptions(app, { env })
   registerHttpScopePolicy(app, { registry })
   registerTtsCapabilitiesHttp(app, env)
   registerLiveTokenHttp(app, env)
@@ -103,13 +106,15 @@ export async function buildApp(
   registerDocsHttp(app)
   agentDocFiles()
   registerHealthHttp(app, { registry, connectionRegistry })
+  registerDiagProcessesHttp(app, { connectionRegistry, env })
   registerProjectsHttp(app, { sessionHistoryStore })
   registerRecordingsHttp(app, { recordingsStore })
   registerRecordingsPostHttp(app, { recordingsStore })
   registerFsBrowseHttp(app, {
     allowedBase: config.fsBrowseBase ?? env.FS_BROWSE_ALLOWED_BASE,
+    splitFile,
   })
-  registerFsFileHttp(app, { allowedBase: env.FS_FILE_ALLOWED_BASE })
+  registerFsFileHttp(app, { allowedBase: env.FS_FILE_ALLOWED_BASE, splitFile })
 
   registerProxyHttp(app, {
     cacheBaseDir: ensureStateSubdir("cache", "proxy"),

@@ -11,8 +11,10 @@
  *
  * ─── slice fs-file-proxy (המשך — הדק לחיץ להודעת-המשתמש) ───
  */
+
 import type { Action } from "svelte/action"
 import { findFilePathMatches, resolveFileUri } from "$lib/util/file-path-links"
+import { canonicalFileUri, fsFileProxyUrl } from "$lib/util/file-uri-codec"
 
 export type FileLinkParams = {
   /** נגזר משינוי הטקסט — מפעיל enhance מחדש אחרי החלפת {@html} */
@@ -108,7 +110,19 @@ export const enhanceFileLinks: Action<HTMLElement, FileLinkParams> = (node, para
     const target = ev.target
     if (!(target instanceof Element)) return
     const btn = target.closest<HTMLElement>("[data-file-link]")
-    if (btn === null) return
+    if (btn === null) {
+      const anchor = target.closest<HTMLAnchorElement>("a[href]")
+      if (currentParams.enabled === false || !anchor || ev.metaKey || ev.ctrlKey || ev.shiftKey) {
+        return
+      }
+      const url = new URL(anchor.href, location.href)
+      const raw = url.searchParams.get("uri")
+      const uri = raw && /^file:\/\//i.test(raw) ? canonicalFileUri(raw) : null
+      if (!uri || new URL(fsFileProxyUrl(uri), location.href).href !== url.href) return
+      ev.preventDefault()
+      currentParams.onOpen(uri)
+      return
+    }
     ev.preventDefault()
     const raw = btn.textContent ?? ""
     const uri = resolveFileUri(raw, currentParams.cwd) ?? btn.dataset["fileLink"]

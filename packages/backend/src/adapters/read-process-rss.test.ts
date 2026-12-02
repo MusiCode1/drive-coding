@@ -15,8 +15,8 @@ describe("parseVmRssFromProcStatus", () => {
     expect(parseVmRssFromProcStatus("Name:\tfoo\n")).toBeNull()
   })
 
-  it("returns null when VmRSS is zero (zombie)", () => {
-    expect(parseVmRssFromProcStatus("VmRSS:\t0 kB\n")).toBeNull()
+  it("accepts VmRSS zero as valid measurement", () => {
+    expect(parseVmRssFromProcStatus("VmRSS:\t0 kB\n")).toEqual({ rssMB: 0, source: "proc" })
   })
 
   it("returns null for invalid pid input to readProcessRss", () => {

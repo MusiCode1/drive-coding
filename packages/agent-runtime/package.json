@@ -1,0 +1,30 @@
+{
+  "name": "@drive-coding/agent-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client": "./src/client/index.ts",
+    "./host": "./src/host/index.ts",
+    "./host/process-metrics-engine": "./src/host/process-metrics-engine.ts",
+    "./host/linux-proc-io": "./src/host/linux-proc-io.ts",
+    "./host/systemctl-show": "./src/host/systemctl-show.ts",
+    "./sockets": "./src/sockets/index.ts",
+    "./sidecar-agent-env": "./src/sidecar-agent-env.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@drive-coding/acp-wire": "workspace:*",
+    "@drive-coding/core": "workspace:*",
+    "@drive-coding/project-files": "workspace:*",
+    "@drive-coding/provider": "workspace:*",
+    "arktype": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "vitest": "^4.0.0"
+  }
+}

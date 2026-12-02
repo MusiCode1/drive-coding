@@ -38,16 +38,10 @@
       "codeLines": 143
     },
     "packages/backend/src/acp/connection-registry.ts": {
-      "metric": 336,
+      "metric": 319,
       "impurity": 6,
       "class": "mixed",
-      "codeLines": 277
-    },
-    "packages/backend/src/agents/registry.ts": {
-      "metric": 64,
-      "impurity": 2,
-      "class": "mixed",
-      "codeLines": 47
+      "codeLines": 264
     },
     "packages/backend/src/app/agent-orchestrator.ts": {
       "metric": 275,
@@ -176,10 +170,10 @@
       "codeLines": 60
     },
     "packages/backend/src/delivery/http-fs-file.ts": {
-      "metric": 204,
-      "impurity": 6,
+      "metric": 200,
+      "impurity": 5,
       "class": "mixed",
-      "codeLines": 129
+      "codeLines": 130
     },
     "packages/backend/src/delivery/http-health.ts": {
       "metric": 110,
@@ -188,10 +182,10 @@
       "codeLines": 82
     },
     "packages/backend/src/delivery/http-history.ts": {
-      "metric": 227,
-      "impurity": 12,
+      "metric": 119,
+      "impurity": 3,
       "class": "mixed",
-      "codeLines": 132
+      "codeLines": 77
     },
     "packages/backend/src/delivery/http-live-token.ts": {
       "metric": 155,
@@ -644,10 +638,10 @@
       "codeLines": 135
     },
     "packages/frontend/src/lib/components/connect/ActiveProcessesPanel.svelte": {
-      "metric": 133,
-      "impurity": 4,
+      "metric": 82,
+      "impurity": 3,
       "class": "mixed",
-      "codeLines": 592
+      "codeLines": 263
     },
     "packages/frontend/src/lib/components/connect/CwdPathCombo.svelte": {
       "metric": 97,
@@ -692,16 +686,16 @@
       "codeLines": 123
     },
     "packages/frontend/src/lib/components/modals/FileContentViewer.svelte": {
-      "metric": 66,
-      "impurity": 4,
+      "metric": 46,
+      "impurity": 1,
       "class": "mixed",
-      "codeLines": 106
+      "codeLines": 80
     },
     "packages/frontend/src/lib/components/modals/FolderPickerDialog.svelte": {
-      "metric": 159,
+      "metric": 95,
       "impurity": 4,
       "class": "mixed",
-      "codeLines": 198
+      "codeLines": 117
     },
     "packages/frontend/src/lib/components/modals/SessionCard.svelte": {
       "metric": 79,
@@ -1040,10 +1034,10 @@
       "codeLines": 211
     },
     "packages/frontend/src/routes/+page.svelte": {
-      "metric": 390,
-      "impurity": 8,
+      "metric": 251,
+      "impurity": 7,
       "class": "mixed",
-      "codeLines": 292
+      "codeLines": 179
     },
     "packages/frontend/src/routes/bt-test/+page.svelte": {
       "metric": 329,

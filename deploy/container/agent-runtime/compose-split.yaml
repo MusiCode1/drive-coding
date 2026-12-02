@@ -1,0 +1,82 @@
+# Test-only split deployment using named volumes scoped to its Compose project.
+services:
+  split-shared-init:
+    image: ${DC_SPLIT_IMAGE:?build the split acceptance image first}
+    user: "0:0"
+    volumes:
+      - acp:/shared/acp
+      - control:/shared/control
+      - be-state:/shared/be-state
+      - files-rpc:/shared/files-rpc
+      - dc-projects:/srv/dc-projects
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        chown 1001:1100 /shared/acp
+        chmod 2770 /shared/acp
+        chown 1001:1101 /shared/control
+        chmod 2750 /shared/control
+        chown 1002:1002 /shared/be-state
+        chmod 0700 /shared/be-state
+        chown 1003:1103 /shared/files-rpc
+        chmod 0750 /shared/files-rpc
+        chown 1000:1102 /srv/dc-projects
+        chmod 2750 /srv/dc-projects
+        chmod g+s /srv/dc-projects
+
+  dc-split-be:
+    image: ${DC_SPLIT_IMAGE:?build the split acceptance image first}
+    user: dc-be
+    depends_on:
+      split-shared-init:
+        condition: service_completed_successfully
+    env_file: ./split-fixture.env
+    environment:
+      HOME: /home/dc-be
+      PORT: "18400"
+      DC_FILES_SOCKET: /shared/files-rpc/project-files.sock
+      DRIVE_CODING_HOST: 0.0.0.0
+      AGENT_SIDECAR: cursor
+      AGENT_LAUNCHER_SOCKET: /shared/control/launcher.sock
+      AGENT_CHILD_BASE_URL: http://dc-split-be:18400
+      DC_DEPLOYMENT_DIR: /shared/acp
+      AGENTS_STORE_FILE: /shared/be-state/agents.json
+    volumes:
+      - acp:/shared/acp
+      - control:/shared/control
+      - be-state:/shared/be-state
+      - files-rpc:/shared/files-rpc
+    ports:
+      - "127.0.0.1::18400"
+    command:
+      - /opt/drive-coding/.runtime/bin/bun
+      - /opt/drive-coding/packages/backend/src/bin/drive-coding.ts
+
+  dc-split-agents:
+    image: ${DC_SPLIT_IMAGE:?build the split acceptance image first}
+    depends_on:
+      split-shared-init:
+        condition: service_completed_successfully
+    cgroup: private
+    security_opt:
+      - writable-cgroups=true
+    stop_signal: SIGRTMIN+3
+    tmpfs:
+      - /run:rw,nosuid,nodev,mode=755
+      - /run/lock:rw,nosuid,nodev,noexec,mode=755
+      - /tmp:rw,nosuid,nodev,mode=1777
+    volumes:
+      - acp:/shared/acp
+      - control:/shared/control
+      - files-rpc:/shared/files-rpc
+      - dc-projects:/srv/dc-projects
+      - ./split-fixture.env:/etc/dc-split-fixture.env:ro
+    command: [/lib/systemd/systemd]
+
+volumes:
+  acp:
+  control:
+  be-state:
+  files-rpc:
+  dc-projects:

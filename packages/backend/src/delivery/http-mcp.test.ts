@@ -8,6 +8,7 @@
 
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import type { AgentRegistry } from "@drive-coding/core"
 import { serializeDriveMessage } from "@drive-coding/core/acp/drive-message-envelope"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -23,7 +24,6 @@ import {
   resetAllowAlwaysGrantsForTests,
   SCOPE_HEADER,
 } from "../agent-scope.js"
-import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import type { AgentOrchestrator } from "../app/agent-orchestrator.js"
 import { setSelfBaseUrlForTests } from "../instances.js"
 import { resetScopePolicyForTests, setScopePolicyOverride } from "../scope-policy.js"

@@ -10,6 +10,7 @@ import { join } from "node:path"
 import { InstanceRecord as InstanceRecordSchema } from "@drive-coding/core/schemas/session-bus"
 import { type } from "arktype"
 import { getStateDir } from "./paths.js"
+import { splitChildBaseUrl } from "./split-child-url.js"
 
 export type InstanceRecord = typeof InstanceRecordSchema.infer
 
@@ -32,6 +33,8 @@ export function setSelfBaseUrl(record: InstanceRecord): void {
  * Throws if called before listen — no silent default (C0).
  */
 export function getSelfBaseUrl(): string {
+  const split = splitChildBaseUrl()
+  if (split !== undefined) return split
   if (selfBaseUrl === undefined) {
     throw new Error("getSelfBaseUrl: server has not listened yet")
   }

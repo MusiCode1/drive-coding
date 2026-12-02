@@ -1,0 +1,10 @@
+[Unit]
+Description=Drive Coding agent helper connection %i
+
+[Service]
+Type=oneshot
+TimeoutStartSec=25
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ExecStart=/opt/drive-coding/.runtime/bin/bun /opt/drive-coding/packages/agent-runtime/src/host/bin/dc-agent-helper.ts %i

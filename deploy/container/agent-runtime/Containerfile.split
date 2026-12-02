@@ -1,0 +1,31 @@
+# Split runtime acceptance image. The runner supplies an archived source tree
+# and the same Bun version used for the workspace lockfile.
+FROM debian:bookworm@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl dbus systemd systemd-sysv util-linux \
+  && rm -rf /var/lib/apt/lists/*
+RUN groupadd --gid 1000 dc \
+  && groupadd --gid 1001 dc-launcher \
+  && groupadd --gid 1002 dc-be \
+  && groupadd --gid 1100 dc-acp \
+  && groupadd --gid 1101 dc-control \
+  && groupadd --gid 1102 dc-projects \
+  && groupadd --gid 1103 dc-files-rpc \
+  && useradd --uid 1000 --gid dc --groups dc-acp,dc-projects --create-home dc \
+  && useradd --uid 1001 --gid dc-launcher --groups dc-acp,dc-control --create-home dc-launcher \
+  && useradd --uid 1002 --gid dc-be --groups dc-acp,dc-control,dc-files-rpc --create-home dc-be \
+  && useradd --uid 1003 --gid dc-files-rpc --groups dc-projects --no-create-home dc-files
+
+WORKDIR /opt/drive-coding
+ENV PATH=/opt/drive-coding/.runtime/bin:/usr/local/bin:/usr/bin:/bin
+COPY bun .runtime/bin/bun
+COPY manifests/ ./
+RUN bun install --frozen-lockfile --production --backend hardlink \
+  && rm -rf /root/.bun/install/cache \
+  && chmod -R go-w /opt/drive-coding
+COPY source/ ./
+RUN install -m 0644 deploy/container/agent-runtime/split-systemd/*.service /etc/systemd/system/ \
+  && install -m 0644 deploy/container/agent-runtime/split-systemd/*.socket /etc/systemd/system/ \
+  && install -m 0644 deploy/container/agent-runtime/split-systemd/dc-launcher-tmpfiles.conf /etc/tmpfiles.d/ \
+  && systemctl enable dc-launcher.service dc-agent-ctl.socket dc-files.service

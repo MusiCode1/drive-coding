@@ -1,4 +1,5 @@
 import { once } from "node:events"
+import { buildAgentRow, createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import {
   applyToolMessage,
   type ChannelFrame,
@@ -23,8 +24,6 @@ import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 import { createConnectionRegistry } from "../src/acp/connection-registry.js"
 import { issueToken } from "../src/agent-scope.js"
-import { buildAgentRow } from "../src/agents/agent-row.js"
-import { createInMemoryAgentRegistry } from "../src/agents/registry.js"
 import { createAgentOrchestrator } from "../src/app/agent-orchestrator.js"
 import type { BootDeps } from "../src/boot/deps.js"
 import { createWsStack } from "../src/boot/ws.js"
@@ -51,6 +50,7 @@ const toolOutputRules = {
 } satisfies ToolOutputRules
 
 vi.mock("../src/acp/open-connection.js", () => ({
+  selectProviderRoute: vi.fn(() => "spawn"),
   openProviderConnection: async () => ({
     wire: { onLine: () => () => {}, write: () => true },
     capabilities: {},
@@ -60,9 +60,9 @@ vi.mock("../src/acp/open-connection.js", () => ({
   }),
 }))
 
-vi.mock("../src/agents/agent-launcher.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/agents/agent-launcher.js")>()),
-  stopAgentUnit: () => false,
+vi.mock("@drive-coding/agent-runtime/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@drive-coding/agent-runtime/client")>()),
+  stopAgentUnit: async () => false,
 }))
 
 async function setup(opts: { snapshotState?: SessionState; authError?: Error } = {}) {

@@ -4,6 +4,8 @@
     { "path": "./packages/core" },
     { "path": "./packages/backend" },
     { "path": "./packages/acp-wire" },
-    { "path": "./packages/provider" }
+    { "path": "./packages/provider" },
+    { "path": "./packages/agent-runtime" },
+    { "path": "./packages/project-files" }
   ]
 }

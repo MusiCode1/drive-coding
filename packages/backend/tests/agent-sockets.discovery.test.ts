@@ -11,22 +11,21 @@ import { createServer, type Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { decodePing, encodePong } from "@drive-coding/acp-wire"
-import { afterEach, describe, expect, it } from "vitest"
 import {
   agentSocketPath,
+  deploymentDir,
+  deploymentName,
+  ensureDeploymentDir,
   listAgentSockets,
   MAX_SOCKET_PATH,
   probeAgentSocket,
   readAgentMeta,
   SocketPathTooLongError,
-  writeAgentMeta,
-} from "../src/agents/agent-sockets.js"
-import {
-  deploymentDir,
-  deploymentName,
-  ensureDeploymentDir,
   snapshotPathIn,
-} from "../src/agents/deployment-dir.js"
+  writeAgentMeta,
+} from "@drive-coding/agent-runtime/sockets"
+import { afterEach, describe, expect, it } from "vitest"
+import { getStateDir } from "../src/paths.js"
 
 const dirs: string[] = []
 const servers: Server[] = []
@@ -98,7 +97,7 @@ describe("deploymentDir", () => {
 
   it("falls back to the state dir when XDG_RUNTIME_DIR is absent or empty", () => {
     for (const env of [{}, { XDG_RUNTIME_DIR: "" }]) {
-      const dir = deploymentDir({ ...env, DC_DEPLOYMENT: "edge" }, 4000)
+      const dir = deploymentDir({ ...env, DC_DEPLOYMENT: "edge" }, 4000, getStateDir)
       expect(dir).not.toContain("/run/user")
       expect(dir.endsWith("deployments/edge")).toBe(true)
     }

@@ -34,6 +34,7 @@ import { z } from "zod"
 import { AGENT_ID_HEADER } from "../agent-identity.js"
 import type { AgentOrchestrator } from "../app/agent-orchestrator.js"
 import { resolveAppVersion } from "../app-version.js"
+import { resolveOpenedChildBaseUrl } from "../child-agent-base.js"
 import {
   checkNotifyOnDoneScope,
   readScopeToken,
@@ -50,7 +51,7 @@ import { parseCreateAgentBody } from "./create-agent-input.js"
 import { registerAgentDocsMcp } from "./docs-mcp.js"
 import { senderFromRecord } from "./drive-message-source.js"
 import { registerMcpWriteTools } from "./mcp-write-tools.js"
-import { defaultPublicUrl, loopbackBaseUrl, type UrlConfig } from "./public-url.js"
+import { defaultPublicUrl, type UrlConfig } from "./public-url.js"
 import { registerSessionMemoryMcpTools } from "./session-memory-mcp-tools.js"
 import { applySessionOpenCreateFields } from "./session-open-body.js"
 import { withSessionOpenRollback } from "./session-open-rollback.js"
@@ -246,7 +247,7 @@ function createSessionBusMcpServer(
       const input = raw as typeof AgentOpenInput.infer
       const explicit = input.publicUrl ?? input.base
       const chatBase = (explicit ?? defaultPublicUrl(deps.urlConfig)).replace(/\/$/, "")
-      const childBase = (explicit ?? loopbackBaseUrl(deps.urlConfig)).replace(/\/$/, "")
+      const childBase = resolveOpenedChildBaseUrl(deps.urlConfig, explicit, deps.env)
       const env: Record<string, string> = { ...(input.env ?? {}) }
       env.DRIVE_CODING_BASE = childBase
       env.DC_BASE = childBase

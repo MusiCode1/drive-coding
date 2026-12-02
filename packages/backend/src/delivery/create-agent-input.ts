@@ -5,11 +5,14 @@
  * CreateAgentInputFull lives here so http-agents and http-mcp cannot drift.
  */
 
+import {
+  encodeSidecarAgentEnv,
+  SIDECAR_INPUT_ENV_LIMIT,
+} from "@drive-coding/agent-runtime/sidecar-agent-env"
+import { sidecarKinds } from "@drive-coding/agent-runtime/sockets"
 import { CliId, type CreateAgentInput, PermissionPolicy, validateCwd } from "@drive-coding/core"
 import { getCliSpec, getEffectiveCliKinds } from "@drive-coding/provider/config"
 import { type } from "arktype"
-import { sidecarKinds } from "../acp/connect-via-sidecar.js"
-import { encodeSidecarAgentEnv, SIDECAR_INPUT_ENV_LIMIT } from "../agents/sidecar-agent-env.js"
 import type { CreateAndSpawnInput } from "../app/agent-orchestrator.js"
 
 /**

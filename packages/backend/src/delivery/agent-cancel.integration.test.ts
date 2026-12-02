@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { RPC_METHODS } from "@drive-coding/core/session"
 import type { AcpClient, AcpClientCallbacks } from "@drive-coding/provider/client"
 import type { ProviderConnection } from "@drive-coding/provider/connection"
@@ -7,7 +8,6 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { Hono } from "hono"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ConnectionRegistry } from "../acp/connection-registry.js"
-import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import type { AgentOrchestrator } from "../app/agent-orchestrator.js"
 import { createAgentEventBus } from "../session-host/agent-events.js"
 import { registerEventsRoute } from "../session-host/http/events.js"

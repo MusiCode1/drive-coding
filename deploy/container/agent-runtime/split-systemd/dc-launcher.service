@@ -1,0 +1,19 @@
+[Unit]
+Description=Drive Coding launcher
+Requires=dc-agent-ctl.socket
+After=dc-agent-ctl.socket
+
+[Service]
+User=dc-launcher
+Group=dc-control
+SupplementaryGroups=dc-launcher dc-acp dc-projects
+UMask=0007
+Restart=on-failure
+Environment=AGENT_LAUNCHER_SOCKET=/shared/control/launcher.sock
+Environment=AGENT_LAUNCHER_HELPER_SOCKET=/run/dc-agent-helper/ctl.sock
+Environment=DC_DEPLOYMENT_DIR=/shared/acp
+EnvironmentFile=/etc/dc-split-fixture.env
+ExecStart=/opt/drive-coding/.runtime/bin/bun /opt/drive-coding/packages/agent-runtime/src/host/bin/agent-launcher-service.ts
+
+[Install]
+WantedBy=multi-user.target

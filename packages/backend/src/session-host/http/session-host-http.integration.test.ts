@@ -27,7 +27,7 @@ import { Hono } from "hono"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ConnectionRegistry } from "../../acp/connection-registry.js"
 import { setSelfBaseUrlForTests } from "../../instances.js"
-import { createInMemoryAgentRegistry } from "../../agents/registry.js"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { createPatchesBroadcaster } from "../patches-broadcaster.js"
 import type { AgentSessionRegistry } from "../registry.js"
 import {

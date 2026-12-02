@@ -2,12 +2,12 @@
  * http-mcp-public-url.test.ts — PUBLIC_BASE_URL split (chat url vs child loopback).
  */
 
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import type { AgentRegistry } from "@drive-coding/core"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { Hono } from "hono"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import type { AgentOrchestrator } from "../app/agent-orchestrator.js"
 import type { AgentSessionRegistry } from "../session-host/registry.js"
 import { registerMcpHttp } from "./http-mcp.js"

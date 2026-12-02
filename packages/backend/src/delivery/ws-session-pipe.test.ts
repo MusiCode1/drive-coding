@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events"
 import type { IncomingMessage } from "node:http"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import {
   type ChannelFrame,
   createInitialSessionState,
@@ -13,7 +14,6 @@ import {
 import { expect, it, vi } from "vitest"
 import type { WebSocket } from "ws"
 import { createConnectionRegistry } from "../acp/connection-registry.js"
-import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import { createPatchesBroadcaster } from "../session-host/patches-broadcaster.js"
 import type { AgentSessionRegistry, HostResult } from "../session-host/registry.js"
 import type { ExtendedSessionHost } from "../session-host/session-host.js"
@@ -22,6 +22,7 @@ import { createSessionWsHandler } from "./ws-session-pipe.js"
 const { failSnapshot } = vi.hoisted(() => ({ failSnapshot: vi.fn() }))
 
 vi.mock("../acp/open-connection.js", () => ({
+  selectProviderRoute: vi.fn(() => "spawn"),
   openProviderConnection: vi.fn(async () => ({
     capabilities: {},
     onFrame: () => () => {},

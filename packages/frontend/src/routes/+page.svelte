@@ -3,11 +3,11 @@ import type { AgentPublic } from "@drive-coding/core"
 import Loader2Icon from "@lucide/svelte/icons/loader-2"
 import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw"
 import { onMount, untrack } from "svelte"
-import { goto } from "$app/navigation"
 import { connectAgent } from "$lib/actions/connect-agent"
-import { reconnectAgent } from "$lib/actions/reconnect-agent"
+import { connectPageRecentProject, connectPageReconnect } from "$lib/actions/connect-page-session"
+import { loadConnectCwdDefaults } from "$lib/actions/init-connect-cwd"
+import "$lib/components/connect/connect-page.css"
 import { postReloadConfig } from "$lib/adapters/cli-availability"
-import { fetchServerOptions } from "$lib/adapters/options"
 import type { RecentProject } from "$lib/adapters/recent-projects"
 import AuthGuidance from "$lib/components/AuthGuidance.svelte"
 import ActiveProcessesPanel from "$lib/components/connect/ActiveProcessesPanel.svelte"
@@ -27,7 +27,6 @@ import {
   getSession,
   getSettings,
 } from "$lib/context"
-import { sessionPathWithTransport } from "$lib/session/session-url"
 import { cliDisplayName } from "$lib/util/cli-display"
 import { resolveCliKind } from "$lib/util/resolve-cli-kind"
 
@@ -49,6 +48,7 @@ const cliAvailability = getCliAvailability()
 
 let cliKind = $state<string>(settings.cliKind)
 let cwd = $state(settings.lastCwd)
+let cwdRootNotice = $state(false)
 
 // Slice 24: אכלס cwd מה-homeDir של השרת אם אין ערך שמור ולא הוקלד
 // init-timing: cwd הוא $state מקומי שמועתק מ-settings.lastCwd ב-init.
@@ -66,12 +66,14 @@ onMount(() => {
     cliKind = resolveCliKind(cliKind, cliAvailability.registry, cliAvailability.available)
   })
 
-  fetchServerOptions()
-    .then((opts) => {
+  loadConnectCwdDefaults(settings.lastCwd)
+    .then(({ pick }) => {
       if (cwd === "" || cwd === settings.lastCwd) {
-        // localStorage ריק והמשתמש לא הקליד — הצב homeDir
-        if (!settings.lastCwd && cwd === "") {
-          cwd = opts.homeDir
+        if (pick.rejectedLastCwd) {
+          cwd = pick.cwd
+          cwdRootNotice = true
+        } else if (cwd === "") {
+          cwd = pick.cwd
         }
       }
     })
@@ -107,9 +109,7 @@ $effect(() => {
 const isRtl = $derived(settings.locale === "he")
 
 async function handleReconnect(agent: AgentPublic) {
-  const outcome = await reconnectAgent({ agent, session, settings })
-  if (outcome !== "navigated") return
-  await goto(sessionPathWithTransport(agent.cliKind, session.sessionId, session.sessionTransport))
+  await connectPageReconnect(agent, session, settings)
 }
 
 async function onSubmit(e: SubmitEvent) {
@@ -126,14 +126,10 @@ async function onSubmit(e: SubmitEvent) {
 // ריק חזותית אחרי כשל 400). מעביר דרך אותו resolveCliKind ומשתמש בערך התקף גם
 // לתצוגה המקומית וגם ל-connectAgent — כדי שלא ננסה להתחבר עם kind שכבר ידוע כלא-תקף.
 async function handleRecentSelect(project: RecentProject) {
-  const resolvedKind = resolveCliKind(
-    project.kind,
-    cliAvailability.registry,
-    cliAvailability.available,
-  )
-  cliKind = resolvedKind
-  cwd = project.cwd
-  await connectAgent({ cliKind: resolvedKind, cwd: project.cwd, session, settings })
+  await connectPageRecentProject(project, cliAvailability, session, settings, (k, c) => {
+    cliKind = k
+    cwd = c
+  })
 }
 
 // slice cli-specs-hot-reload: manual refresh backup — POST reload + immediate re-fetch.
@@ -221,6 +217,10 @@ async function refreshCliAvailability() {
       </label>
     </form>
 
+    {#if cwdRootNotice}
+      <div class="cwd-root-notice" role="status">{t("connect.cwd.outsideProjectRoots")}</div>
+    {/if}
+
     {#if session.error}
       <div class="error" role="alert">
         <strong>{t("connect.error.prefix")}</strong>
@@ -249,142 +249,3 @@ async function refreshCliAvailability() {
 <ContentViewerDialog />
 <!-- ui-session-polish fix5-extend: מודאל-טעינה גם ב-connect ראשוני + reconnect + רינדור היסטוריה -->
 <LoadingModal open={session.status === "connecting" || session.isLoadingHistory} />
-
-<style>
-  /* גובה מלא: ה-body הוא overflow:hidden (app.css), ודף החיבור אינו עטוף ב-AppShell,
-     לכן הוא חייב לנהל את הגובה שלו בעצמו. הגלילה עברה ל-.connect-body — הכפתור
-     ב-.connect-footer נשאר מוצמד לתחתית ולא נגלל איתה (slice: connect-screen-layout). */
-  .connect {
-    max-width: 420px;
-    height: calc(100dvh - var(--kb)); /* minus the OSK - cwd input + submit stay reachable */
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .connect-body {
-    flex: 1 1 auto;
-    min-height: 0; /* קריטי — בלי זה flex-child לא מתכווץ ולא נגלל */
-    overflow-y: auto; /* עיצוב ה-scrollbar עצמו מגיע ממחלקת chat-scroll שעל האלמנט */
-    padding: calc(4rem + var(--safe-t)) calc(1rem + var(--safe-x)) 1rem; /* + cutout insets */
-    /* slice connect-panel-resize (Commit 2.5): inset ל-scrollIntoView של ידית הגרירה —
-       הידית מעוגנת לתחתית ה-body(=ראש ה-footer), לכן הערך אינו-תלוי בגובה ה-footer המדויק. */
-    scroll-padding-bottom: 5rem;
-  }
-
-  .connect-footer {
-    flex-shrink: 0;
-    padding: 0.75rem calc(1rem + var(--safe-x));
-    padding-bottom: max(0.75rem, var(--safe-b)); /* notch/home-indicator בנייד */
-    border-top: 1px solid var(--border);
-    background: var(--bg);
-  }
-
-  .connect-footer button {
-    width: 100%;
-    margin-top: 0; /* מבטל את margin-top:0.5rem של כלל ה-button הגנרי */
-  }
-
-  h1 {
-    margin: 0 0 0.25rem;
-    font-size: 1.6rem;
-    font-weight: 600;
-    text-align: center;
-  }
-
-  .subtitle {
-    margin: 0 0 2rem;
-    color: var(--fg-dim);
-    font-size: 0.95rem;
-    text-align: center;
-  }
-
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  label > span {
-    font-size: 0.85rem;
-    color: var(--fg-dim);
-  }
-
-  /* slice cli-availability: ספינר-טעינה / אינדיקציית-fallback ליד תווית ה-dropdown */
-  .cli-label-row {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .cli-hint {
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--fg-dim);
-  }
-
-  /* slice cli-specs-hot-reload: refresh button next to the CLI dropdown */
-  .cli-refresh-btn {
-    margin-inline-start: auto;
-    padding: 0;
-    flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    /* 44px hit target (mobile-parity); negative margin-block keeps the label row compact. */
-    width: 44px;
-    height: 44px;
-    margin-block: -0.625rem;
-    background: transparent;
-    border-radius: 0.375rem; /* border:none already comes from the generic button rule */
-    color: var(--fg-dim);
-  }
-
-  .cli-refresh-btn:hover:not(:disabled) {
-    color: var(--fg);
-    background: var(--bg-elev);
-  }
-
-  .cli-refresh-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  button {
-    margin-top: 0.5rem;
-    padding: 0.8rem;
-    background: var(--accent);
-    color: white;
-    border: none;
-    border-radius: 8px;
-    font-weight: 600;
-    font-size: 0.95rem;
-    transition: background 0.15s;
-  }
-
-  button:hover:not(:disabled) {
-    background: var(--accent-hi);
-  }
-
-  button:disabled {
-    background: var(--muted);
-    cursor: not-allowed;
-    opacity: 0.7;
-  }
-
-  .error {
-    margin-top: 1.5rem;
-    padding: 0.9rem 1rem;
-    background: rgba(255, 79, 79, 0.1);
-    border: 1px solid rgba(255, 79, 79, 0.3);
-    border-radius: 8px;
-    color: var(--recording);
-    font-size: 0.9rem;
-  }
-</style>

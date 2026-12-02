@@ -22,8 +22,8 @@ import {
   launchOrAttachAgent,
   sidecarEntryPath,
   stopAgentUnit,
-} from "../src/agents/agent-launcher.js"
-import { agentSocketPath } from "../src/agents/agent-sockets.js"
+} from "@drive-coding/agent-runtime/client"
+import { agentSocketPath } from "@drive-coding/agent-runtime/sockets"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 const fakeCli = join(here, "fixtures", "fake-acp-cli.mjs")
@@ -84,13 +84,13 @@ describe("launcher contract", () => {
   })
 
   it("resolves the sidecar entry next to itself, and honours an override", () => {
-    expect(sidecarEntryPath({})).toMatch(/bin[/\\]agent-sidecar\.(ts|js)$/)
+    expect(sidecarEntryPath({})).toMatch(/host[/\\]bin[/\\]agent-sidecar\.(ts|js)$/)
     expect(sidecarEntryPath({ AGENT_SIDECAR_ENTRY: "/custom/x.ts" })).toBe("/custom/x.ts")
   })
 
-  it("reports no systemd when there is no runtime dir to reach it through", () => {
+  it("reports no systemd when there is no runtime dir to reach it through", async () => {
     expect(hasSystemdUser({ XDG_RUNTIME_DIR: "" })).toBe(false)
-    expect(stopAgentUnit("whatever", { XDG_RUNTIME_DIR: "" })).toBe(false)
+    expect(await stopAgentUnit("whatever", { XDG_RUNTIME_DIR: "" })).toBe(false)
   })
 
   it("🔴 attaches to a live sidecar instead of starting a second one", async () => {
@@ -159,8 +159,8 @@ describe.skipIf(!hasSystemdUser())("launcher placement (systemd)", () => {
     expect(cgroup).toMatch(/app\.slice\/dc-agent-[0-9a-f-]+\.service$/)
   }, 30000)
 
-  it("stopAgentUnit is the kill half of the split, and is safe on a unit that never ran", () => {
-    expect(stopAgentUnit(randomUUID())).toBe(false)
+  it("stopAgentUnit is the kill half of the split, and is safe on a unit that never ran", async () => {
+    expect(await stopAgentUnit(randomUUID())).toBe(false)
   })
 })
 

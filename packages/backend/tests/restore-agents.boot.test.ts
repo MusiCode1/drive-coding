@@ -14,13 +14,16 @@ import { createServer, type Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { decodePing, encodePong } from "@drive-coding/acp-wire"
+import {
+  createPersistentAgentRegistry,
+  readAgentStore,
+  restorePersistedAgents,
+  writeAgentStore,
+} from "@drive-coding/agent-runtime/client"
+import { agentSocketPath } from "@drive-coding/agent-runtime/sockets"
 import type { Agent } from "@drive-coding/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createConnectionRegistry } from "../src/acp/connection-registry.js"
-import { agentSocketPath } from "../src/agents/agent-sockets.js"
-import { readAgentStore, writeAgentStore } from "../src/agents/agents-store.js"
-import { createPersistentAgentRegistry } from "../src/agents/persistent-registry.js"
-import { restorePersistedAgents } from "../src/agents/restore-agents.js"
 
 vi.mock(import("node:child_process"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -185,6 +188,7 @@ describe("restorePersistedAgents", () => {
       registry,
       connections: { connect },
       env: { AGENT_SIDECAR: "cursor" },
+      socketDir: tmpDir(),
     })
 
     expect(await registry.list()).toEqual([])

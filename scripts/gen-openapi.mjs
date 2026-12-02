@@ -373,6 +373,25 @@ const SPECIAL = {
       404: jsonErrorResponse("unknown session"),
     },
   },
+  "get /api/options": {
+    responses: {
+      200: {
+        description: "Backend environment options and optional split project roots",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                homeDir: { type: "string" },
+                projectRoots: { type: "array", items: { type: "string" } },
+              },
+              required: ["homeDir"],
+            },
+          },
+        },
+      },
+    },
+  },
   "get /api/fs/file": {
     responses: {
       200: {
@@ -389,6 +408,8 @@ const SPECIAL = {
       413: jsonErrorResponse("File too large"),
       415: jsonErrorResponse("Unsupported file type"),
       416: { description: "Range not satisfiable" },
+      503: jsonErrorResponse("Split file service unavailable or busy"),
+      504: jsonErrorResponse("Split file service timed out"),
     },
   },
   "get /api/fs/browse": {
@@ -397,7 +418,11 @@ const SPECIAL = {
       400: jsonErrorResponse("path query param is required"),
       403: jsonErrorResponse("Access denied"),
       404: jsonErrorResponse("Path not found"),
+      413: jsonErrorResponse("Directory listing too large"),
+      415: jsonErrorResponse("Unsupported directory object"),
       500: jsonErrorResponse("Cannot read directory"),
+      503: jsonErrorResponse("Split file service unavailable or busy"),
+      504: jsonErrorResponse("Split file service timed out"),
     },
   },
   "get /api/recordings/:id": {
@@ -566,7 +591,7 @@ if (!docsVersion) {
 }
 
 const { paths, count } = buildPaths()
-const expectedOperationCount = 44
+const expectedOperationCount = 45
 if (count !== expectedOperationCount) {
   console.error(`🔴 expected ${expectedOperationCount} documentable operations, got ${count}`)
   process.exit(1)

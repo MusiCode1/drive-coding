@@ -12,12 +12,12 @@
  *   - lifecycle: creates broadcaster alongside host (one per host)
  */
 
-import type { ProviderConnection } from "@drive-coding/provider/connection"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import type { AcpClient } from "@drive-coding/provider/client"
+import type { ProviderConnection } from "@drive-coding/provider/connection"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ConnectionRegistry, ConnectionRow } from "../acp/connection-registry.js"
-import { createInMemoryAgentRegistry } from "../agents/registry.js"
 import { buildAgentMcpServers } from "../agent-identity.js"
 import { setSelfBaseUrlForTests } from "../instances.js"
 import { registerRpcRoute } from "./http/rpc.js"
@@ -122,8 +122,11 @@ function makeMockConnectionRegistry(
         .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt })),
     ),
     listViewerRows: vi.fn(() =>
-      [...rows.entries()]
-        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
+      [...rows.entries()].map(([connectionId, r]) => ({
+        connectionId,
+        lastSeenAt: r.lastSeenAt,
+        stream: r.stream,
+      })),
     ),
     isAttached: vi.fn(() => rows.size > 0),
     getEpoch: vi.fn().mockReturnValue(0),
@@ -137,13 +140,11 @@ function makeMockConnectionRegistry(
 function makeStatefulConnReg(conn: ProviderConnection) {
   const rows = new Map<string, ConnectionRow>()
   let epoch = 0
-  const addConnection = vi.fn<ConnectionRegistry["addConnection"]>(
-    (_id, cid, via, stream) => {
-      const hadViewer = rows.size > 0
-      rows.set(cid, { via, lastSeenAt: Date.now(), stream: stream ?? rows.get(cid)?.stream })
-      if (!hadViewer) epoch++
-    },
-  )
+  const addConnection = vi.fn<ConnectionRegistry["addConnection"]>((_id, cid, via, stream) => {
+    const hadViewer = rows.size > 0
+    rows.set(cid, { via, lastSeenAt: Date.now(), stream: stream ?? rows.get(cid)?.stream })
+    if (!hadViewer) epoch++
+  })
   const removeConnection = vi.fn((_id: string, cid: string) => {
     rows.delete(cid)
   })
@@ -166,8 +167,11 @@ function makeStatefulConnReg(conn: ProviderConnection) {
         })),
     ),
     listViewerRows: vi.fn(() =>
-      [...rows.entries()]
-        .map(([connectionId, r]) => ({ connectionId, lastSeenAt: r.lastSeenAt, stream: r.stream })),
+      [...rows.entries()].map(([connectionId, r]) => ({
+        connectionId,
+        lastSeenAt: r.lastSeenAt,
+        stream: r.stream,
+      })),
     ),
     touchConnection: vi.fn((_id: string, cid: string) => {
       const row = rows.get(cid)
@@ -918,9 +922,7 @@ describe("AgentSessionRegistry", () => {
         const call = (mockHost.newSession as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as {
           mcpServers?: unknown[]
         }
-        expect(call.mcpServers?.some((s) => JSON.stringify(s).includes("drive-coding"))).toBe(
-          false,
-        )
+        expect(call.mcpServers?.some((s) => JSON.stringify(s).includes("drive-coding"))).toBe(false)
       } finally {
         fs.unlinkSync(filePath)
         delete process.env.CLI_SPECS_FILE

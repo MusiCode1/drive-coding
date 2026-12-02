@@ -11,7 +11,7 @@ import {
   applyShutdownDisposition,
   shutdownAgents,
   shutdownDisposition,
-} from "../src/agents/shutdown-policy.js"
+} from "@drive-coding/agent-runtime/client"
 
 describe("shutdownDisposition", () => {
   it("🔴 SIGTERM leaves agents running — there is nobody to ask", () => {

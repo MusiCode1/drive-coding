@@ -7,8 +7,8 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { Hono } from "hono"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { readAgentStore } from "../src/agents/agents-store.js"
-import { createPersistentAgentRegistry } from "../src/agents/persistent-registry.js"
+import { readAgentStore } from "@drive-coding/agent-runtime/client"
+import { createPersistentAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { registerHttpScopePolicy } from "../src/delivery/http-scope-policy.js"
 import { loadConfig } from "../src/config/load-config.js"
 import { issueToken, resetAllowAlwaysGrantsForTests, SCOPE_HEADER } from "../src/agent-scope.js"
@@ -19,7 +19,7 @@ import {
   resetScopePolicyForTests,
   setScopePolicyOverride,
 } from "../src/scope-policy.js"
-import { createInMemoryAgentRegistry } from "../src/agents/registry.js"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { bindScopeEnforcement } from "../src/bind-scope-enforcement.js"
 import { createAgentSessionRegistry } from "../src/session-host/registry.js"
 

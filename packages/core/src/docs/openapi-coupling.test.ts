@@ -31,14 +31,15 @@ describe("openapi and RPC doc coupling", () => {
     expect(mentioned).toHaveLength(10)
   })
 
-  it("openapi.json carries 44 HTTP operations", () => {
+  it("openapi.json carries 45 HTTP operations", () => {
     const spec = JSON.parse(fs.readFileSync(OPENAPI, "utf8")) as {
       paths?: Record<string, Record<string, unknown>>
     }
     const ops = Object.values(spec.paths ?? {}).flatMap((item) =>
       Object.keys(item).filter((k) => !k.startsWith("x-") && k !== "parameters"),
     )
-    expect(ops).toHaveLength(44)
+    // 45: DELETE /api/recordings/:id (edge) + GET /api/diag/processes (agent-runtime-followup stone 3)
+    expect(ops).toHaveLength(45)
   })
 
   it("McpToolName union includes agent_cancel, both agent-event tools and notify_parent", () => {

@@ -40,7 +40,7 @@ function jsonError(message: string) {
 
 export function registerSessionSurfaceMcpTool(
   server: McpServer,
-  deps: Pick<McpHttpDeps, "urlConfig">,
+  deps: Pick<McpHttpDeps, "urlConfig" | "env">,
   ctx: McpRequestContext,
   callerRecord: Awaited<ReturnType<AgentRegistry["get"]>>,
   registerArkTool: ArkRegister,
@@ -71,6 +71,7 @@ export function registerSessionSurfaceMcpTool(
             sessionFields: callerRecord.sessionFields,
           },
           deps.urlConfig,
+          deps.env,
         ),
       )
     },

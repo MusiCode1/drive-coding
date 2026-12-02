@@ -1,5 +1,5 @@
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { describe, expect, it, vi } from "vitest"
-import { createInMemoryAgentRegistry } from "../../agents/registry.js"
 import { SCOPE_HEADER } from "../../scope-write.js"
 import type { AgentSessionRegistry, HostResult } from "../registry.js"
 import { SessionBusyError } from "../session-switch.js"
