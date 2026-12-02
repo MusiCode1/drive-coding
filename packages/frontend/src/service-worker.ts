@@ -27,6 +27,7 @@ sw.addEventListener("activate", (event) => {
 			.then((keys) =>
 				Promise.all(keys.filter((k) => k.startsWith("offline-") && k !== CACHE).map((k) => caches.delete(k))),
 			)
+			.then(() => sw.registration.navigationPreload?.enable().catch(() => undefined))
 			.then(() => sw.clients.claim()),
 	)
 })
@@ -37,7 +38,9 @@ sw.addEventListener("fetch", (event) => {
 	event.respondWith(
 		(async () => {
 			try {
-				return await fetch(request)
+				// The browser's navigation preload retains the WebView's User-Agent override.
+				const preload: Promise<Response | undefined> = Promise.resolve(event.preloadResponse)
+				return await preload.then((response) => response ?? fetch(request))
 			} catch {
 				const cache = await caches.open(CACHE)
 				const cached = await cache.match(OFFLINE_URL)
