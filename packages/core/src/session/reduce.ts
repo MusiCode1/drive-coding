@@ -7,8 +7,22 @@
  *
  * ─── slice session-state-reducer C1 (TDD) ───
  */
+import { applyPatch } from "./apply-patch"
 import { recordCarried } from "./carried"
+import { lookupWireSeqIndex, syncWireSeqIndex, wireSeqSlotTaken } from "./message-seq-index"
+import { SEQ_META_KEY } from "./to-session-update"
+import {
+  applyToolOutputDelta,
+  deriveToolOutputDelta,
+  parseToolOutputDelta,
+  type ReduceOptions,
+  TOOL_OUTPUT_META_KEY,
+  type ToolOutputDelta,
+  type ToolOutputRules,
+} from "./tool-output"
 import type {
+  MessageContentChunk,
+  MessageContentPlaceholder,
   Patch,
   SessionMessage,
   SessionModes,
@@ -18,6 +32,7 @@ import type {
   SessionUsage,
   TurnStateValue,
 } from "./types"
+import { AVAILABLE_MODES_META } from "./types"
 
 // ─── internal helpers ───
 
@@ -51,13 +66,76 @@ function toStringOrNull(v: unknown): string | null {
   return typeof v === "string" ? v : null
 }
 
-/** Atomic extraction of provider `_meta` — no key is inspected or interpreted. */
-function metaOf(u: Record<string, unknown>): Record<string, unknown> | undefined {
+function rawMeta(u: Record<string, unknown>): Record<string, unknown> | undefined {
   const m = u._meta
   if (typeof m === "object" && m !== null && Object.keys(m).length > 0) {
     return m as Record<string, unknown>
   }
   return undefined
+}
+
+/** Atomic extraction of provider `_meta` — `_drive/seq` is wire-only and stripped. */
+function metaOf(u: Record<string, unknown>): Record<string, unknown> | undefined {
+  const m = rawMeta(u)
+  if (m === undefined) return undefined
+  if (!Object.hasOwn(m, SEQ_META_KEY)) return m
+  const { [SEQ_META_KEY]: _seq, ...rest } = m
+  return Object.keys(rest).length > 0 ? rest : undefined
+}
+
+export function wireSeqOf(u: Record<string, unknown>): number | undefined {
+  const seq = rawMeta(u)?.[SEQ_META_KEY]
+  return typeof seq === "number" && Number.isInteger(seq) && seq >= 0 ? seq : undefined
+}
+
+function allocMessageId(
+  state: SessionState,
+  wireSeq?: number,
+): { id: string; nextMessageSeq: number } {
+  if (wireSeq !== undefined) {
+    const id = `m_${wireSeq}`
+    if (!wireSeqSlotTaken(state, wireSeq)) {
+      return { id, nextMessageSeq: Math.max(state.nextMessageSeq, wireSeq + 1) }
+    }
+  }
+  return { id: nextMsgId(state.nextMessageSeq), nextMessageSeq: state.nextMessageSeq + 1 }
+}
+
+function readToolUpdate(
+  update: Record<string, unknown>,
+  rules: ToolOutputRules | undefined,
+  previous?: SessionToolCall,
+): {
+  meta?: Record<string, unknown>
+  outputFields?: Pick<SessionToolCall, "output" | "outputRank">
+  delta?: ToolOutputDelta
+} {
+  const rawMeta = metaOf(update)
+  const canonical = rawMeta !== undefined && Object.hasOwn(rawMeta, TOOL_OUTPUT_META_KEY)
+  let meta = rawMeta
+  if (rawMeta && (canonical || rules)) {
+    const entries = Object.entries(rawMeta)
+    const kept = entries.filter(
+      ([key]) => key !== TOOL_OUTPUT_META_KEY && rules?.metaKeys[key] !== "append",
+    )
+    if (kept.length !== entries.length) meta = kept.length ? Object.fromEntries(kept) : undefined
+  }
+  if (canonical) {
+    const delta = parseToolOutputDelta(rawMeta?.[TOOL_OUTPUT_META_KEY])
+    if (!delta) return { meta }
+    return { meta, delta, outputFields: { output: applyToolOutputDelta(previous?.output, delta) } }
+  }
+  if (!rules) return { meta }
+  const { delta, output, rank } = deriveToolOutputDelta(
+    { output: previous?.output, rank: previous?.outputRank },
+    {
+      hasRawOutput: Object.hasOwn(update, "rawOutput"),
+      rawOutput: update.rawOutput,
+      meta: rawMeta,
+    },
+    rules,
+  )
+  return delta ? { meta, delta, outputFields: { output, outputRank: rank } } : { meta }
 }
 
 // ─── אסטרטגיית קיבוץ (מ-#appendChunk) ───
@@ -107,15 +185,16 @@ function isVoiceMessage(meta: Record<string, unknown> | undefined): boolean {
   return meta?.["_drive/voice"] !== undefined
 }
 
-function handleTextChunk(
+function chunkTargetIndex(
   state: SessionState,
   role: "user" | "thought" | "assistant",
-  text: string,
   messageId: string | null,
-  meta?: Record<string, unknown>,
-): { state: SessionState; patches: Patch[] } {
-  if (!text) return { state, patches: [] }
-
+  wireSeq?: number,
+): number {
+  if (wireSeq !== undefined) {
+    const bySeq = lookupWireSeqIndex(state, wireSeq, role)
+    if (bySeq !== -1) return bySeq
+  }
   let targetIdx = state.messages.length - 1
   if (messageId !== null) {
     while (targetIdx >= 0) {
@@ -148,8 +227,24 @@ function handleTextChunk(
       break
     }
   }
+  return targetIdx
+}
+
+function handleTextChunk(
+  state: SessionState,
+  role: "user" | "thought" | "assistant",
+  text: string,
+  messageId: string | null,
+  meta?: Record<string, unknown>,
+  wireSeq?: number,
+): { state: SessionState; patches: Patch[] } {
+  if (!text) return { state, patches: [] }
+
+  const targetIdx = chunkTargetIndex(state, role, messageId, wireSeq)
   const last = state.messages[targetIdx]
   const newVersion = state.version + 1
+  const seqMatched =
+    wireSeq !== undefined && last !== undefined && last.id === `m_${wireSeq}` && last.role === role
 
   // C1: derive turnState from content role (user_message_chunk = replay, no change)
   const newTurnState = isVoiceMessage(meta)
@@ -160,7 +255,7 @@ function handleTextChunk(
         ? "responding"
         : state.turnState
 
-  if (canGroupWith(last, role, messageId)) {
+  if (canGroupWith(last, role, messageId) || seqMatched) {
     // append-segment
     const seg: SessionSegment = { id: nextSegId(state.nextSegmentSeq), text }
     const patch: Patch = {
@@ -178,13 +273,17 @@ function handleTextChunk(
     const messages = [...state.messages]
     messages[targetIdx] = updatedMsg
     return {
-      state: {
-        ...state,
-        version: newVersion,
-        messages,
-        nextSegmentSeq: state.nextSegmentSeq + 1,
-        turnState: newTurnState,
-      },
+      state: syncWireSeqIndex(
+        state,
+        {
+          ...state,
+          version: newVersion,
+          messages,
+          nextSegmentSeq: state.nextSegmentSeq + 1,
+          turnState: newTurnState,
+        },
+        patch,
+      ),
       patches: [patch],
     }
   } else {
@@ -197,7 +296,7 @@ function handleTextChunk(
     if (text.trim() === "") return { state, patches: [] }
 
     // add-message
-    const msgId = nextMsgId(state.nextMessageSeq)
+    const { id: msgId } = allocMessageId(state, wireSeq)
     const segId = nextSegId(state.nextSegmentSeq)
     const seg: SessionSegment = { id: segId, text }
     const msg: SessionMessage = withPendingTs(
@@ -211,15 +310,11 @@ function handleTextChunk(
       state,
     )
     const patch: Patch = { version: newVersion, op: "add-message", message: msg }
+    const next = applyPatch(state, patch)
     return {
-      state: {
-        ...state,
-        version: newVersion,
-        messages: [...state.messages, msg],
-        nextMessageSeq: state.nextMessageSeq + 1,
-        nextSegmentSeq: state.nextSegmentSeq + 1,
-        turnState: newTurnState,
-      },
+      state: isVoiceMessage(meta)
+        ? { ...next, turnState: state.turnState }
+        : { ...next, turnState: newTurnState },
       patches: [patch],
     }
   }
@@ -228,6 +323,8 @@ function handleTextChunk(
 function handleToolCall(
   state: SessionState,
   update: Record<string, unknown>,
+  rules: ToolOutputRules | undefined,
+  wireSeq?: number,
 ): { state: SessionState; patches: Patch[] } {
   const toolCallId = update.toolCallId
   if (typeof toolCallId !== "string") return { state, patches: [] }
@@ -240,7 +337,7 @@ function handleToolCall(
   const existingIdx = state.messages.findIndex(
     (m) => m.role === "tool" && m.toolCall.toolCallId === toolCallId,
   )
-  if (existingIdx !== -1) return handleToolCallUpdate(state, update)
+  if (existingIdx !== -1) return handleToolCallUpdate(state, update, rules, wireSeq)
 
   const name =
     typeof update.kind === "string"
@@ -249,27 +346,32 @@ function handleToolCall(
         ? update.title
         : "tool"
 
+  const { meta, outputFields } = readToolUpdate(update, rules)
+  const status =
+    update.status === "pending" ||
+    update.status === "in_progress" ||
+    update.status === "completed" ||
+    update.status === "failed"
+      ? update.status
+      : "pending"
   const toolCall: SessionToolCall = {
     toolCallId,
     name,
-    kind: typeof update.kind === "string" ? update.kind : undefined,
     args: update.rawInput ?? {},
-    status:
-      update.status === "pending" ||
-      update.status === "in_progress" ||
-      update.status === "completed" ||
-      update.status === "failed"
-        ? update.status
-        : "pending",
-    title: typeof update.title === "string" ? update.title : undefined,
-    result: update.rawOutput,
-    content: Array.isArray(update.content) && update.content !== null ? update.content : undefined,
-    locations:
-      Array.isArray(update.locations) && update.locations !== null ? update.locations : undefined,
+    status,
+    ...(typeof update.kind === "string" ? { kind: update.kind } : {}),
+    ...(typeof update.title === "string" ? { title: update.title } : {}),
+    ...(update.rawOutput !== undefined ? { result: update.rawOutput } : {}),
+    ...(Array.isArray(update.content) && update.content !== null
+      ? { content: update.content }
+      : {}),
+    ...(Array.isArray(update.locations) && update.locations !== null
+      ? { locations: update.locations }
+      : {}),
+    ...outputFields,
   }
 
-  const msgId = nextMsgId(state.nextMessageSeq)
-  const meta = metaOf(update)
+  const { id: msgId } = allocMessageId(state, wireSeq)
   const msg: SessionMessage = {
     id: msgId,
     role: "tool",
@@ -280,15 +382,9 @@ function handleToolCall(
 
   const newVersion = state.version + 1
   const patch: Patch = { version: newVersion, op: "add-message", message: msg }
-
+  const next = applyPatch(state, patch)
   return {
-    state: {
-      ...state,
-      version: newVersion,
-      messages: [...state.messages, msg],
-      nextMessageSeq: state.nextMessageSeq + 1,
-      turnState: "calling-tool", // C1: tool_call → 'calling-tool'
-    },
+    state: { ...next, turnState: "calling-tool" },
     patches: [patch],
   }
 }
@@ -296,6 +392,8 @@ function handleToolCall(
 function handleToolCallUpdate(
   state: SessionState,
   update: Record<string, unknown>,
+  rules: ToolOutputRules | undefined,
+  wireSeq?: number,
 ): { state: SessionState; patches: Patch[] } {
   const toolCallId = update.toolCallId
   if (typeof toolCallId !== "string") return { state, patches: [] }
@@ -314,12 +412,13 @@ function handleToolCallUpdate(
   //
   // ⚠️ אין כאן רקורסיה אינסופית: `handleToolCall` מנתב חזרה לכאן רק כשהוא
   // **מצא** את הכלי, וכאן מנתבים אליו רק כשלא נמצא. כל מסלול צועד פעם אחת.
-  if (idx === -1) return handleToolCall(state, update)
+  if (idx === -1) return handleToolCall(state, update, rules, wireSeq)
 
   const old = state.messages[idx] as SessionMessage & { role: "tool" }
 
   // Build partial toolCall (only provided fields)
-  const partial: Partial<SessionToolCall> = {}
+  const { meta, outputFields, delta } = readToolUpdate(update, rules, old.toolCall)
+  const partial: Partial<SessionToolCall> = { ...outputFields }
   if (update.status !== undefined) {
     if (
       update.status === "pending" ||
@@ -358,12 +457,12 @@ function handleToolCallUpdate(
   messages[idx] = updatedMsg
 
   const newVersion = state.version + 1
-  const meta = metaOf(update)
   const patch: Patch = {
     version: newVersion,
     op: "update-tool",
     targetId: old.id,
     toolCall: partial,
+    ...(delta !== undefined ? { outputDelta: delta } : {}),
     ...(meta !== undefined ? { meta } : {}),
   }
 
@@ -427,24 +526,109 @@ function splitTimestampMeta(u: Record<string, unknown>): {
   }
 }
 
-/** ContentBlock[] → {טקסט מצטבר, קבצים מצורפים}. אפס-זריקה: מה שאינו טקסט נשמר. */
-function splitContentBlocks(blocks: unknown): {
-  text: string
-  attachments: { mimeType: string; dataBase64: string }[]
-} {
-  const attachments: { mimeType: string; dataBase64: string }[] = []
+type MessageContent = Pick<
+  Extract<SessionMessage, { segments: SessionSegment[] }>,
+  "attachments" | "contentPlaceholders"
+>
+
+function nonTextContent(
+  role: "user" | "thought" | "assistant",
+  block: Record<string, unknown>,
+): MessageContentChunk | undefined {
+  const kind = block.type
+  if (kind !== "image" && kind !== "audio" && kind !== "resource_link" && kind !== "resource") {
+    return undefined
+  }
+  const mimeType = typeof block.mimeType === "string" ? block.mimeType : undefined
+  if (role === "user" && kind === "image") {
+    if (mimeType === undefined || typeof block.data !== "string") return undefined
+    return { mimeType, dataBase64: block.data }
+  }
+  const placeholder: MessageContentPlaceholder = { kind }
+  if (kind === "resource_link") {
+    if (typeof block.uri === "string") placeholder.uri = block.uri
+    placeholder.label = typeof block.name === "string" ? block.name : (placeholder.uri ?? "")
+  }
+  if (mimeType !== undefined) placeholder.mimeType = mimeType
+  return placeholder
+}
+
+function handleContentChunk(
+  state: SessionState,
+  role: "user" | "thought" | "assistant",
+  messageId: string | null,
+  contentChunk: MessageContentChunk,
+  meta?: Record<string, unknown>,
+  wireSeq?: number,
+): { state: SessionState; patches: Patch[] } {
+  const targetIdx = chunkTargetIndex(state, role, messageId, wireSeq)
+  const last = state.messages[targetIdx]
+  const version = state.version + 1
+  const seqMatched =
+    wireSeq !== undefined && last !== undefined && last.id === `m_${wireSeq}` && last.role === role
+  const grouped = canGroupWith(last, role, messageId) || seqMatched ? last : undefined
+  const freshId = grouped ? undefined : allocMessageId(state, wireSeq)
+  const message = withPendingTs(
+    {
+      ...(grouped ?? {
+        id: freshId?.id ?? nextMsgId(state.nextMessageSeq),
+        role,
+        messageId,
+        segments: [],
+        ...(meta ? { meta } : {}),
+      }),
+      ...("dataBase64" in contentChunk
+        ? { attachments: [...(grouped?.attachments ?? []), contentChunk] }
+        : { contentPlaceholders: [...(grouped?.contentPlaceholders ?? []), contentChunk] }),
+    },
+    state,
+  )
+  const patch: Patch = grouped
+    ? { version, op: "set-message", targetId: grouped.id, message, contentChunk }
+    : { version, op: "add-message", message, contentChunk }
+  const next = applyPatch(state, patch)
+  const nextMessageSeq =
+    grouped || freshId === undefined ? next.nextMessageSeq : freshId.nextMessageSeq
+  return {
+    state: isVoiceMessage(meta)
+      ? { ...next, turnState: state.turnState, nextMessageSeq }
+      : { ...next, nextMessageSeq },
+    patches: [patch],
+  }
+}
+
+function splitContentBlocks(
+  role: "user" | "thought" | "assistant",
+  blocks: unknown,
+): { text: string; content: MessageContent } {
+  const attachments: NonNullable<MessageContent["attachments"]> = []
+  const contentPlaceholders: MessageContentPlaceholder[] = []
   let text = ""
-  if (!Array.isArray(blocks)) return { text, attachments }
-  for (const raw of blocks) {
-    if (typeof raw !== "object" || raw === null) continue
-    const b = raw as Record<string, unknown>
-    if (b.type === "text" && typeof b.text === "string") {
-      text += b.text
-    } else if (b.type === "image" && typeof b.mimeType === "string" && typeof b.data === "string") {
-      attachments.push({ mimeType: b.mimeType, dataBase64: b.data })
+  if (Array.isArray(blocks)) {
+    for (const raw of blocks) {
+      if (typeof raw !== "object" || raw === null) continue
+      const block = raw as Record<string, unknown>
+      if (block.type === "text" && typeof block.text === "string") {
+        text += block.text
+      } else if (
+        block.type === "image" &&
+        typeof block.mimeType === "string" &&
+        typeof block.data === "string"
+      ) {
+        attachments.push({ mimeType: block.mimeType, dataBase64: block.data })
+      } else {
+        const content = nonTextContent(role, block)
+        if (content && !("dataBase64" in content)) contentPlaceholders.push(content)
+      }
     }
   }
-  return { text, attachments }
+  return {
+    text,
+    content: {
+      ...(attachments.length ? { attachments } : {}),
+      ...(contentPlaceholders.length ? { contentPlaceholders } : {}),
+    },
+  }
 }
 
 /**
@@ -461,7 +645,7 @@ function handleWholeMessage(
   const messageId = typeof u.messageId === "string" ? u.messageId : null
   if (messageId === null) return { state, patches: [] }
 
-  const { text, attachments } = splitContentBlocks(u.content)
+  const { text, content } = splitContentBlocks(role, u.content)
   // ⚠️ **הודעה ריקה היא עדיין הודעה, ואינה no-op.**
   //
   // גרסה קודמת של השורה הזו דחתה `content: []` כדי לא לייצר בועה ריקה — וזה
@@ -474,7 +658,11 @@ function handleWholeMessage(
   // (`handleTextChunk`, שם `!text` עדיין חוסם), ובדרישה ל-`messageId` מתחת.
   // ‏chunk של רווחים אינו הודעה; `agent_message` הוא כן.
 
-  const idx = state.messages.findIndex((m) => m.role === role && m.messageId === messageId)
+  const wireSeq = wireSeqOf(u)
+  let idx = state.messages.findIndex((m) => m.role === role && m.messageId === messageId)
+  if (idx === -1 && wireSeq !== undefined) {
+    idx = lookupWireSeqIndex(state, wireSeq, role)
+  }
   const newVersion = state.version + 1
   const turnState: TurnStateValue = isVoiceMessage(metaOf(u))
     ? state.turnState
@@ -503,55 +691,59 @@ function handleWholeMessage(
       : state.messageTimestamps
 
   if (idx === -1) {
+    const { id } = allocMessageId(state, wireSeq)
     const msg: SessionMessage = withPendingTs(
       {
-        id: nextMsgId(state.nextMessageSeq),
+        id,
         role,
         messageId: storedMid,
         segments,
         ...(timestamp !== undefined ? { timestamp } : {}),
-        ...(attachments.length > 0 ? { attachments } : {}),
+        ...content,
         ...(meta !== undefined ? { meta } : {}),
       },
       state,
     )
-    return {
-      state: {
-        ...state,
-        version: newVersion,
-        messages: [...state.messages, msg],
-        nextMessageSeq: state.nextMessageSeq + 1,
-        nextSegmentSeq,
-        turnState,
-        ...(messageTimestamps !== state.messageTimestamps ? { messageTimestamps } : {}),
-      },
-      patches: [{ version: newVersion, op: "add-message", message: msg }],
+    const addPatch: Patch = { version: newVersion, op: "add-message", message: msg }
+    const added = applyPatch(state, addPatch)
+    const withTs = {
+      ...added,
+      nextSegmentSeq,
+      turnState,
+      ...(messageTimestamps !== state.messageTimestamps ? { messageTimestamps } : {}),
     }
+    return { state: withTs, patches: [addPatch] }
   }
 
   const old = state.messages[idx] as SessionMessage & { role: "user" | "thought" | "assistant" }
+  const { contentPlaceholders: _previousPlaceholders, ...previous } = old
   const msg: SessionMessage = withPendingTs(
     {
-      ...old,
+      ...previous,
       segments,
       ...(timestamp !== undefined ? { timestamp } : {}),
-      ...(attachments.length > 0 ? { attachments } : {}),
+      ...content,
       ...(meta !== undefined ? { meta: { ...(old.meta ?? {}), ...meta } } : {}),
     },
     state,
   )
   const messages = [...state.messages]
   messages[idx] = msg
+  const setPatch: Patch = { version: newVersion, op: "set-message", targetId: old.id, message: msg }
   return {
-    state: {
-      ...state,
-      version: newVersion,
-      messages,
-      nextSegmentSeq,
-      turnState,
-      ...(messageTimestamps !== state.messageTimestamps ? { messageTimestamps } : {}),
-    },
-    patches: [{ version: newVersion, op: "set-message", targetId: old.id, message: msg }],
+    state: syncWireSeqIndex(
+      state,
+      {
+        ...state,
+        version: newVersion,
+        messages,
+        nextSegmentSeq,
+        turnState,
+        ...(messageTimestamps !== state.messageTimestamps ? { messageTimestamps } : {}),
+      },
+      setPatch,
+    ),
+    patches: [setPatch],
   }
 }
 
@@ -708,6 +900,7 @@ function opaquePatch(state: SessionState, u: unknown): { state: SessionState; pa
 function reduceRecognized(
   state: SessionState,
   ev: unknown,
+  options?: ReduceOptions,
 ): { state: SessionState; patches: Patch[] } {
   if (typeof ev !== "object" || ev === null) return { state, patches: [] }
   const u = ev as Record<string, unknown>
@@ -715,23 +908,29 @@ function reduceRecognized(
 
   if (typeof sessionUpdate !== "string") return { state, patches: [] }
 
-  // text chunks
+  // Message chunks
   if (
     sessionUpdate === "agent_message_chunk" ||
     sessionUpdate === "agent_thought_chunk" ||
     sessionUpdate === "user_message_chunk"
   ) {
     const content = u.content as Record<string, unknown> | undefined
-    if (content?.type !== "text") return { state, patches: [] }
-    const text = typeof content.text === "string" ? content.text : ""
     const messageId = storedMessageId(u as Record<string, unknown>, toStringOrNull(u.messageId))
+    const wireSeq = wireSeqOf(u)
     const role: "user" | "thought" | "assistant" =
       sessionUpdate === "user_message_chunk"
         ? "user"
         : sessionUpdate === "agent_thought_chunk"
           ? "thought"
           : "assistant"
-    return handleTextChunk(state, role, text, messageId, metaOf(u))
+    if (content?.type === "text") {
+      const text = typeof content.text === "string" ? content.text : ""
+      return handleTextChunk(state, role, text, messageId, metaOf(u), wireSeq)
+    }
+    const parsed = content && nonTextContent(role, content)
+    return parsed
+      ? handleContentChunk(state, role, messageId, parsed, metaOf(u), wireSeq)
+      : { state, patches: [] }
   }
 
   // ─── ACP v2: upsert של הודעה שלמה ───
@@ -796,10 +995,10 @@ function reduceRecognized(
 
   // tool
   if (sessionUpdate === "tool_call") {
-    return handleToolCall(state, u)
+    return handleToolCall(state, u, options?.toolOutput, wireSeqOf(u))
   }
   if (sessionUpdate === "tool_call_update") {
-    return handleToolCallUpdate(state, u)
+    return handleToolCallUpdate(state, u, options?.toolOutput, wireSeqOf(u))
   }
 
   // ─── ACP v2: פריט-תוכן לכלי ───
@@ -869,8 +1068,11 @@ function reduceRecognized(
     const modeId = u.currentModeId
     if (typeof modeId !== "string") return { state, patches: [] }
     const meta = metaOf(u)
+    const availableModes = meta?.[AVAILABLE_MODES_META]
     const newModes: NonNullable<SessionModes> = {
-      availableModes: state.modes?.availableModes ?? [],
+      availableModes: Array.isArray(availableModes)
+        ? availableModes
+        : (state.modes?.availableModes ?? []),
       currentModeId: modeId,
     }
     const newVersion = state.version + 1
@@ -886,7 +1088,8 @@ function reduceRecognized(
 
   // config_option_update → update configOptions
   if (sessionUpdate === "config_option_update") {
-    const opts = Array.isArray(u.configOptions) ? u.configOptions : []
+    const opts = u.configOptions
+    if (!Array.isArray(opts)) return { state, patches: [] }
     const meta = metaOf(u)
     const newVersion = state.version + 1
     const newState: SessionState = { ...state, version: newVersion, configOptions: opts }
@@ -975,11 +1178,16 @@ function reduceRecognized(
 export function reduce(
   state: SessionState,
   ev: unknown,
+  options?: ReduceOptions,
 ): { state: SessionState; patches: Patch[] } {
   if (typeof ev !== "object" || ev === null) return { state, patches: [] }
   const u = ev as Record<string, unknown>
-  const result = reduceRecognized(state, ev)
-  if (result.patches.length === 0 && metaOf(u) !== undefined) {
+  const result = reduceRecognized(state, ev, options)
+  if (
+    result.patches.length === 0 &&
+    u.sessionUpdate !== "config_option_update" &&
+    metaOf(u) !== undefined
+  ) {
     return opaquePatch(state, u)
   }
   return result

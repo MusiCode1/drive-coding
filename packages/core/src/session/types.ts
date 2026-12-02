@@ -17,6 +17,7 @@ import type {
   SessionConfigOption,
 } from "@agentclientprotocol/sdk"
 import type { QuotaSnapshot } from "@drive-coding/provider/extensions"
+import type { ToolOutput, ToolOutputDelta, ToolOutputField } from "./tool-output"
 
 // ─── Re-exports from ACP SDK (used in SessionState fields) ───
 // ─── Re-export from provider (used in SessionState.quota) ───
@@ -59,6 +60,8 @@ export type SessionCapabilities = {
 
 // ─── Session modes ───
 
+export const AVAILABLE_MODES_META = "_drive/availableModes"
+
 export type SessionModes = {
   /** SessionMode[] from ACP SDK — opaque to core (not inspected here) */
   availableModes: unknown[]
@@ -96,12 +99,25 @@ export type SessionToolCall = {
   status: "pending" | "in_progress" | "completed" | "failed"
   title?: string
   result?: unknown
+  output?: ToolOutput
+  /** Internal source priority for each field, never emitted as a wire update. */
+  outputRank?: Partial<Record<ToolOutputField, number>>
   /** raw content — מיפוי ל-ToolContent[] נעשה ב-FE */
   content?: unknown[]
   locations?: unknown[]
 }
 
 // ─── Messages ───
+
+export type MessageContentPlaceholder = {
+  kind: "image" | "audio" | "resource_link" | "resource"
+  label?: string
+  uri?: string
+  mimeType?: string
+}
+
+export type MessageAttachment = { mimeType: string; dataBase64: string }
+export type MessageContentChunk = MessageContentPlaceholder | MessageAttachment
 
 /**
  * SessionMessage — discriminated union לפי role.
@@ -126,7 +142,8 @@ export type SessionMessage =
       timestamp?: string
       meta?: Record<string, unknown>
       /** slice remote-images C2 — תמונות שנשלחו עם הפרומפט. אופציונלי ו-additive. */
-      attachments?: { mimeType: string; dataBase64: string }[]
+      attachments?: MessageAttachment[]
+      contentPlaceholders?: MessageContentPlaceholder[]
     }
   | {
       id: string
@@ -255,7 +272,13 @@ export type Patch =
       segment: SessionSegment
       meta?: Record<string, unknown>
     }
-  | { version: number; op: "add-message"; message: SessionMessage }
+  | {
+      version: number
+      op: "add-message"
+      message: SessionMessage
+      /** Emit only the new content block in the live update. */
+      contentChunk?: MessageContentChunk
+    }
   /**
    * החלפת הודעה קיימת **בשלמותה**, במקומה בסדר.
    *
@@ -269,12 +292,19 @@ export type Patch =
    * ה-`messageId` של ACP. ההתאמה לפי messageId נעשית ב-`reduce`, פעם אחת,
    * ומה שיוצא לחוט כבר מדבר במזהים שלנו.
    */
-  | { version: number; op: "set-message"; targetId: string; message: SessionMessage }
+  | {
+      version: number
+      op: "set-message"
+      targetId: string
+      message: SessionMessage
+      contentChunk?: MessageContentChunk
+    }
   | {
       version: number
       op: "update-tool"
       targetId: string
       toolCall: Partial<SessionToolCall>
+      outputDelta?: ToolOutputDelta
       meta?: Record<string, unknown>
     }
   | {

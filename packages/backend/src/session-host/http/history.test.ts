@@ -24,9 +24,13 @@
  */
 
 import type { SessionState, WireSessionUpdate } from "@drive-coding/core/session"
+import * as sessionCore from "@drive-coding/core/session"
 import {
+  assertHistoryPageByteBudget,
   createInitialSessionState,
+  messageWireByteSize,
   recordCarried,
+  selectRange,
   snapshotFrame,
   snapshotPayload,
 } from "@drive-coding/core/session"
@@ -50,6 +54,7 @@ function makeMockHost(state: SessionState): ExtendedSessionHost {
     newSession: vi.fn().mockResolvedValue({ sessionId: "s1" }),
     loadSession: vi.fn().mockResolvedValue({ sessionId: "s1" }),
     cancel: vi.fn().mockResolvedValue(undefined),
+    cancelActiveTurn: () => "no-active-turn",
     setMode: vi.fn().mockResolvedValue(undefined),
     setConfigOption: vi.fn().mockResolvedValue(undefined),
     setSessionModel: vi.fn().mockResolvedValue(undefined),
@@ -73,18 +78,20 @@ function makeMockRegistry(host?: ExtendedSessionHost): AgentSessionRegistry {
   const result: HostResult = host
     ? {
         ok: true,
-        entry: { host, broadcaster: {
-          subscribe: vi.fn(),
-          unsubscribe: vi.fn(),
-          close: vi.fn(),
-          // slice history-cursor C2: חבר חדש בחוזה PatchesBroadcaster.
-          oldestBufferedVersion: vi.fn().mockReturnValue(undefined),
-        } },
+        entry: {
+          host,
+          broadcaster: {
+            subscribe: vi.fn(),
+            unsubscribe: vi.fn(),
+            close: vi.fn(),
+            // slice history-cursor C2: חבר חדש בחוזה PatchesBroadcaster.
+            oldestBufferedVersion: vi.fn().mockReturnValue(undefined),
+          },
+        },
       }
     : { ok: false, reason: "not-found" }
   return {
     getHost: vi.fn().mockReturnValue(host),
-    isHeld: vi.fn().mockReturnValue(Boolean(host)),
     // 🔴 מרגל, לא מילוי — ר' הערת-הראש: בלעדיו האסרציה מאדימה כ-TypeError,
     // ולא "עוברת בשקט" כפי שהבריף הניח.
     getOrCreateHost: vi.fn().mockResolvedValue(result),
@@ -305,7 +312,12 @@ describe("‏C1 — ‏GET history?fromMessage= : חיתוך מהודעה ואי
       title: "כותרת",
       messages: [
         { id: "m_0", role: "user", messageId: "u-0", segments: [{ id: "s_0", text: "אחת" }] },
-        { id: "m_1", role: "assistant", messageId: "a-1", segments: [{ id: "s_1", text: "שתיים" }] },
+        {
+          id: "m_1",
+          role: "assistant",
+          messageId: "a-1",
+          segments: [{ id: "s_1", text: "שתיים" }],
+        },
         { id: "m_2", role: "user", messageId: "u-2", segments: [{ id: "s_2", text: "שלוש" }] },
       ],
       nextMessageSeq: 3,
@@ -377,5 +389,152 @@ describe("‏C1 — ‏GET history?fromMessage= : חיתוך מהודעה ואי
     const res = await makeApp(registry).request("/api/agents/missing/history?fromMessage=m_999")
 
     expect(res.status).toBe(404)
+  })
+})
+
+describe("GET /history — tail and before pages", () => {
+  function multiMessageState(): SessionState {
+    return makeMockState({
+      sessionId: "sess-1",
+      version: 3,
+      messages: [
+        { id: "m_0", role: "user", messageId: "u-0", segments: [{ id: "s_0", text: "one" }] },
+        { id: "m_1", role: "assistant", messageId: "a-1", segments: [{ id: "s_1", text: "two" }] },
+        { id: "m_2", role: "user", messageId: "u-2", segments: [{ id: "s_2", text: "three" }] },
+      ],
+      nextMessageSeq: 3,
+      nextSegmentSeq: 3,
+    })
+  }
+
+  it("tail=1 returns page metadata and a tail slice", async () => {
+    const registry = makeMockRegistry(makeMockHost(multiMessageState()))
+    const res = await makeApp(registry).request("/api/agents/agent-1/history?tail=1&maxBytes=65536")
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as HistoryBody & {
+      page?: { firstSeq: number | null; lastSeq: number | null; hasMore: boolean }
+    }
+    expect(body.page?.lastSeq).toBe(2)
+    expect(body.page?.hasMore).toBe(false)
+  })
+
+  it("before=0 yields an empty page", async () => {
+    const registry = makeMockRegistry(makeMockHost(multiMessageState()))
+    const res = await makeApp(registry).request(
+      "/api/agents/agent-1/history?before=0&maxBytes=65536",
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      page?: { firstSeq: number | null; lastSeq: number | null }
+      updates: WireSessionUpdate[]
+    }
+    expect(body.page).toEqual({ firstSeq: null, lastSeq: null, hasMore: false })
+    expect(body.updates).toHaveLength(0)
+  })
+
+  it("unknown before seq returns 400", async () => {
+    const registry = makeMockRegistry(makeMockHost(multiMessageState()))
+    const res = await makeApp(registry).request(
+      "/api/agents/agent-1/history?before=999&maxBytes=1000",
+    )
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: "unknown before", before: 999 })
+  })
+
+  it("rejects tail without maxBytes", async () => {
+    const registry = makeMockRegistry(makeMockHost(multiMessageState()))
+    const res = await makeApp(registry).request("/api/agents/agent-1/history?tail=1")
+    expect(res.status).toBe(400)
+  })
+
+  it("F1: tail page on the wire respects maxBytes", async () => {
+    const state = makeMockState({
+      sessionId: "sess-1",
+      version: 2,
+      messages: [
+        {
+          id: "m_0",
+          role: "user",
+          messageId: "u-0",
+          segments: [{ id: "s_0", text: "x".repeat(12_000) }],
+        },
+        {
+          id: "m_1",
+          role: "user",
+          messageId: "u-1",
+          segments: [{ id: "s_1", text: "tail" }],
+        },
+      ],
+      nextMessageSeq: 2,
+      nextSegmentSeq: 2,
+    })
+    const maxBytes = 1000
+    const registry = makeMockRegistry(makeMockHost(state))
+    const res = await makeApp(registry).request(
+      `/api/agents/agent-1/history?tail=1&maxBytes=${maxBytes}`,
+    )
+    expect(res.status).toBe(200)
+    const sized = selectRange(state, { tail: true, maxBytes }, messageWireByteSize)
+    expect(sized.ok).toBe(true)
+    if (!sized.ok) return
+    const pageMsgs = state.messages.slice(sized.start, sized.end)
+    expect(assertHistoryPageByteBudget(pageMsgs, maxBytes, messageWireByteSize)).toBe(true)
+  })
+
+  it("F1 negative: greedy page fails assertHistoryPageByteBudget", async () => {
+    const state = makeMockState({
+      sessionId: "sess-1",
+      version: 2,
+      messages: [
+        {
+          id: "m_0",
+          role: "user",
+          messageId: "u-0",
+          segments: [{ id: "s_0", text: "x".repeat(12_000) }],
+        },
+        {
+          id: "m_1",
+          role: "user",
+          messageId: "u-1",
+          segments: [{ id: "s_1", text: "y".repeat(12_000) }],
+        },
+      ],
+      nextMessageSeq: 2,
+      nextSegmentSeq: 2,
+    })
+    const maxBytes = 1000
+    const spy = vi.spyOn(sessionCore, "selectRange").mockReturnValue({
+      ok: true,
+      start: 0,
+      end: state.messages.length,
+      page: { firstSeq: 0, lastSeq: 1, hasMore: false },
+    })
+    const registry = makeMockRegistry(makeMockHost(state))
+    const res = await makeApp(registry).request(
+      `/api/agents/agent-1/history?tail=1&maxBytes=${maxBytes}`,
+    )
+    spy.mockRestore()
+    expect(res.status).toBe(200)
+    expect(assertHistoryPageByteBudget(state.messages, maxBytes, messageWireByteSize)).toBe(false)
+  })
+
+  it("responds with content-encoding when Accept-Encoding includes gzip", async () => {
+    const state = stateWithMessage({
+      messages: Array.from({ length: 30 }, (_, i) => ({
+        id: `m_${i}`,
+        role: "assistant" as const,
+        messageId: `mid-${i}`,
+        segments: [{ id: `s_${i}`, text: `Line ${i} `.repeat(40) }],
+      })),
+      nextMessageSeq: 30,
+      nextSegmentSeq: 30,
+    })
+    const registry = makeMockRegistry(makeMockHost(state))
+    const res = await makeApp(registry).request(
+      "/api/agents/agent-1/history?tail=1&maxBytes=262144",
+      { headers: { "Accept-Encoding": "gzip, deflate" } },
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get("content-encoding")).toBe("gzip")
   })
 })

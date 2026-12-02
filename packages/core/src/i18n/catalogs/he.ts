@@ -37,6 +37,12 @@ export const he: Catalog = {
   "chat.prompt.placeholder": "כתוב prompt…",
   "chat.send": "שלח",
   "chat.disconnect": "נתק",
+  "chat.history.edge.label": "היסטוריית שיחה",
+  "chat.history.loadOlder": "הצג הודעות קודמות",
+  "chat.history.loadingOlder": "טוען הודעות קודמות…",
+  "chat.history.start": "תחילת השיחה",
+  "chat.history.error": "טעינת ההיסטוריה נכשלה",
+  "chat.history.retry": "נסה שוב",
   "chat.audioToggle": "אודיו",
 
   // ─── voice picker ─── (slice 9)
@@ -153,9 +159,6 @@ export const he: Catalog = {
   "record.status.idle": "לחץ להקלטה",
   "record.send": "שלח",
   "record.placeholder": "כתוב prompt…",
-  "record.reconnect": "התחבר מחדש",
-  "record.reconnecting": "מתחבר מחדש…",
-  "record.reconnectAttempt": "ניסיון",
   "live.toggle.open": "שיחה חיה",
   "live.toggle.close": "סגור שיחה חיה",
   // live-silence-cost
@@ -241,8 +244,6 @@ export const he: Catalog = {
   "connect.agents.killConfirm": "בטוח?",
   "connect.agents.inUse": "פעיל בכרטיסייה אחרת",
   // ─── reconnect-ws-takeover Commit 2 ─── (panel takeover-affordance)
-  "connect.agents.takeOver": "השתלט",
-  "connect.agents.takeOverConfirm": "פתוח במקום אחר — להשתלט?",
   "connect.agents.noSession": "אין סשן פעיל",
   // ─── agent-busy-indicator ─── (slice agent-busy-indicator)
   "connect.agents.working": "עובד…",
@@ -346,12 +347,6 @@ export const he: Catalog = {
     "חל על כתיבות מחוץ לעץ הסוכן שלך. אין כאן הגנת אבטחה — רק נראות והתנהגות צפויה.",
   "session.leaveRunning": "צא — השאר רץ",
   "session.closeSession": "כבה לגמרי את התהליך",
-  "session.leaveWarning.title": "הסוכן ימשיך לרוץ",
-  "session.leaveWarning.body":
-    "הריצה תיעצר ברגע שתגיע בקשת-הרשאה, כי הדפדפן הוא ה-ACP client. למנוע תקיעה: עבור למצב עקיפת-הרשאות לפני שתצא.",
-  "session.leaveWarning.confirm": "צא בכל זאת",
-  "session.leaveWarning.cancel": "ביטול",
-  "session.leaveWarning.dontShowAgain": "אל תציג הודעה זו שוב",
   // ─── playbackControls ─── (slice B1-controls-ui)
   "playbackControls.stopRun": "עצור ריצה",
   "playbackControls.stopRun.thinking": "עצור ריצה",
@@ -493,7 +488,6 @@ export const he: Catalog = {
   "authGuidance.envVar.setLabel": "הגדר:",
   "authGuidance.envVar.linkLabel": "קבלת פרטי-גישה",
   // ─── reconnect takeover ─── (slice reconnect-ws-takeover)
-  "session.openedElsewhere": "הסשן נפתח במקום אחר",
   // ─── reconnect-ws-takeover Commit 3 ─── (טבעת-חיבור פר-סשן, ActiveProcessesPanel)
   "connect.agents.connected": "מחובר",
   "connect.agents.disconnected": "לא מחובר",
@@ -523,11 +517,6 @@ export const he: Catalog = {
   "sessionUrl.notFound.title": "סשן לא נמצא",
   "sessionUrl.notFound.body": "הסשן שביקשת אינו זמין כרגע. ייתכן שהוא נסגר או שהסוכן לא פועל.",
   "sessionUrl.notFound.back": "חזרה לדף הבית",
-  "sessionUrl.takeover.title": "יש חיבור פעיל",
-  "sessionUrl.takeover.body":
-    "סשן זה מחובר כבר ממכשיר או טאב אחר. להתחבר כאן ינתק את החיבור הקיים.",
-  "sessionUrl.takeover.confirm": "התחבר בכל זאת",
-  "sessionUrl.takeover.cancel": "ביטול",
   "sessionUrl.busy.title": "תור רץ בסשן הזה",
   "sessionUrl.busy.body":
     "אי אפשר לעבור לסשן אחר בזמן שהסוכן עובד. חכה לסיום התור, או עצור אותו, ונסה שוב.",
@@ -543,6 +532,7 @@ export const he: Catalog = {
   "connect.cwd.combo.loadError": "טעינת התיקיות נכשלה",
   // ─── tool output (tool-render-fidelity) ───
   "chat.tool.output.exitCode": "קוד יציאה",
+  "chat.tool.output.truncatedHead": "תחילת הפלט נחתכה — מוצג סופו",
   "chat.tool.output.stderr": "stderr",
   "chat.tool.output.empty": "אין פלט",
   // ─── notifications ─── (slice notify-local)
@@ -644,10 +634,13 @@ export const he: Catalog = {
   "scopePrompt.caller": "מבקש",
   "scopePrompt.target": "סשן היעד",
   "scopePrompt.watched": "אירועים של",
+  "scopePrompt.watchedAgentPendingCreation": "הסוכן שעומד להיווצר",
   "scopePrompt.messageGrant": "אישור קבוע חל על שליחת הודעות וביטול תור לסוכן הזה",
-  "scopePrompt.subscribeGrant": "{caller} יוכל לרשום את {target} לאירועים של כל סוכן",
+  "scopePrompt.subscribeGrant": "הרשאה ל־{caller} לרשום את {target} לאירועים של כל סוכן",
   "scopePrompt.allowAlways": "אישור קבוע",
   "scopePrompt.verb.subscribe": "רישום לאירועים",
+  "scopePrompt.unsubscribeGrant": "הרשאה ל־{caller} לבטל את ההרשמה של {target} לאירועים של כל סוכן",
+  "scopePrompt.verb.unsubscribe": "ביטול הרשמה לאירועים",
   "scopePrompt.verb.detach": "ניתוק צופה",
   "scopePrompt.action": "פעולה",
   "scopePrompt.verb.close": "סגירת הסשן",

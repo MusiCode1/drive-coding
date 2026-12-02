@@ -6,13 +6,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(HERE, "../../../..")
 
 describe("agent-api gate helpers", () => {
-  it("parses thirteen McpToolName union members from mcp-docs.ts", async () => {
+  it("parses fifteen McpToolName union members from mcp-docs.ts", async () => {
     const { mcpToolVocabulary } = await import(
       // @ts-expect-error — gate scripts are Node ESM outside the TS program
       "../../../../scripts/lint-agent-docs.mjs"
     )
     const names = mcpToolVocabulary(REPO_ROOT)
-    expect(names).toHaveLength(13)
+    expect(names).toHaveLength(15)
     expect(names).toContain("notify_parent")
     expect(names).toContain("session_open")
   })
@@ -44,7 +44,7 @@ describe("agent-api gate helpers", () => {
     const keys = documentableRouteKeys(REPO_ROOT)
     expect(keys.has("get /api/health")).toBe(true)
     expect(keys.has("get /*")).toBe(false)
-    // 43 since agent-runtime-followup stone 3: GET /api/diag/processes
-    expect(keys.size).toBe(43)
+    // 45: DELETE /api/recordings/:id (edge) + GET /api/diag/processes (agent-runtime-followup stone 3)
+    expect(keys.size).toBe(45)
   })
 })

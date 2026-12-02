@@ -31,6 +31,7 @@ function makeMockHost(state: SessionState): ExtendedSessionHost {
     newSession: vi.fn().mockResolvedValue({ sessionId: "s1" }),
     loadSession: vi.fn().mockResolvedValue({ sessionId: "s1" }),
     cancel: vi.fn().mockResolvedValue(undefined),
+    cancelActiveTurn: () => "no-active-turn",
     setMode: vi.fn().mockResolvedValue(undefined),
     setConfigOption: vi.fn().mockResolvedValue(undefined),
     setSessionModel: vi.fn().mockResolvedValue(undefined),
@@ -68,7 +69,6 @@ function makeMockRegistry(host?: ExtendedSessionHost): AgentSessionRegistry {
     : { ok: false, reason: "not-found" }
   return {
     getHost: vi.fn().mockReturnValue(host),
-    isHeld: vi.fn().mockReturnValue(Boolean(host)),
     getOrCreateHost: vi.fn().mockResolvedValue(result),
     getCwd: vi.fn(),
     getCliKind: vi.fn(),

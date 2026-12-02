@@ -38,10 +38,10 @@
       "codeLines": 143
     },
     "packages/backend/src/acp/connection-registry.ts": {
-      "metric": 324,
+      "metric": 319,
       "impurity": 6,
       "class": "mixed",
-      "codeLines": 266
+      "codeLines": 264
     },
     "packages/backend/src/app/agent-orchestrator.ts": {
       "metric": 275,
@@ -50,10 +50,10 @@
       "codeLines": 182
     },
     "packages/backend/src/app/recordings-store.ts": {
-      "metric": 130,
-      "impurity": 17,
+      "metric": 105,
+      "impurity": 13,
       "class": "mixed",
-      "codeLines": 93
+      "codeLines": 75
     },
     "packages/backend/src/app-version.ts": {
       "metric": 35,
@@ -139,12 +139,6 @@
       "class": "mixed",
       "codeLines": 19
     },
-    "packages/backend/src/delivery/eviction-controller.ts": {
-      "metric": 100,
-      "impurity": 1,
-      "class": "mixed",
-      "codeLines": 54
-    },
     "packages/backend/src/delivery/http-agent-prompt.ts": {
       "metric": 55,
       "impurity": 1,
@@ -188,10 +182,10 @@
       "codeLines": 82
     },
     "packages/backend/src/delivery/http-history.ts": {
-      "metric": 96,
+      "metric": 119,
       "impurity": 3,
       "class": "mixed",
-      "codeLines": 58
+      "codeLines": 77
     },
     "packages/backend/src/delivery/http-live-token.ts": {
       "metric": 155,
@@ -240,12 +234,6 @@
       "impurity": 3,
       "class": "mixed",
       "codeLines": 55
-    },
-    "packages/backend/src/delivery/ws-agent.ts": {
-      "metric": 193,
-      "impurity": 7,
-      "class": "mixed",
-      "codeLines": 157
     },
     "packages/backend/src/delivery/ws-echo.ts": {
       "metric": 47,
@@ -308,34 +296,22 @@
       "codeLines": 24
     },
     "packages/backend/src/session-host/http/events.ts": {
-      "metric": 220,
-      "impurity": 7,
+      "metric": 65,
+      "impurity": 5,
       "class": "mixed",
-      "codeLines": 103
-    },
-    "packages/backend/src/session-host/http/presence.ts": {
-      "metric": 60,
-      "impurity": 1,
-      "class": "mixed",
-      "codeLines": 29
+      "codeLines": 58
     },
     "packages/backend/src/session-host/http/reply.ts": {
-      "metric": 57,
+      "metric": 16,
       "impurity": 1,
       "class": "mixed",
-      "codeLines": 35
-    },
-    "packages/backend/src/session-host/http/rpc-wait.ts": {
-      "metric": 73,
-      "impurity": 1,
-      "class": "mixed",
-      "codeLines": 44
+      "codeLines": 13
     },
     "packages/backend/src/session-host/http/rpc.ts": {
-      "metric": 244,
-      "impurity": 15,
+      "metric": 41,
+      "impurity": 2,
       "class": "mixed",
-      "codeLines": 170
+      "codeLines": 38
     },
     "packages/backend/src/session-host/patches-broadcaster.ts": {
       "metric": 166,
@@ -350,16 +326,16 @@
       "codeLines": 58
     },
     "packages/backend/src/session-host/registry.ts": {
-      "metric": 521,
-      "impurity": 10,
+      "metric": 420,
+      "impurity": 7,
       "class": "mixed",
-      "codeLines": 261
+      "codeLines": 214
     },
     "packages/backend/src/session-host/session-host.ts": {
-      "metric": 983,
-      "impurity": 22,
+      "metric": 855,
+      "impurity": 19,
       "class": "scattered",
-      "codeLines": 637
+      "codeLines": 531
     },
     "packages/backend/src/session-host/turn-lifecycle.ts": {
       "metric": 93,
@@ -440,32 +416,26 @@
       "codeLines": 15
     },
     "packages/frontend/src/lib/actions/connect-agent.ts": {
-      "metric": 74,
-      "impurity": 4,
+      "metric": 43,
+      "impurity": 2,
       "class": "mixed",
-      "codeLines": 44
+      "codeLines": 37
     },
     "packages/frontend/src/lib/actions/open-session-url.ts": {
-      "metric": 124,
-      "impurity": 7,
+      "metric": 100,
+      "impurity": 4,
       "class": "mixed",
-      "codeLines": 98
+      "codeLines": 77
     },
     "packages/frontend/src/lib/adapters/agents-api.ts": {
-      "metric": 213,
-      "impurity": 24,
-      "class": "scattered",
-      "codeLines": 160
+      "metric": 178,
+      "impurity": 18,
+      "class": "mixed",
+      "codeLines": 137
     },
     "packages/frontend/src/lib/adapters/cli-availability.ts": {
       "metric": 41,
       "impurity": 4,
-      "class": "mixed",
-      "codeLines": 20
-    },
-    "packages/frontend/src/lib/adapters/ext.ts": {
-      "metric": 49,
-      "impurity": 2,
       "class": "mixed",
       "codeLines": 20
     },
@@ -590,10 +560,10 @@
       "codeLines": 72
     },
     "packages/frontend/src/lib/components/chat/ChatScreen.svelte": {
-      "metric": 115,
-      "impurity": 9,
+      "metric": 98,
+      "impurity": 7,
       "class": "mixed",
-      "codeLines": 109
+      "codeLines": 77
     },
     "packages/frontend/src/lib/components/chat/ElicitationDialog.svelte": {
       "metric": 127,
@@ -619,12 +589,6 @@
       "class": "pure",
       "codeLines": 199
     },
-    "packages/frontend/src/lib/components/chat/RecordFooter.svelte": {
-      "metric": 61,
-      "impurity": 0,
-      "class": "pure",
-      "codeLines": 151
-    },
     "packages/frontend/src/lib/components/chat/SlashCommandMenu.svelte": {
       "metric": 64,
       "impurity": 2,
@@ -648,12 +612,6 @@
       "impurity": 2,
       "class": "mixed",
       "codeLines": 214
-    },
-    "packages/frontend/src/lib/components/chat/bubbles/ToolBubble.svelte": {
-      "metric": 53,
-      "impurity": 0,
-      "class": "pure",
-      "codeLines": 333
     },
     "packages/frontend/src/lib/components/chat/bubbles/UserBubble.svelte": {
       "metric": 53,
@@ -680,10 +638,10 @@
       "codeLines": 135
     },
     "packages/frontend/src/lib/components/connect/ActiveProcessesPanel.svelte": {
-      "metric": 109,
-      "impurity": 4,
+      "metric": 82,
+      "impurity": 3,
       "class": "mixed",
-      "codeLines": 293
+      "codeLines": 263
     },
     "packages/frontend/src/lib/components/connect/CwdPathCombo.svelte": {
       "metric": 97,
@@ -698,10 +656,10 @@
       "codeLines": 95
     },
     "packages/frontend/src/lib/components/layout/AppShell.svelte": {
-      "metric": 350,
+      "metric": 334,
       "impurity": 12,
       "class": "mixed",
-      "codeLines": 293
+      "codeLines": 265
     },
     "packages/frontend/src/lib/components/layout/BottomSheet.svelte": {
       "metric": 99,
@@ -716,10 +674,10 @@
       "codeLines": 144
     },
     "packages/frontend/src/lib/components/layout/SessionOptionsPanel.svelte": {
-      "metric": 238,
+      "metric": 197,
       "impurity": 8,
       "class": "mixed",
-      "codeLines": 358
+      "codeLines": 314
     },
     "packages/frontend/src/lib/components/layout/Sidebar.svelte": {
       "metric": 51,
@@ -896,7 +854,7 @@
       "codeLines": 26
     },
     "packages/frontend/src/lib/session/__contract__/session-view-contract.ts": {
-      "metric": 236,
+      "metric": 232,
       "impurity": 23,
       "class": "scattered",
       "codeLines": 177
@@ -907,29 +865,17 @@
       "class": "mixed",
       "codeLines": 15
     },
-    "packages/frontend/src/lib/session/local-session-view.ts": {
-      "metric": 409,
-      "impurity": 14,
-      "class": "scattered",
-      "codeLines": 249
-    },
     "packages/frontend/src/lib/session/remote-session-view.ts": {
-      "metric": 620,
-      "impurity": 19,
-      "class": "scattered",
-      "codeLines": 348
+      "metric": 289,
+      "impurity": 3,
+      "class": "mixed",
+      "codeLines": 207
     },
     "packages/frontend/src/lib/session/session-transport-read.ts": {
       "metric": 41,
       "impurity": 2,
       "class": "mixed",
       "codeLines": 16
-    },
-    "packages/frontend/src/lib/session/sse-reader.ts": {
-      "metric": 648,
-      "impurity": 18,
-      "class": "scattered",
-      "codeLines": 293
     },
     "packages/frontend/src/lib/util/clipboard.ts": {
       "metric": 19,
@@ -998,10 +944,10 @@
       "codeLines": 68
     },
     "packages/frontend/src/lib/view-models/agent-session.svelte.ts": {
-      "metric": 3330,
-      "impurity": 70,
+      "metric": 1608,
+      "impurity": 27,
       "class": "scattered",
-      "codeLines": 2055
+      "codeLines": 1049
     },
     "packages/frontend/src/lib/view-models/bubble-player.svelte.ts": {
       "metric": 328,
@@ -1028,10 +974,10 @@
       "codeLines": 59
     },
     "packages/frontend/src/lib/view-models/live.svelte.ts": {
-      "metric": 622,
+      "metric": 559,
       "impurity": 7,
       "class": "mixed",
-      "codeLines": 563
+      "codeLines": 504
     },
     "packages/frontend/src/lib/view-models/mic.svelte.ts": {
       "metric": 194,
@@ -1088,10 +1034,10 @@
       "codeLines": 211
     },
     "packages/frontend/src/routes/+page.svelte": {
-      "metric": 258,
+      "metric": 251,
       "impurity": 7,
       "class": "mixed",
-      "codeLines": 186
+      "codeLines": 179
     },
     "packages/frontend/src/routes/bt-test/+page.svelte": {
       "metric": 329,
@@ -1100,10 +1046,10 @@
       "codeLines": 291
     },
     "packages/frontend/src/routes/chat/[cliKind]/[sessionId]/+page.svelte": {
-      "metric": 106,
-      "impurity": 4,
+      "metric": 97,
+      "impurity": 2,
       "class": "mixed",
-      "codeLines": 92
+      "codeLines": 84
     },
     "packages/frontend/src/routes/wake-word-test/+page.svelte": {
       "metric": 322,
@@ -1184,7 +1130,7 @@
       "codeLines": 13
     },
     "packages/provider/src/shared/spawn-core.ts": {
-      "metric": 323,
+      "metric": 322,
       "impurity": 6,
       "class": "mixed",
       "codeLines": 228

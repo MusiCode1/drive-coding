@@ -13,7 +13,8 @@ export type ShutdownOpts = {
   sig: string
   disposables: Disposable[]
   echoWss: WebSocketServer
-  agentWss: WebSocketServer
+  sessionWss: WebSocketServer
+  stopWs: () => void
   httpServer: ServerType
   boundPort: number
   removeInstance: (port: number) => void
@@ -32,11 +33,13 @@ export async function gracefulShutdown(opts: ShutdownOpts): Promise<void> {
   force.unref()
   try {
     opts.removeInstance(opts.boundPort)
+    opts.stopWs()
+    for (const ws of opts.sessionWss.clients) ws.close(1001)
+    opts.sessionWss.close()
     for (const d of [...opts.disposables].reverse()) {
       await Promise.resolve(d.dispose({ sig: opts.sig }))
     }
     opts.echoWss.close()
-    opts.agentWss.close()
     await new Promise<void>((r) => opts.httpServer.close(() => r()))
   } catch (e) {
     procLog.error({ err: e }, "error during shutdown")

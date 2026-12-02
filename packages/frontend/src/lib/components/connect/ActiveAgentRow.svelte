@@ -16,11 +16,9 @@ interface Props {
   childCount: number
   processBlock: AgentProcessBlock | undefined
   confirmingId: string | null
-  takeoverConfirmingId: string | null
-  onReconnectClick: (agent: AgentPublic) => void
+  onReconnect: (agent: AgentPublic) => void
   onKill: (id: string) => void
   onCancelKill: () => void
-  onCancelTakeover: () => void
 }
 
 const props: Props = $props()
@@ -34,16 +32,10 @@ function connectionTitle(a: AgentPublic): string {
 }
 
 function reconnectTitle(a: AgentPublic): string {
-  const state = reconnectState(a)
-  if (state === "disabled") return t("connect.agents.noSession")
-  if (state === "takeover") {
-    return props.takeoverConfirmingId === a.id
-      ? t("connect.agents.takeOverConfirm")
-      : t("connect.agents.takeOver")
-  }
-  return t("connect.agents.reconnect")
+  return reconnectState(a) === "disabled"
+    ? t("connect.agents.noSession")
+    : t("connect.agents.reconnect")
 }
-
 </script>
 
 <li class="agent-row" class:has-children={props.childCount > 0}>
@@ -101,41 +93,16 @@ function reconnectTitle(a: AgentPublic): string {
     </div>
 
     <div class="agent-actions">
-      <Popover.Root
-        open={props.takeoverConfirmingId === props.agent.id}
-        onOpenChange={(next) => {
-          if (!next && props.takeoverConfirmingId === props.agent.id) props.onCancelTakeover()
-        }}
+      <button
+        type="button"
+        class="action-btn icon-btn"
+        disabled={reconnectState(props.agent) === "disabled"}
+        onclick={() => props.onReconnect(props.agent)}
+        title={reconnectTitle(props.agent)}
+        aria-label={reconnectTitle(props.agent)}
       >
-        <Popover.Trigger>
-          {#snippet child({ props: trigger })}
-            <button
-              {...trigger}
-              type="button"
-              class="action-btn icon-btn reconnect-btn"
-              class:confirming={props.takeoverConfirmingId === props.agent.id}
-              disabled={reconnectState(props.agent) === "disabled"}
-              onclick={() => props.onReconnectClick(props.agent)}
-              title={reconnectTitle(props.agent)}
-              aria-label={reconnectTitle(props.agent)}
-            >
-              <PlugIcon size={16} strokeWidth={1.75} />
-            </button>
-          {/snippet}
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content
-            side="top"
-            sideOffset={5}
-            trapFocus={false}
-            dir={i18n.dir}
-            class="takeover-confirm-tip"
-            onOpenAutoFocus={(e) => e.preventDefault()}
-          >
-            <span role="status">{t("connect.agents.takeOverConfirm")}</span>
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
+        <PlugIcon size={16} strokeWidth={1.75} />
+      </button>
 
       <Popover.Root
         open={props.confirmingId === props.agent.id}
@@ -342,13 +309,6 @@ function reconnectTitle(a: AgentPublic): string {
     padding: 0.3rem;
   }
 
-  .reconnect-btn.confirming {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 600;
-  }
-
   .kill-btn {
     color: var(--recording);
     border-color: rgba(255, 79, 79, 0.3);
@@ -398,19 +358,6 @@ function reconnectTitle(a: AgentPublic): string {
       opacity: 0.4;
       transform: scale(0.75);
     }
-  }
-
-  :global(.takeover-confirm-tip) {
-    background: var(--accent);
-    color: #fff;
-    font-size: 0.72rem;
-    font-weight: 600;
-    white-space: nowrap;
-    padding: 0.2rem 0.45rem;
-    border-radius: 5px;
-    z-index: 50;
-    pointer-events: none;
-    animation: tip-pop 0.12s ease-out both;
   }
 
   :global(.kill-confirm-tip) {

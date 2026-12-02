@@ -156,12 +156,9 @@ export function pickSummary(
   return { summary: "", summarySource: "empty" }
 }
 
-export function normalizeToolCall(
-  tc: ToolCall,
-  ctx?: NormalizeToolContext,
-): ToolCallView {
+export function normalizeToolCall(tc: ToolCall, ctx?: NormalizeToolContext): ToolCallView {
   const input = formatToolInput(tc.args)
-  const output = normalizeToolOutput(tc.result)
+  const output = normalizeToolOutput(tc.result, tc.output)
   const richContent = tc.content ?? []
   const locations = tc.locations ?? []
   const { summary, summarySource } = pickSummary(tc, input, ctx)

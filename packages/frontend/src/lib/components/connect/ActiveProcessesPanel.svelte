@@ -3,15 +3,14 @@
  * ActiveProcessesPanel — ווידג'ט "תהליכים פעילים" בטופס החיבור.
  */
 import type { AgentPublic, MachineStats } from "@drive-coding/core"
-import { reconnectState } from "$lib/adapters/reconnect-state"
 import { getMachineStats } from "$lib/adapters/system-api"
 import ActiveAgentRow from "$lib/components/connect/ActiveAgentRow.svelte"
 import BackendProcessMetricsBar from "$lib/components/connect/BackendProcessMetricsBar.svelte"
-import MachineStatsBar from "./MachineStatsBar.svelte"
 import { getActiveAgents, getI18n, getSettings } from "$lib/context"
 import { isPageHidden } from "$lib/util/page-visibility.svelte"
 import { resizeDrag } from "$lib/util/resize-drag"
 import { ProcessDiagVM } from "$lib/view-models/process-diag-vm.svelte"
+import MachineStatsBar from "./MachineStatsBar.svelte"
 
 interface Props {
   onReconnect: (agent: AgentPublic) => void
@@ -32,9 +31,8 @@ let handleEl = $state<HTMLDivElement | null>(null)
 
 let confirmingId = $state<string | null>(null)
 let confirmTimer = $state<ReturnType<typeof setTimeout> | null>(null)
-let takeoverConfirmingId = $state<string | null>(null)
-let takeoverConfirmTimer = $state<ReturnType<typeof setTimeout> | null>(null)
 
+// מדדי-מכונה (RAM/CPU) — poll קיים 12s, בית ב-MachineStatsBar (slice be-machine-stats)
 let machine = $state<MachineStats | null>(null)
 
 function refreshMachine() {
@@ -61,31 +59,6 @@ function handleKill(id: string) {
     if (confirmTimer !== null) clearTimeout(confirmTimer)
     confirmingId = id
     confirmTimer = setTimeout(cancelKillConfirm, 3000)
-  }
-}
-
-function cancelTakeoverConfirm() {
-  if (takeoverConfirmTimer !== null) {
-    clearTimeout(takeoverConfirmTimer)
-    takeoverConfirmTimer = null
-  }
-  takeoverConfirmingId = null
-}
-
-function handleReconnectClick(agent: AgentPublic) {
-  const state = reconnectState(agent)
-  if (state === "disabled") return
-  if (state === "reconnect") {
-    onReconnect(agent)
-    return
-  }
-  if (takeoverConfirmingId === agent.id) {
-    cancelTakeoverConfirm()
-    onReconnect(agent)
-  } else {
-    if (takeoverConfirmTimer !== null) clearTimeout(takeoverConfirmTimer)
-    takeoverConfirmingId = agent.id
-    takeoverConfirmTimer = setTimeout(cancelTakeoverConfirm, 3000)
   }
 }
 
@@ -145,11 +118,9 @@ function refreshAll() {
           childCount={group.children.length}
           processBlock={processDiag.byAgentId.get(group.root.id)}
           {confirmingId}
-          {takeoverConfirmingId}
-          onReconnectClick={handleReconnectClick}
+          {onReconnect}
           onKill={handleKill}
           onCancelKill={cancelKillConfirm}
-          onCancelTakeover={cancelTakeoverConfirm}
         />
         {#if group.children.length > 0}
           <ul class="agent-children" aria-label={t("connect.agents.subAgentsOf")}>
@@ -159,11 +130,9 @@ function refreshAll() {
                 childCount={0}
                 processBlock={processDiag.byAgentId.get(child.id)}
                 {confirmingId}
-                {takeoverConfirmingId}
-                onReconnectClick={handleReconnectClick}
+                {onReconnect}
                 onKill={handleKill}
                 onCancelKill={cancelKillConfirm}
-                onCancelTakeover={cancelTakeoverConfirm}
               />
             {/each}
           </ul>

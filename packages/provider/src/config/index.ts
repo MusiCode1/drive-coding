@@ -18,8 +18,6 @@ export {
   getEffectiveCliSpecs,
 } from "./cli-config.js"
 export type { CliSpecOverride, CliSpecsOverride } from "./cli-config-file.js"
-export { deepMergeSessionMeta } from "./session-meta-merge.js"
-export type { SessionMetaConflict } from "./session-meta-merge.js"
 export {
   invalidateCache,
   loadCliSpecsOverride,
@@ -27,3 +25,20 @@ export {
   resolveCliSpecsPath,
   stopWatching,
 } from "./cli-config-file.js"
+export type { SessionMetaConflict } from "./session-meta-merge.js"
+export { deepMergeSessionMeta } from "./session-meta-merge.js"
+export type {
+  DefaultToolOutputMapping,
+  EffectiveToolOutputMapping,
+  JsonPath,
+  JsonPathSegment,
+  ToolOutputField,
+  ToolOutputFieldPaths,
+  ToolOutputMappingOverride,
+  VerifiedAgainst,
+} from "./tool-output-mappings.js"
+export {
+  getEffectiveToolOutputMappings,
+  getToolOutputRules,
+  TOOL_OUTPUT_FIELDS,
+} from "./tool-output-mappings.js"

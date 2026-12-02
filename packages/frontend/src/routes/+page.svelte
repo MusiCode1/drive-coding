@@ -4,14 +4,11 @@ import Loader2Icon from "@lucide/svelte/icons/loader-2"
 import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw"
 import { onMount, untrack } from "svelte"
 import { connectAgent } from "$lib/actions/connect-agent"
+import { connectPageRecentProject, connectPageReconnect } from "$lib/actions/connect-page-session"
 import { loadConnectCwdDefaults } from "$lib/actions/init-connect-cwd"
-import {
-  connectPageRecentProject,
-  connectPageReconnect,
-} from "$lib/actions/connect-page-session"
 import "$lib/components/connect/connect-page.css"
-import type { RecentProject } from "$lib/adapters/recent-projects"
 import { postReloadConfig } from "$lib/adapters/cli-availability"
+import type { RecentProject } from "$lib/adapters/recent-projects"
 import AuthGuidance from "$lib/components/AuthGuidance.svelte"
 import ActiveProcessesPanel from "$lib/components/connect/ActiveProcessesPanel.svelte"
 import CwdPathCombo from "$lib/components/connect/CwdPathCombo.svelte"
@@ -129,14 +126,10 @@ async function onSubmit(e: SubmitEvent) {
 // ריק חזותית אחרי כשל 400). מעביר דרך אותו resolveCliKind ומשתמש בערך התקף גם
 // לתצוגה המקומית וגם ל-connectAgent — כדי שלא ננסה להתחבר עם kind שכבר ידוע כלא-תקף.
 async function handleRecentSelect(project: RecentProject) {
-  await connectPageRecentProject(
-    project,
-    cliAvailability,
-    session,
-    settings,
-    (k) => { cliKind = k },
-    (c) => { cwd = c },
-  )
+  await connectPageRecentProject(project, cliAvailability, session, settings, (k, c) => {
+    cliKind = k
+    cwd = c
+  })
 }
 
 // slice cli-specs-hot-reload: manual refresh backup — POST reload + immediate re-fetch.

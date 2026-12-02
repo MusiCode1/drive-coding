@@ -2,6 +2,17 @@ import { mapLocations, mapToolContent } from "$lib/session/map-tool-content"
 import type { Bubble, ToolBubble, ToolCall } from "$lib/types/bubble"
 import { safeUUID } from "$lib/util/uuid"
 
+/** Parent subagent id from `_meta.claudeCode` on a raw session/update (slice subagent-identity-gate). */
+export function extractParentToolUseId(rawUpdate: unknown): string | undefined {
+  if (typeof rawUpdate !== "object" || rawUpdate === null) return undefined
+  const meta = (rawUpdate as { _meta?: unknown })._meta
+  if (typeof meta !== "object" || meta === null) return undefined
+  const claudeCode = (meta as { claudeCode?: unknown }).claudeCode
+  if (typeof claudeCode !== "object" || claudeCode === null) return undefined
+  const parentToolUseId = (claudeCode as { parentToolUseId?: unknown }).parentToolUseId
+  return typeof parentToolUseId === "string" ? parentToolUseId : undefined
+}
+
 export type SubagentToolCallInput = {
   toolCallId?: string
   title?: string
@@ -27,10 +38,8 @@ export type SubagentToolCallUpdateInput = {
 export type SubagentToolNestingDeps = {
   bubbles: () => Bubble[]
   parents: () => Map<string, string>
-  turnEnded: () => boolean
   applyToolCall: (update: Record<string, unknown>) => void
   setTurnState: (state: "idle" | "waiting" | "thinking" | "responding" | "calling-tool") => void
-  scheduleIdle: () => void
 }
 
 export function handleSubagentToolCall(
@@ -75,7 +84,6 @@ export function handleSubagentToolCall(
   }
   deps.parents().set(update.toolCallId, parentToolUseId)
   deps.setTurnState("calling-tool")
-  if (deps.turnEnded()) deps.scheduleIdle()
 }
 
 export function handleSubagentToolCallUpdate(
@@ -85,7 +93,6 @@ export function handleSubagentToolCallUpdate(
   if (update.toolCallId === undefined) return
   if (update.status === "pending" || update.status === "in_progress") {
     deps.setTurnState("calling-tool")
-    if (deps.turnEnded()) deps.scheduleIdle()
   }
   const parentToolUseId = deps.parents().get(update.toolCallId)
   if (parentToolUseId === undefined) return

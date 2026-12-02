@@ -22,6 +22,20 @@ export function resolveChildAgentBaseUrl(
   return splitChildBaseUrl(env) ?? loopbackBaseUrl(urlConfig).replace(/\/$/, "")
 }
 
+/**
+ * Base URL for a child opened via MCP. Split mode wins over an explicit caller base.
+ */
+export function resolveOpenedChildBaseUrl(
+  urlConfig: UrlConfig,
+  explicit: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return (splitChildBaseUrl(env) ?? explicit ?? resolveChildAgentBaseUrl(urlConfig, env)).replace(
+    /\/$/,
+    "",
+  )
+}
+
 export function buildChildBaseEnvFromConfig(
   urlConfig: UrlConfig,
   env: NodeJS.ProcessEnv = process.env,

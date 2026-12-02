@@ -6,11 +6,11 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
+import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import type { AcpClient, AcpClientCallbacks } from "@drive-coding/provider/client"
 import type { ProviderConnection } from "@drive-coding/provider/connection"
 import type { AcpTransport } from "@drive-coding/provider/transport"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createInMemoryAgentRegistry } from "@drive-coding/agent-runtime/client"
 import { asTokenUsageStore } from "../src/history/session-history-as-token-usage.js"
 import {
   createSessionHistoryStore,
@@ -76,7 +76,6 @@ describe("token-usage-persistence C3 integration", () => {
       getCliKind: vi.fn(() => "cursor"),
       getCharter: vi.fn(() => undefined),
       consumeCharter: vi.fn(() => undefined),
-      isOwnedByWs: vi.fn(() => false),
       getOwner: vi.fn(() => ({ via: "http" as const })),
       getLastSeenAt: vi.fn(() => Date.now()),
       getEpoch: vi.fn(() => 0),
