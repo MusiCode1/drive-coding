@@ -95,7 +95,9 @@
   cursor: not-allowed;
 }
 
-.connect button {
+/* Global stylesheet: keep these to the page's own buttons, or they leak into every
+   child component (recent folders, process panel) the way a scoped <style> never did. */
+.connect :is(.connect-footer button, .cli-refresh-btn) {
   margin-top: 0.5rem;
   padding: 0.8rem;
   background: var(--accent);
@@ -107,11 +109,11 @@
   transition: background 0.15s;
 }
 
-.connect button:hover:not(:disabled) {
+.connect :is(.connect-footer button, .cli-refresh-btn):hover:not(:disabled) {
   background: var(--accent-hi);
 }
 
-.connect button:disabled {
+.connect :is(.connect-footer button, .cli-refresh-btn):disabled {
   background: var(--muted);
   cursor: not-allowed;
   opacity: 0.7;
