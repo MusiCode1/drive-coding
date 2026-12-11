@@ -53,6 +53,7 @@ links to).
 ## Structure
 
 - `packages/core/` — pure logic, no IO. Tests TDD.
+- `packages/voice-kit/` — shared text-to-speech and Live voice logic.
 - `packages/backend/` — Hono + adapters. Integration tests.
 - `packages/frontend/` — SvelteKit drive-first PWA, clean 5-layer architecture
   (view-models / actions / engines / adapters / routes). Has its own `AGENTS.md`

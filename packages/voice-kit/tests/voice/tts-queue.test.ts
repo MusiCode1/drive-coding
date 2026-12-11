@@ -4,7 +4,7 @@ import {
   OrderedQueue,
   OrderAllocator,
   type OrderKey,
-} from "../../src/voice/tts-queue"
+} from "../../src/tts-queue"
 
 describe("compareOrderKey", () => {
   it("seq שונה → לפי seq", () => {

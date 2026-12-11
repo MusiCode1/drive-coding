@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@drive-coding/provider": "workspace:*",
+    "@drive-coding/voice-kit": "workspace:*",
     "@agentclientprotocol/sdk": "^1.2.1",
     "arktype": "^2.0.0",
     "marked": "^18.0.3",

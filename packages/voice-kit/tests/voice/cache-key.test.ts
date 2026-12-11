@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { cacheKeyFor, sha256Key } from "../../src/voice/cache-key"
+import { cacheKeyFor, sha256Key } from "../../src/cache-key"
 
 describe("cacheKeyFor", () => {
   it("returns a 64-character hex string", async () => {

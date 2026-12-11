@@ -409,7 +409,7 @@
       "class": "mixed",
       "codeLines": 121
     },
-    "packages/core/src/voice/cache-key.ts": {
+    "packages/voice-kit/src/cache-key.ts": {
       "metric": 21,
       "impurity": 2,
       "class": "mixed",

@@ -1,6 +1,7 @@
 // @ts-check
-import { execFileSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import { execFileSync, spawnSync } from "node:child_process"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
@@ -69,6 +70,29 @@ describe("escapes", () => {
     const src = 'const x = "a\\"שלום"'
     expect(hebrewInCode(src)).toBe(true)
   })
+})
+
+it("scans voice-kit code and permits Hebrew in the allowlisted prompt", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "lint-voice-kit-"))
+  try {
+    const scripts = resolve(root, "scripts")
+    const src = resolve(root, "packages/voice-kit/src")
+    const linter = resolve(scripts, "lint-no-hebrew-in-code.mjs")
+    mkdirSync(scripts)
+    mkdirSync(src, { recursive: true })
+    copyFileSync(resolve(SCRIPT_DIR, "lint-no-hebrew-in-code.mjs"), linter)
+
+    const fixture = 'export const text = "שלום"\n'
+    writeFileSync(resolve(src, "example-prompt.ts"), fixture)
+    writeFileSync(resolve(src, "live-prompt.ts"), fixture)
+
+    const result = spawnSync(process.execPath, [linter], { encoding: "utf-8" })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("packages/voice-kit/src/example-prompt.ts")
+    expect(result.stderr).not.toContain("packages/voice-kit/src/live-prompt.ts")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 describe("behaviour parity with the Python implementation", () => {

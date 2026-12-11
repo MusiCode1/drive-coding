@@ -45,6 +45,7 @@ bun run hooks:install # one-time: enables the i18n pre-commit hook
 ### Structure
 
 - `packages/core/` — pure logic, no IO.
+- `packages/voice-kit/` — shared text-to-speech and Live voice logic.
 - `packages/backend/` — Hono server (REST + WebSocket) + ACP process bridge.
 - `packages/frontend/` — SvelteKit voice-first PWA.
 - `packages/provider/` — provider-agnostic ACP/CLI connection layer.

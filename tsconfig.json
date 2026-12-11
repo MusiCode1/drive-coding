@@ -6,6 +6,7 @@
     { "path": "./packages/acp-wire" },
     { "path": "./packages/provider" },
     { "path": "./packages/agent-runtime" },
-    { "path": "./packages/project-files" }
+    { "path": "./packages/project-files" },
+    { "path": "./packages/voice-kit" }
   ]
 }
