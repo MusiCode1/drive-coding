@@ -111,6 +111,20 @@ function isPropertyName(node: ts.Identifier): boolean {
   return ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)
 }
 
+function isMathTypeOnly(node: ts.Identifier): boolean {
+  let entity: ts.EntityName = node
+  while (ts.isQualifiedName(entity.parent)) entity = entity.parent
+  return ts.isPartOfTypeNode(entity) || ts.isTypeQueryNode(entity.parent)
+}
+
+function isRandomOrDynamicMember(name: ts.Node): boolean {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text === "random"
+  if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) {
+    return name.expression.text === "random"
+  }
+  return true
+}
+
 function isOpaqueOrRandomMathUse(node: ts.Identifier): boolean {
   let reference: ts.Node = node
   while (
@@ -140,14 +154,17 @@ function isOpaqueOrRandomMathUse(node: ts.Identifier): boolean {
   ) {
     return parent.name.elements.some((element) => {
       const property = element.propertyName ?? element.name
-      if (element.dotDotDotToken) return true
-      if (ts.isIdentifier(property) || ts.isStringLiteralLike(property)) {
-        return property.text === "random"
-      }
-      if (ts.isComputedPropertyName(property) && ts.isStringLiteralLike(property.expression)) {
-        return property.expression.text === "random"
-      }
-      return true
+      return element.dotDotDotToken !== undefined || isRandomOrDynamicMember(property)
+    })
+  }
+  if (
+    ts.isBinaryExpression(parent) &&
+    parent.right === reference &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isObjectLiteralExpression(parent.left)
+  ) {
+    return parent.left.properties.some((property) => {
+      return !property.name || isRandomOrDynamicMember(property.name)
     })
   }
 
@@ -234,7 +251,12 @@ function checkModule(root: string, file: string, text: string, files: ReadonlySe
         if (!(cacheKey && name === "crypto" && isDigestCall(node))) {
           report("platform", node, name)
         }
-      } else if (!testFile && name === "Math" && isOpaqueOrRandomMathUse(node)) {
+      } else if (
+        !testFile &&
+        name === "Math" &&
+        !isMathTypeOnly(node) &&
+        isOpaqueOrRandomMathUse(node)
+      ) {
         report("platform", node, "Math.random or access to Math without a fixed member name")
       } else if (!testFile && name === "Promise" && !ts.isPartOfTypeNode(node)) {
         report("synchronous-core", node, name)
@@ -334,6 +356,8 @@ test.each([
   ["platform", '(Math)["random"]()'],
   ["platform", "const { random } = Math; export const value = random()"],
   ["platform", "const { random: next } = Math; export const value = next()"],
+  ["platform", "({ random: next } = Math)"],
+  ["platform", "({ [member]: next } = Math)"],
   ["platform", 'const { ["random"]: next } = Math'],
   ["platform", "const { floor, ...methods } = Math"],
   ["platform", "const otherMath = Math; otherMath.random()"],
@@ -368,6 +392,14 @@ test.each([
      const value = { document: prompt, fetch() { return this.document } }
      declare const ports: { fetch: () => string }
      ports.fetch()`,
+  ],
+  [
+    "src/index.ts",
+    `export type MathType = Math
+     let floor: typeof Math.floor
+     let smaller: typeof Math.min
+     ;({ floor, min: smaller } = Math)
+     export const rounded = floor(smaller(1.5, 2))`,
   ],
   ["src/local.test.ts", 'import { test } from "vitest"; void import("./local.js")'],
   [SOURCE_TEST, 'import "node:fs"; import "node:path"; import "node:url"'],
