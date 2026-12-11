@@ -8,7 +8,8 @@
  * session stayed open — burning the microphone and the budget with no UI.
  */
 import { describe, expect, it, vi } from "vitest"
-import { LiveSessionEngine } from "./live-session"
+import { LiveSessionEngine } from "../../src/live-session"
+import { mockVoiceLogger } from "./voice-logger-fixture"
 
 const deferred = <T>() => {
   let resolve!: (v: T) => void
@@ -24,17 +25,20 @@ describe("F2 — close() during connect()", () => {
     const gate = deferred<{ close: () => void; send: () => void }>()
     const close = vi.fn()
     let connectEntered = false
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => token,
-        provider: {
-          id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
-          supportsSilentContext: true,
-          connect: () => { connectEntered = true; return gate.promise },
-        } as never,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => token,
+          provider: {
+            id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
+            supportsSilentContext: true,
+            connect: () => { connectEntered = true; return gate.promise },
+          } as never,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
 
     const opening = engine.open()
     // Wait until we are genuinely INSIDE connect(). Closing earlier lands in the
@@ -51,17 +55,20 @@ describe("F2 — close() during connect()", () => {
   })
 
   it("close() in the token gap leaves no session and stays closed", async () => {
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => token,
-        provider: {
-          id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
-          supportsSilentContext: true,
-          connect: async () => { throw new Error("must not be reached") },
-        } as never,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => token,
+          provider: {
+            id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
+            supportsSilentContext: true,
+            connect: async () => { throw new Error("must not be reached") },
+          } as never,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
     const opening = engine.open()
     engine.close()
     await opening
@@ -69,17 +76,20 @@ describe("F2 — close() during connect()", () => {
   })
 
   it("a normal open still reaches open", async () => {
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => token,
-        provider: {
-          id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
-          supportsSilentContext: true,
-          connect: async () => ({ close: () => {}, send: () => {} }),
-        } as never,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => token,
+          provider: {
+            id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
+            supportsSilentContext: true,
+            connect: async () => ({ close: () => {}, send: () => {} }),
+          } as never,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
     await engine.open()
     expect(engine.state).toBe("open")
   })
@@ -88,20 +98,23 @@ describe("F2 — close() during connect()", () => {
 describe("F1 — transcript entries carry stable identity", () => {
   it("gives distinct ids to finalised entries with identical role and text", async () => {
     let emit!: (e: { type: string; role: string; text: string; final: boolean }) => void
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => token,
-        provider: {
-          id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
-          supportsSilentContext: true,
-          connect: async (opts: { onEvent: typeof emit }) => {
-            emit = opts.onEvent
-            return { close: () => {}, send: () => {} }
-          },
-        } as never,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => token,
+          provider: {
+            id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
+            supportsSilentContext: true,
+            connect: async (opts: { onEvent: typeof emit }) => {
+              emit = opts.onEvent
+              return { close: () => {}, send: () => {} }
+            },
+          } as never,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
     await engine.open()
 
     // Two finalised chunks with the SAME role and SAME text. Keyed on
@@ -121,21 +134,24 @@ describe("F2b — terminal events invalidate an in-flight open()", () => {
     const close = vi.fn()
     let emit!: (e: { type: string; message?: string }) => void
     let connectEntered = false
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => token,
-        provider: {
-          id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
-          supportsSilentContext: true,
-          connect: (opts: { onEvent: typeof emit }) => {
-            emit = opts.onEvent
-            connectEntered = true
-            return gate.promise
-          },
-        } as never,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => token,
+          provider: {
+            id: "fake", inputSampleRate: 16000, outputSampleRate: 24000,
+            supportsSilentContext: true,
+            connect: (opts: { onEvent: typeof emit }) => {
+              emit = opts.onEvent
+              connectEntered = true
+              return gate.promise
+            },
+          } as never,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
 
     const opening = engine.open()
     while (!connectEntered) await Promise.resolve()

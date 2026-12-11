@@ -5,8 +5,8 @@
  * ‏אלה הטסטים הראשונים שלו.
  */
 import { describe, expect, it } from "vitest"
-import { btChatAction } from "./bt-chat-actions.js"
-import type { BtCommand } from "./bt-remote.js"
+import { btChatAction } from "../../src/bt-chat-actions.js"
+import type { BtCommand } from "../../src/bt-remote.js"
 
 function cmd(button: BtCommand["button"], gesture: BtCommand["gesture"]): BtCommand {
   return {
