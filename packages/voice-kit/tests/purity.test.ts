@@ -111,15 +111,48 @@ function isPropertyName(node: ts.Identifier): boolean {
   return ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)
 }
 
-function isMathRandom(node: ts.Node): boolean {
-  if (!(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) return false
-  let receiver: ts.Expression = node.expression
-  while (ts.isParenthesizedExpression(receiver)) receiver = receiver.expression
-  if (!ts.isIdentifier(receiver) || receiver.text !== "Math") return false
-  if (ts.isPropertyAccessExpression(node)) return node.name.text === "random"
-  return (
-    ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === "random"
-  )
+function isOpaqueOrRandomMathUse(node: ts.Identifier): boolean {
+  let reference: ts.Node = node
+  while (
+    ts.isParenthesizedExpression(reference.parent) ||
+    ts.isAsExpression(reference.parent) ||
+    ts.isTypeAssertionExpression(reference.parent) ||
+    ts.isNonNullExpression(reference.parent) ||
+    ts.isSatisfiesExpression(reference.parent)
+  ) {
+    reference = reference.parent
+  }
+  const parent = reference.parent
+
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === reference) {
+    return parent.name.text === "random"
+  }
+  if (ts.isElementAccessExpression(parent) && parent.expression === reference) {
+    return (
+      !ts.isStringLiteralLike(parent.argumentExpression) ||
+      parent.argumentExpression.text === "random"
+    )
+  }
+  if (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    parent.initializer === reference &&
+    ts.isObjectBindingPattern(parent.name)
+  ) {
+    return parent.name.elements.some((element) => {
+      const property = element.propertyName ?? element.name
+      if (element.dotDotDotToken) return true
+      if (ts.isIdentifier(property) || ts.isStringLiteralLike(property)) {
+        return property.text === "random"
+      }
+      if (ts.isComputedPropertyName(property) && ts.isStringLiteralLike(property.expression)) {
+        return property.expression.text === "random"
+      }
+      return true
+    })
+  }
+
+  // A whole Math object can carry random into another binding or function.
+  return true
 }
 
 function isDigestCall(node: ts.Identifier): boolean {
@@ -201,12 +234,13 @@ function checkModule(root: string, file: string, text: string, files: ReadonlySe
         if (!(cacheKey && name === "crypto" && isDigestCall(node))) {
           report("platform", node, name)
         }
+      } else if (!testFile && name === "Math" && isOpaqueOrRandomMathUse(node)) {
+        report("platform", node, "Math.random or access to Math without a fixed member name")
       } else if (!testFile && name === "Promise" && !ts.isPartOfTypeNode(node)) {
         report("synchronous-core", node, name)
       }
     }
 
-    if (!testFile && isMathRandom(node)) report("platform", node, "Math.random")
     if (
       !testFile &&
       !cacheKey &&
@@ -298,6 +332,12 @@ test.each([
   ["platform", "Math.random()"],
   ["platform", 'Math["random"]()'],
   ["platform", '(Math)["random"]()'],
+  ["platform", "const { random } = Math; export const value = random()"],
+  ["platform", "const { random: next } = Math; export const value = next()"],
+  ["platform", 'const { ["random"]: next } = Math'],
+  ["platform", "const { floor, ...methods } = Math"],
+  ["platform", "const otherMath = Math; otherMath.random()"],
+  ["platform", "Math[method]()"],
   ["platform", 'crypto.subtle.digest("SHA-256", buf)'],
   ["platform", "crypto.getRandomValues(buf)", CACHE_KEY],
   ["platform", "const digest = crypto.subtle.digest", CACHE_KEY],
@@ -321,6 +361,8 @@ test.each([
      import { type } from "arktype"
      export { local } from "./local"
      type Local = import("./local.js").Voice
+     const { floor, min: smaller } = Math
+     const rounded = floor(smaller(1.5, 2)) + Math["ceil"](2.5)
      const prompt = "Use fetch, Date, or Math.random"
      // The document and window globals are forbidden in source.
      const value = { document: prompt, fetch() { return this.document } }
