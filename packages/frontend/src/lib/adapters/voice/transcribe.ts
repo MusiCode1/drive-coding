@@ -26,7 +26,9 @@ import { saveRecording } from "./recordings"
 const TRANSCRIBE_TIMEOUT_MS = 30000 // הוגדל מ-15s: תמלול ארוך + thinking model
 
 // כל ניסיון חוזר עובר למודל הבא: 503 ("high demand") של Google נוטה להיות לכל מודל בנפרד.
-const TRANSCRIBE_MODELS = ["gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest"]
+// הסדר נקבע במדידה ב־2026-12-11: ה־lite ענו תוך כ־2 שניות בעברית, gemini-3.5-flash נתקע מעל 60 שניות
+// ו־gemini-flash-latest החזיר 503/429.
+const TRANSCRIBE_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash"]
 
 export async function transcribe(
   blob: Blob,
