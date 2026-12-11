@@ -29,7 +29,6 @@
  */
 
 import type { OrderKey } from "@drive-coding/core/voice/tts-queue"
-import { type PlaylistDebugInfo, registerPlaylist } from "$lib/debug/playback-registry"
 import {
   announcePlaylistReservation,
   insertPlaylistItem,
@@ -37,37 +36,21 @@ import {
   PlaylistReplay,
   playlistRequestWindow,
   waitForPlaylistItem,
-} from "./audio-playlist-admission"
+} from "@drive-coding/voice-kit/audio-playlist-admission"
+import type {
+  AudioPlaylistTransport,
+  PlaylistItem,
+  PlaylistItemState,
+  SegmentOwner,
+  SkipReason,
+} from "@drive-coding/voice-kit/audio-playlist-types"
+import { TtsRequestQueue } from "@drive-coding/voice-kit/tts-request-queue"
+import { ttsRequestRuntime } from "$lib/adapters/voice/tts-request-runtime"
+import { type PlaylistDebugInfo, registerPlaylist } from "$lib/debug/playback-registry"
 import { lastPlayedIndex, recordPlaylistSkip, summarizePlaylist } from "./audio-playlist-display"
 import type { AudioSink } from "./audio-sink"
-import { TtsRequestQueue } from "./tts-request-queue"
 
-export interface SegmentOwner {
-  readonly schedulesTts?: boolean
-  preparePending?(segmentId: string): void
-  refetch(segmentId: string): void
-  /** הפלייליסט זרק את החוצץ / ה-fetch ננטש — המצב שאצלך התיישן. */
-  invalidate(segmentId: string): void
-}
-
-/**
- * ─── slice playback-skip-telemetry ───
- * **למה סגמנט לא נשמע.** בלי זה `state === "skipped"` אומר *ש*דולג ולא *למה*,
- * ושלושה באגים שונים לגמרי נראים אותו הדבר.
- *
- * 🔴 העיקרון: **השמטה חייבת להיות החלטה, לא היעדר החלטה.** לפני הסלייס הזה
- * יתום מאחורי ה-cursor פשוט נשאר `ready` לנצח — איש לא ויתר עליו, הלולאה רק
- * לא חזרה אליו. אירוע שלא קורה אי-אפשר לתעד, ולכן הוספת שדה לבדה לא הספיקה.
- */
-export type SkipReason =
-  /** ממוין לפני מה שכבר נוגן, והלולאה חנתה. **הבאג שדווח 23/08.** */
-  | "orphan-behind-cursor"
-  /** לא חזר מה-TTS בתוך `reserveTimeoutMs`. **הפיך** — `markReady` על `reconsiderable`. */
-  | "reserve-timeout"
-  /** stop()/cancel קטע אותו. */
-  | "cancelled"
-  /** invalidate/refetch הפך אותו למיושן. */
-  | "invalidated"
+export type { AudioPlaylistTransport, PlaylistItem, PlaylistItemState, SegmentOwner, SkipReason }
 
 /** רשומת-יומן. ‏`context` הוא מה שמאפשר לשפוט **בדיעבד** אם ההחלטה הייתה נכונה. */
 export type SkipEvent = {
@@ -78,49 +61,7 @@ export type SkipEvent = {
   context: { cursor: number; items: number; lastPlayed: number }
 }
 
-export type PlaylistItemState =
-  | "reserved"
-  | "loading"
-  | "ready"
-  | "playing"
-  | "done"
-  | "error"
-  | "skipped"
-
-export type PlaylistItem = {
-  orderKey: OrderKey
-  segmentId: string
-  state: PlaylistItemState
-  /** A4: מזהה הבועה שממנה נגזר הסגמנט. מאפשר jumpToBubble + on-demand TTS. */
-  bubbleId: string
-  /**
-   * nav-retain: thunk לסינתוז-מחדש.
-   * נקרא כש-item נמצא ב-reserved ללא fetch חי (דולג ב-skip-cancel, נכשל).
-   * owner מעביר אותו ב-reserve(); מייצר stream→prepareSegment→markReady/markError.
-   */
-  owner?: SegmentOwner
-  /** דור fetch — נקבע לפני refetch; markReady מיושן אם invalidate הקדים. */
-  fetchEpoch?: number
-  /**
-   * nav-retain fix: אמת רק כשה-item **נזרק** (skip-cancel) או נכשל וצריך סינתוז-מחדש.
-   * item שנוצר ב-reserve() רגיל (זרם חי) — הדגל כבוי; ה-fetch החי מגיע דרך Speaker.
-   * בלי הדגל, ה-#playLoop היה קורא refetch() על כל item רגיל → סופת-fetch → קקפוניה/שקט.
-   */
-  needsRefetch?: boolean
-  /** ─── skip-telemetry ─── למה דולג. `undefined` ⇔ לא דולג. */
-  skipReason?: SkipReason
-  skippedAt?: number
-  /**
-   * ‏`reserve-timeout` בלבד: הפריט **מועמד לאיסוף** אם יחזור.
-   * זה מה שהופך את קיצור ה-timeout ל-6ש' לזול — דילוג הוא כבר לא סופי.
-   */
-  reconsiderable?: boolean
-}
-
 export type AudioPlaylistState = "idle" | "playing"
-
-/** A3: מצב transport — לצד state, לא במקומו (ראה הערה בראש הקובץ). */
-export type AudioPlaylistTransport = "playing" | "paused" | "stopped"
 
 /**
  * ─── skip-telemetry ───
@@ -159,8 +100,10 @@ export class AudioPlaylist {
   // A4: cursor כשדה $state — מאפשר next/prev/jumpTo לשנות אותו מחוץ ל-#playLoop.
   // #navSignal/resolver — מעיר את ה-#playLoop מה-await play הנוכחי בעת ניווט.
   #cursor: number = $state(0)
-  readonly ttsRequests = new TtsRequestQueue(() =>
-    playlistRequestWindow(this.items, this.#cursor, this.transport, (id) => this.#isComplete(id)),
+  readonly ttsRequests = new TtsRequestQueue(
+    () =>
+      playlistRequestWindow(this.items, this.#cursor, this.transport, (id) => this.#isComplete(id)),
+    ttsRequestRuntime,
   )
   readonly #replay = new PlaylistReplay()
   #navResolve: (() => void) | null = null
@@ -680,6 +623,7 @@ export class AudioPlaylist {
           const resolved = await waitForPlaylistItem(
             this.#itemResolvers,
             item.segmentId,
+            ttsRequestRuntime.schedule,
             item.owner?.schedulesTts ? undefined : this.#reserveTimeoutMs,
           )
           if (isDeadLoop()) break // stop() נקרא תוך כדי המתנה

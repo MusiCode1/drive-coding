@@ -1,13 +1,14 @@
+import { observePlaybackRequest } from "@drive-coding/voice-kit/playback-request-observation"
+import { TtsRequestQueue } from "@drive-coding/voice-kit/tts-request-queue"
 // @vitest-environment jsdom
 import { flushSync, mount, unmount } from "svelte"
 import { afterEach, expect, test, vi } from "vitest"
-import { observePlaybackRequest } from "$lib/engines/playback-request-observation"
-import { TtsRequestQueue } from "$lib/engines/tts-request-queue"
+import { ttsRequestRuntime } from "$lib/adapters/voice/tts-request-runtime"
 import PlaybackSegmentsOverlay from "./PlaybackSegmentsOverlay.svelte"
 
 const settings = $state({ showPlaybackSegments: false })
 const playlist = $state({
-  ttsRequests: new TtsRequestQueue(() => undefined),
+  ttsRequests: new TtsRequestQueue(() => undefined, ttsRequestRuntime),
   items: [
     { segmentId: "one", state: "playing" },
     { segmentId: "two", state: "reserved" },

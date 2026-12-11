@@ -1,5 +1,5 @@
+import type { TtsPlaybackCycle } from "@drive-coding/voice-kit/tts-request-queue"
 import type { AudioPlaylist } from "$lib/engines/audio-playlist.svelte"
-import type { TtsPlaybackCycle } from "$lib/engines/tts-request-queue"
 /**
  * speaker-job-enqueue.ts — create pending TTS jobs + enqueue observability ring.
  *

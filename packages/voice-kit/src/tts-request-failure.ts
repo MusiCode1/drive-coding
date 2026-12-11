@@ -26,39 +26,29 @@ function parseMessage(message: string): Record<string, unknown> {
   }
 }
 
-function parseRetryAfter(header: string | null, now: number): number | undefined {
+export type TtsFailureDates = {
+  parseHttpDate(header: string): number
+  pacificMidnightAfter(now: number): number
+}
+
+function parseRetryAfter(
+  header: string | null,
+  now: number,
+  dates: TtsFailureDates,
+): number | undefined {
   if (!header) return undefined
   const seconds = Number(header)
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
-  const date = Date.parse(header)
+  const date = dates.parseHttpDate(header)
   return Number.isNaN(date) ? undefined : Math.max(0, date - now)
-}
-
-const pacificDate = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Los_Angeles",
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-})
-const pacificHour = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Los_Angeles",
-  hour: "numeric",
-  hourCycle: "h23",
-})
-
-function dailyResetDelay(now: number): number {
-  const [month, day, year] = pacificDate.format(now).split("/").map(Number)
-  // Gemini RPD resets at midnight Pacific: 07:00 UTC in daylight time, 08:00 otherwise.
-  const sevenUtc = Date.UTC(year ?? 0, (month ?? 1) - 1, (day ?? 0) + 1, 7)
-  const reset = pacificHour.format(sevenUtc) === "0" ? sevenUtc : sevenUtc + 3_600_000
-  return reset - now
 }
 
 export function classifyTtsFailure(
   error: unknown,
-  httpStatus?: number,
-  retryAfter?: string | null,
-  now = Date.now(),
+  httpStatus: number | undefined,
+  retryAfter: string | null | undefined,
+  now: number,
+  dates: TtsFailureDates,
 ): TtsRequestFailure {
   if (error instanceof TtsRequestFailure) return error
   const outer = record(error)
@@ -85,11 +75,16 @@ export function classifyTtsFailure(
   const delaySeconds =
     typeof retryInfo === "string" ? Number(retryInfo.replace(/s$/, "")) : Number.NaN
   const delay =
-    parseRetryAfter(retryAfter ?? null, now) ??
+    parseRetryAfter(retryAfter ?? null, now, dates) ??
     (Number.isFinite(delaySeconds) ? Math.max(0, delaySeconds * 1000) : undefined)
 
   if (daily) {
-    return new TtsRequestFailure("quota-exhausted", status, dailyResetDelay(now), message)
+    return new TtsRequestFailure(
+      "quota-exhausted",
+      status,
+      dates.pacificMidnightAfter(now) - now,
+      message,
+    )
   }
   if (code === "quota_exceeded" || code === "insufficient_credits" || status === 402) {
     return new TtsRequestFailure("quota-exhausted", status, delay, message)
@@ -101,20 +96,4 @@ export function classifyTtsFailure(
     return new TtsRequestFailure("rate-limited", status, delay, message)
   }
   return new TtsRequestFailure("failed", status, undefined, message)
-}
-
-/** Keep Retry-After visible when an SDK discards response headers on error. */
-export function trackTtsRetryAfter(signal: AbortSignal | undefined) {
-  let retryAfter: string | null = null
-  return {
-    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
-      fetch(input, init).then((response) => {
-        retryAfter = response.headers.get("retry-after")
-        return response
-      }),
-    fail(error: unknown): never {
-      signal?.throwIfAborted()
-      throw classifyTtsFailure(error, undefined, retryAfter)
-    },
-  }
 }

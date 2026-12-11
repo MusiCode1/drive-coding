@@ -1,23 +1,28 @@
-import { compareOrderKey, type OrderKey } from "@drive-coding/core/voice/tts-queue"
-import type { AudioPlaylistTransport, PlaylistItem } from "./audio-playlist.svelte"
+import type { AudioPlaylistTransport, PlaylistItem } from "./audio-playlist-types"
 import { observePlaybackRequest } from "./playback-request-observation"
-import type { PlaybackRequestWindow, TtsRequestQueue } from "./tts-request-queue"
+import {
+  decideReplay,
+  isPreparedItem,
+  playlistInsertion,
+  playlistWindow,
+  replayThrough,
+  shouldInvalidateItem,
+} from "./playback-request-policy"
+import type { OrderKey } from "./tts-queue"
+import type {
+  PlaybackRequestWindow,
+  SchedulePlaybackTask,
+  TtsRequestQueue,
+} from "./tts-request-queue"
 
 export function insertPlaylistItem(
   items: PlaylistItem[],
   item: PlaylistItem,
   cursor: number,
 ): boolean {
-  const pointedAtItem = cursor < items.length
-  let index = items.length
-  while (index > 0) {
-    const previous = items[index - 1]
-    if (!previous || compareOrderKey(item.orderKey, previous.orderKey) >= 0) break
-    index--
-  }
+  const { index, advanceCursor } = playlistInsertion(items, item, cursor)
   items.splice(index, 0, item)
-  // At idle-park, an insertion at the cursor is the next new item.
-  return index < cursor || (index === cursor && pointedAtItem)
+  return advanceCursor
 }
 
 export function playlistRequestWindow(
@@ -26,9 +31,9 @@ export function playlistRequestWindow(
   transport: AudioPlaylistTransport,
   isComplete: (segmentId: string) => boolean,
 ): PlaybackRequestWindow | undefined {
-  const head = items[cursor]
-  if (transport !== "playing" || !head) return undefined
-  const next = items[cursor + 1]
+  const requestWindow = playlistWindow(items, cursor, transport)
+  if (!requestWindow) return undefined
+  const { head, next } = requestWindow
   return {
     current: head.segmentId,
     next: next?.segmentId,
@@ -55,15 +60,20 @@ export function announcePlaylistReservation(
 export function waitForPlaylistItem(
   resolvers: Map<string, () => void>,
   segmentId: string,
+  schedule: SchedulePlaybackTask,
   timeoutMs?: number,
 ): Promise<boolean> {
-  const { promise, resolve } = Promise.withResolvers<boolean>()
+  let resolve!: (ready: boolean) => void
+  const promise = new Promise<boolean>((complete) => {
+    resolve = complete
+  })
   const finish = (ready: boolean) => {
     resolvers.delete(segmentId)
-    clearTimeout(timer)
+    cancelTimeout?.()
     resolve(ready)
   }
-  const timer = timeoutMs === undefined ? undefined : setTimeout(() => finish(false), timeoutMs)
+  const cancelTimeout =
+    timeoutMs === undefined ? undefined : schedule(() => finish(false), timeoutMs)
   resolvers.set(segmentId, () => finish(true))
   return promise
 }
@@ -74,7 +84,7 @@ export function invalidateIncompleteItem(
   invalidate: (item: PlaylistItem) => void,
   cancelUnprepared: boolean,
 ): void {
-  const prepared = item.state === "ready" || item.state === "playing"
+  const prepared = isPreparedItem(item.state)
   if (cancelUnprepared || prepared) {
     try {
       cancel(item.segmentId)
@@ -82,7 +92,7 @@ export function invalidateIncompleteItem(
       // The audio sink may have already cancelled the segment.
     }
   }
-  if (prepared || item.state === "reserved" || item.state === "loading") {
+  if (shouldInvalidateItem(prepared, item.state)) {
     item.state = "reserved"
     item.needsRefetch = true
     invalidate(item)
@@ -98,20 +108,14 @@ export class PlaylistReplay {
   navigate(target: string | undefined, rewindFrom: OrderKey | undefined): void {
     this.revision++
     this.#target = target
-    if (rewindFrom && (!this.#through || compareOrderKey(rewindFrom, this.#through) > 0)) {
-      this.#through = rewindFrom
-    }
+    this.#through = replayThrough(this.#through, rewindFrom)
   }
 
   shouldReplay(item: PlaylistItem): boolean {
-    if (this.#through && compareOrderKey(item.orderKey, this.#through) > 0)
-      this.#through = undefined
-    const targeted = item.segmentId === this.#target
+    const { through, replay } = decideReplay(item, this.#target, this.#through)
+    this.#through = through
     this.#target = undefined
-    return (
-      (item.state === "done" && (targeted || this.#through !== undefined)) ||
-      (item.state === "skipped" && targeted)
-    )
+    return replay
   }
 
   clear(): void {

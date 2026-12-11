@@ -1,5 +1,5 @@
+import type { PlaybackRequestProgress } from "@drive-coding/voice-kit/playback-request-observation"
 import type { PlaylistItem } from "$lib/engines/audio-playlist.svelte"
-import type { PlaybackRequestProgress } from "$lib/engines/playback-request-observation"
 
 export type PlaybackSegmentStatus = PlaybackRequestProgress
 

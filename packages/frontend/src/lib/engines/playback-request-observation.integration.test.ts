@@ -1,26 +1,17 @@
+import { observePlaybackRequests } from "@drive-coding/voice-kit/playback-request-observation"
+import { TtsRequestQueue } from "@drive-coding/voice-kit/tts-request-queue"
 import { expect, test, vi } from "vitest"
-import { observePlaybackRequest, observePlaybackRequests } from "./playback-request-observation"
+import { ttsRequestRuntime } from "$lib/adapters/voice/tts-request-runtime"
 import { requestPlaybackAudio } from "./request-playback-audio"
-import { TtsRequestQueue } from "./tts-request-queue"
-
-test("an absent or detached listener leaves no request reporter", () => {
-  const queue = new TtsRequestQueue(() => undefined)
-  expect(observePlaybackRequest(queue, "segment")).toBeUndefined()
-  const listener = vi.fn()
-  const unsubscribe = observePlaybackRequests(queue, listener)
-  const report = observePlaybackRequest(queue, "segment")
-  expect(report).toBeTypeOf("function")
-  unsubscribe()
-  report?.("receiving")
-  expect(listener).not.toHaveBeenCalled()
-  expect(observePlaybackRequest(queue, "segment")).toBeUndefined()
-})
 
 test.each([false, true])("playback survives with observation enabled=%s", async (enabled) => {
-  const queue = new TtsRequestQueue(() => ({
-    current: "segment",
-    currentReady: false,
-  }))
+  const queue = new TtsRequestQueue(
+    () => ({
+      current: "segment",
+      currentReady: false,
+    }),
+    ttsRequestRuntime,
+  )
   const listener = vi.fn()
   if (enabled) {
     observePlaybackRequests(queue, () => {

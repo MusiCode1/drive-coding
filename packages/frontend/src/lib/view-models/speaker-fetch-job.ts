@@ -6,9 +6,9 @@
 
 import { DEFAULT_VOICE_CONFIG } from "@drive-coding/core/voice/capabilities"
 import { select } from "@drive-coding/core/voice/select"
+import type { TtsRequestQueue } from "@drive-coding/voice-kit/tts-request-queue"
 import { translate } from "../adapters/voice/translate"
 import type { SegmentOpts } from "../engines/audio-sink"
-import type { TtsRequestQueue } from "../engines/tts-request-queue"
 import type { Settings } from "./settings.svelte"
 import type { FetchOutcome, TtsJob } from "./speaker-job-enqueue"
 import { synthesizeSpeakerSegment } from "./speaker-tts-synthesize"

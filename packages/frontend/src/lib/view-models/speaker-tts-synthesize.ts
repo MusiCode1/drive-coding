@@ -6,10 +6,10 @@
 
 import { cacheKeyFor } from "@drive-coding/core/voice/cache-key"
 import type { SpeechPace, SpeechTone } from "@drive-coding/core/voice/tts-types"
+import type { TtsPlaybackCycle, TtsRequestQueue } from "@drive-coding/voice-kit/tts-request-queue"
 import { resolveTts, type TtsModelPreferences } from "../adapters/voice/tts-resolve"
 import type { SegmentOpts } from "../engines/audio-sink"
 import { requestPlaybackAudio } from "../engines/request-playback-audio"
-import type { TtsPlaybackCycle, TtsRequestQueue } from "../engines/tts-request-queue"
 import { ttsCapabilities } from "./capabilities.svelte"
 
 export type SpeakerTtsSynthInput = {

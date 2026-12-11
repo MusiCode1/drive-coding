@@ -1,10 +1,10 @@
 import type { TtsProvider, TtsRequest } from "@drive-coding/core/voice/tts-types"
-import { consumeTtsAudio } from "./consume-tts-audio"
 import {
   observePlaybackRequest,
   type PlaybackRequestProgress,
-} from "./playback-request-observation"
-import type { TtsPlaybackCycle, TtsRequestQueue } from "./tts-request-queue"
+} from "@drive-coding/voice-kit/playback-request-observation"
+import type { TtsPlaybackCycle, TtsRequestQueue } from "@drive-coding/voice-kit/tts-request-queue"
+import { consumeTtsAudio } from "./consume-tts-audio"
 
 export function requestPlaybackAudio(
   queue: TtsRequestQueue,

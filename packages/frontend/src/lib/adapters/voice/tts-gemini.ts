@@ -16,11 +16,11 @@
  */
 
 import type { TtsProvider, TtsRequest } from "@drive-coding/core/voice/tts-types"
-import { trackTtsRetryAfter } from "../../engines/tts-request-failure"
 import { base64ToBytes } from "./base64"
 import { buildGeminiDirecting, buildGeminiStyle } from "./gemini-directing"
 import { googleGenAi } from "./sdks"
 import { isGemini38TtsModel } from "./tts-resolve"
+import { trackTtsRetryAfter } from "./tts-retry-after"
 
 export const geminiTts: TtsProvider = {
   format: "pcm",
