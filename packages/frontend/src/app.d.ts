@@ -7,6 +7,7 @@ declare global {
   // ולכן הצהרה בשורש שלו מקומית-למודול ואינה גלובלית — ‏+layout.svelte קיבל
   // "Cannot find name '__DC_ENABLED__'".
   const __DC_ENABLED__: boolean
+  const __FE_PLAYBACK_SEGMENTS__: boolean
 }
 
 export {}

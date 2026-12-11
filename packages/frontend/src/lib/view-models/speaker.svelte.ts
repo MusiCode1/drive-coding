@@ -6,7 +6,7 @@
  *   1. צובר טקסט לתוך buffer פר-בועה
  *   2. מריץ `splitIntoSentences` לחילוץ משפטים שלמים
  *   3. מכניס לתור TTS job לכל משפט
- *   4. לולאת ה-fetch מכבדת lookahead של LOOKAHEAD fetches מקביליים
+ *   4. הפלייליסט בוחר אילו מקטעים להכין לפי מיקום ההשמעה
  *
  * מחשבות עוברות תרגום Gemini לעברית לפני TTS. הודעות מושמעות כמות שהן
  * (הסוכן כבר מקבל הוראה להגיב בעברית).
@@ -27,17 +27,12 @@
  *     עוברות דרך `untrack` בזהירות (learnings 2026-05-16).
  */
 
-import { createI18n, detectLocale } from "@drive-coding/core/i18n"
 import { DEFAULT_VOICE_CONFIG } from "@drive-coding/core/voice/capabilities"
 import type { NarrateContext, ToolCallForNarrate } from "@drive-coding/core/voice/narration-prompt"
 import { select } from "@drive-coding/core/voice/select"
 import { splitIntoSentences } from "@drive-coding/core/voice/sentence-boundary"
-import {
-  type SpeakableLabels,
-  splitStreamable,
-  toSpeakable,
-} from "@drive-coding/core/voice/speakable"
-import type { OrderAllocator, OrderKey } from "@drive-coding/core/voice/tts-queue"
+import { splitStreamable, toSpeakable } from "@drive-coding/core/voice/speakable"
+import type { OrderAllocator } from "@drive-coding/core/voice/tts-queue"
 import { untrack } from "svelte"
 import { registerSpeaker, type SpeakerDebugInfo } from "$lib/debug/playback-registry"
 import type { ThoughtBubble, ToolBubble } from "$lib/types/bubble"
@@ -46,55 +41,28 @@ import { narrate } from "../adapters/voice/narrate"
 import type { AudioPlaylist, SegmentOwner } from "../engines/audio-playlist.svelte"
 import type { AudioSink } from "../engines/audio-sink"
 import type { CuesEngine } from "../engines/cues"
-import type { AgentSession, AgentSessionStatus, TurnState } from "./agent-session.svelte"
-import { ttsCapabilities } from "./capabilities.svelte"
+import type { TtsPlaybackCycle } from "../engines/tts-request-queue"
+import type { AgentSession, TurnState } from "./agent-session.svelte"
 import type { Live } from "./live.svelte"
 import type { Settings } from "./settings.svelte"
 import { executeSpeakerFetchJob } from "./speaker-fetch-job"
 import {
   createMessageThoughtJob,
   createToolJob,
+  type FetchOutcome,
+  finishSpeakerFetch,
+  invalidateSpeakerJob,
   recordEnqueueObservability,
+  type TtsJob,
 } from "./speaker-job-enqueue"
+import { type BubbleState, drainSpeakerTails } from "./speaker-turn-tail"
+import { speechLabels } from "./speech-labels"
 
 const MIN_CHARS = 20
 const MAX_CHARS = 200
-const LOOKAHEAD = 2
-
-export type TtsJobStatus = "pending" | "fetching" | "ready" | "error" | "stale"
-
-/** תוצאת #fetchJob — כל מסלול חייב לדווח (אין return שקט). */
-export type FetchOutcome =
-  | { kind: "ready" }
-  /** ננטש ביוזמת הפלייליסט (ניווט/עצירה) — הפריט נשאר reserved וניתן לשחזור. */
-  | { kind: "abandoned" }
-  /** כשל אמיתי — markError, הפריט מדולג. */
-  | { kind: "error"; reason: "narration-null" | "provider-unavailable" | "synthesize-failed" }
-
-export type TtsJob = {
-  segmentId: string
-  kind: "message" | "thought" | "tool" // slice 22: הוסף "tool"
-  messageId: string | null
-  text: string
-  status: TtsJobStatus
-  abort: AbortController
-  /** Slice 4: מזהה בועה, בשימוש jobs של מחשבות לכתיבת טקסט מתורגם חזרה. */
-  bubbleId?: string
-  // ─── slice 22 ───
-  orderKey: OrderKey // (seq, segmentIndex)
-  /** ל-tool: toolCallId לכתיבת narration חזרה לבועה אחרי ה-fetch. */
-  toolCallId?: string
-}
-
-type BubbleState = {
-  processedSegments: number
-  /** טקסט **גולמי** שטרם עובר. לעולם לא מכיל תוצר של `toSpeakable`. */
-  buffer: string
-  /** טקסט **מעובד** שטרם השלים משפט. לעולם לא מעובד שוב. */
-  speakPending: string
-}
 
 export class Speaker implements SegmentOwner {
+  readonly schedulesTts = true
   // ui-polish-batch C8: מאותחל מ-settings.muted (false = מופעל, true = מושתק)
   enabled: boolean = $state(true)
 
@@ -105,6 +73,7 @@ export class Speaker implements SegmentOwner {
   readonly #cues?: CuesEngine
   // slice 6: guard — מונע ניגון חוזר של cue "speaking" באותו תור (re-entry סדרתי)
   #spokeThisTurn = false
+  #ttsCycle: TtsPlaybackCycle = { kind: "automatic" }
 
   /**
    * נגזר מ-`#player.state`. מיושם כ-getter ולא כשדה `$derived`
@@ -119,7 +88,6 @@ export class Speaker implements SegmentOwner {
 
   #bubbleStates: Map<string, BubbleState> = new Map()
   #jobs: TtsJob[] = []
-  #activeFetches = 0
   /** ─── slice playback-observability ─── טבעת של הטקסטים האחרונים שנשלחו. */
   #recentTexts: string[] = []
   /** ─── slice replay-quiet Commit 0 ─── מקבל משמעות ב-Commit 2. */
@@ -134,7 +102,6 @@ export class Speaker implements SegmentOwner {
     return this.#pendingCount > 0
   }
 
-  #prevStatus: AgentSessionStatus = "idle"
   #prevTurnState: TurnState = "idle"
   /** Slice 4: עוקב כמה מקטעים של כל ThoughtBubble תורגמו. */
   #translatedSegByBubble: Map<string, number> = new Map()
@@ -187,7 +154,7 @@ export class Speaker implements SegmentOwner {
     this.#disposeEffect = $effect.root(() => {
       $effect(() => {
         // ── קריאות (נעקבות) ────────────────────────────────────────────
-        const status = this.#session.status
+        void this.#session.status
         const turnState = this.#session.turnState
         const enabled = this.enabled
         const liveOpen = this.#live?.isOpen ?? false
@@ -225,10 +192,22 @@ export class Speaker implements SegmentOwner {
             return
           }
           this.#applyHistoryMark(historyEpoch)
+          if (turnState !== "idle" && this.#prevTurnState === "idle") {
+            this.#ttsCycle = { kind: "automatic" }
+            this.#spokeThisTurn = false
+          }
           this.#processBubbles(bubbles, enabled, isLoadingHistory, speakThoughts, turnState)
           this.#processToolBubbles(bubbles, enabled, isLoadingHistory, narrateTools)
-          this.#handleStatusTransition(status, turnState, enabled, speakThoughts)
-          this.#prevStatus = status
+          if (enabled && turnState === "idle" && this.#prevTurnState !== "idle") {
+            for (const { bubble, text } of drainSpeakerTails(
+              this.#bubbleStates,
+              this.#session.bubbles,
+              speechLabels(this.#settings.locale),
+              speakThoughts,
+            )) {
+              this.#enqueue(bubble.kind, bubble.messageId, text, bubble.id)
+            }
+          }
           this.#prevTurnState = turnState
         })
       })
@@ -365,7 +344,9 @@ export class Speaker implements SegmentOwner {
       const { ready, held } = splitStreamable(state.buffer)
       state.buffer = held
       if (ready.length > 0) {
-        state.speakPending += toSpeakable(ready, this.#speakableLabels(), { stream: true })
+        state.speakPending += toSpeakable(ready, speechLabels(this.#settings.locale), {
+          stream: true,
+        })
       }
       const { sentences, remaining } = splitIntoSentences(state.speakPending, {
         minChars: MIN_CHARS,
@@ -399,7 +380,8 @@ export class Speaker implements SegmentOwner {
       // במקום אחר לגמרי (בדיקת ה-`[`). מוחזר.
       if (turnState === "idle") {
         const finalTail = (
-          state.speakPending + toSpeakable(state.buffer, this.#speakableLabels(), { stream: true })
+          state.speakPending +
+          toSpeakable(state.buffer, speechLabels(this.#settings.locale), { stream: true })
         ).trim()
         state.buffer = ""
         state.speakPending = ""
@@ -407,53 +389,6 @@ export class Speaker implements SegmentOwner {
           this.#enqueue(bubble.kind, bubble.messageId, finalTail, bubble.id)
         }
       }
-    }
-    this.#pumpFetchLoop()
-  }
-
-  #handleStatusTransition(
-    status: AgentSessionStatus,
-    turnState: TurnState,
-    enabled: boolean,
-    speakThoughts: boolean,
-  ): void {
-    // msr-v2: תור דיבור חדש מתחיל כש-turnState עובר מ-idle → אפס את ה-cue guard.
-    // reset כאן (turn-start) ולא ב-#stopAndClear (לא רץ בסוף תור רגיל).
-    if (turnState !== "idle" && this.#prevTurnState === "idle") {
-      this.#spokeThisTurn = false
-    }
-
-    // התור הסתיים? פלוש כל buffer פר-בועה כמקטע אחרון.
-    // msr-v2: טריגר = #prevTurnState !== "idle" && turnState === "idle"
-    const justFinished = this.#prevTurnState !== "idle" && turnState === "idle"
-    if (justFinished && enabled) {
-      for (const [bubbleId, state] of this.#bubbleStates) {
-        if (state.buffer.trim().length === 0 && state.speakPending.trim().length === 0) continue
-        const bubble = this.#session.bubbles.find((b) => b.id === bubbleId)
-        if (bubble === undefined) continue
-        if (bubble.kind !== "message" && bubble.kind !== "thought") continue
-        // redesign-3 / slice 9a: אל תפלוש buffer של thought כשהקראת מחשבות כבויה.
-        if (bubble.kind === "thought" && !speakThoughts) {
-          state.buffer = ""
-          state.speakPending = ""
-          continue
-        }
-        // ⚠️ גם כאן — הזנב יכול להיות בלוק שלא נסגר (הסוכן סיים באמצע גדר),
-        // ובלי הצמצום הוא ייקרא מילה במילה. `toSpeakable` מטפל בגדר-פתוחה.
-        // הזנב = מה שכבר עובר + מה שנשאר גולמי (למשל גדר שלא נסגרה).
-        // ⚠️ `{ stream: true }` — בלעדיו ה-trim של `toSpeakable` אוכל את
-        // הרווח **שבין** `speakPending` לשארית הגולמית: "…2" + " * 3" הפך
-        // ל-"2* 3". זה בדיוק מה ש-`SpeakableOpts.stream` נועד למנוע, ושני
-        // מוקדי ה-flush פספסו אותו. ה-trim היחיד הוא על התוצאה המחוברת.
-        const tail = (
-          state.speakPending + toSpeakable(state.buffer, this.#speakableLabels(), { stream: true })
-        ).trim()
-        state.buffer = ""
-        state.speakPending = ""
-        if (tail.length === 0) continue
-        this.#enqueue(bubble.kind, bubble.messageId, tail, bubble.id)
-      }
-      this.#pumpFetchLoop()
     }
   }
 
@@ -465,10 +400,17 @@ export class Speaker implements SegmentOwner {
   ): void {
     if (text.length === 0) return
     const orderKey = this.#orderAlloc.next(bubbleId ?? messageId ?? safeUUID())
-    const { job, bid } = createMessageThoughtJob(kind, messageId, text, bubbleId, orderKey)
+    const { job, bid } = createMessageThoughtJob(
+      kind,
+      messageId,
+      text,
+      bubbleId,
+      orderKey,
+      this.#ttsCycle,
+    )
     this.#jobs.push(job)
-    this.#player.reserve(job.segmentId, orderKey, bid, this)
     this.#pendingCount += 1
+    this.#player.reserve(job.segmentId, orderKey, bid, this, job.text)
     recordEnqueueObservability(this.#recentTexts, this.#recentSources, text, bubbleId)
   }
 
@@ -491,22 +433,7 @@ export class Speaker implements SegmentOwner {
    */
   invalidate(segmentId: string): void {
     const job = this.#jobs.find((j) => j.segmentId === segmentId)
-    if (job === undefined) return
-    if (job.status === "pending") {
-      if (this.#pendingCount > 0) this.#pendingCount -= 1
-    }
-    // ⚠️ **`ready` נכלל.** ‏`invalidate` הוא ההודעה ש"הסגמנט אינו שמיש
-    // עוד" — ה-sink פירק אותו. job שנשאר `ready` היה חוסם כל refetch
-    // עתידי, והפלייליסט המתין את מלוא 20 השניות של `#reserveTimeoutMs`
-    // ואז סימן `skipped`. משפט שלם נעלם אחרי המתנה ארוכה.
-    if (job.status === "pending" || job.status === "fetching" || job.status === "ready") {
-      job.status = "stale"
-      try {
-        job.abort.abort()
-      } catch {
-        // כבר בוטל
-      }
-    }
+    if (job && invalidateSpeakerJob(job) && this.#pendingCount > 0) this.#pendingCount -= 1
   }
 
   refetchSegment(segmentId: string): void {
@@ -523,32 +450,9 @@ export class Speaker implements SegmentOwner {
     // באמת איבד את הסגמנט. ‏job שנשאר `ready` **אינו** זקוק ל-fetch.
     if (job.status === "fetching" || job.status === "ready") return
 
-    // ⚠️ **בלי אתחול-כפול של ה-abort.** הענף המת `if (status === "stale")`
-    // הציב controller חדש ואז השורה שאחריו הציבה עוד אחד — ה-fetch הקודם
-    // נשאר מחזיק את השני-לפני-אחרון ולא היה לו איך לדעת שבוטל. עכשיו
-    // `invalidate()` מבטל בעצמו, וכאן רק פותחים דף חדש.
+    if (job.status !== "pending") this.#pendingCount += 1
     job.abort = new AbortController()
-    job.status = "pending"
-    this.#pendingCount += 1
-    this.#pumpFetchLoop()
-  }
-
-  /**
-   * תוויות ההקראה מ-i18n — השפה נשארת בשכבת-ה-i18n, לא בליבה הטהורה.
-   * ⚠️ אותו דפוס כמו `agent-session.svelte.ts` (‏`createI18n` לפי
-   * `settings.locale`) — כדי לא להוסיף תלות-בנאי חדשה ל-Speaker, שהיא
-   * שינוי invasive שנוגע בכל אתרי-הבנייה ובכל המוקים.
-   */
-  #speakableLabels(): SpeakableLabels {
-    const t = createI18n({ locale: this.#settings.locale ?? detectLocale() }).t
-    return {
-      codeBlock: t("speakable.codeBlock"),
-      // ⚠️ הרכבה ולא אינטרפולציה — `t()` מקבל מפתח בלבד (‏i18n/index.ts:32),
-      // ושינוי החתימה שלו בשביל תווית אחת הוא שינוי invasive בקובץ משותף.
-      codeBlockWithLang: (lang) => `${t("speakable.codeBlock")} ${lang}`,
-      link: t("speakable.link"),
-      image: t("speakable.image"),
-    }
+    this.#startFetch(job)
   }
 
   /**
@@ -558,9 +462,9 @@ export class Speaker implements SegmentOwner {
    */
   debugInfo(): SpeakerDebugInfo {
     return {
-      inFlight: this.#activeFetches,
+      inFlight: this.#player.ttsRequests.inFlight,
       queued: this.#jobs.filter((j) => j.status === "pending").length,
-      lookahead: LOOKAHEAD,
+      lookahead: this.#player.ttsRequests.capacity,
       recent: [...this.#recentTexts].reverse(),
       bubbleStates: Object.fromEntries(
         [...this.#bubbleStates].map(([id, s]) => [id, s.processedSegments]),
@@ -570,48 +474,31 @@ export class Speaker implements SegmentOwner {
     }
   }
 
-  #pumpFetchLoop(): void {
-    while (this.#activeFetches < LOOKAHEAD) {
-      const job = this.#jobs.find((j) => j.status === "pending")
-      if (job === undefined) break
-      job.status = "fetching"
-      this.#activeFetches += 1
-      void this.#fetchJob(job)
-        .then((outcome) => {
-          this.#applyFetchOutcome(job.segmentId, outcome)
-        })
-        .finally(() => {
-          this.#activeFetches -= 1
-          this.#pumpFetchLoop()
-        })
-    }
+  preparePending(segmentId: string): void {
+    const job = this.#jobs.find((candidate) => candidate.segmentId === segmentId)
+    if (job?.status === "pending") this.#startFetch(job)
   }
 
-  #applyFetchOutcome(segmentId: string, outcome: FetchOutcome): void {
-    switch (outcome.kind) {
-      case "ready":
-        this.#player.markReady(segmentId)
-        break
-      case "error":
-        this.#player.markError(segmentId)
-        break
-      case "abandoned":
-        this.#player.markAbandoned(segmentId)
-        break
-    }
+  #startFetch(job: TtsJob): void {
+    const attempt = job.abort
+    job.status = "fetching"
+    void this.#fetchJob(job, attempt).then((outcome) => {
+      if (job.abort === attempt) finishSpeakerFetch(this.#player, job.segmentId, outcome)
+    })
   }
 
-  async #fetchJob(job: TtsJob): Promise<FetchOutcome> {
+  async #fetchJob(job: TtsJob, attempt: AbortController): Promise<FetchOutcome> {
     try {
-      return await executeSpeakerFetchJob(job, {
+      return await executeSpeakerFetchJob(job, attempt, {
         settings: this.#settings,
+        requests: this.#player.ttsRequests,
         narrateForJob: (j) => this.#narrateForJob(j),
         persistThoughtTranslation: (b, o, t) => this.#persistThoughtTranslation(b, o, t),
         prepareSegment: (sid, stream, abort, meta) =>
           this.#audioStream.prepareSegment(sid, stream, abort, meta),
       })
     } finally {
-      if (this.#pendingCount > 0) this.#pendingCount -= 1
+      if (this.#jobs.includes(job)) this.#pendingCount -= 1
     }
   }
 
@@ -657,11 +544,10 @@ export class Speaker implements SegmentOwner {
       // דרך אותו OrderAllocator — לכן ה-seq של ה-tool נכון יחסית למשפטים סביבו.
       const bid = bubble.id
       const orderKey = this.#orderAlloc.next(bid)
-      const job = createToolJob(bid, tc.toolCallId, orderKey)
+      const job = createToolJob(bid, tc.toolCallId, orderKey, this.#ttsCycle)
       this.#jobs.push(job)
-      this.#player.reserve(job.segmentId, orderKey, bid, this)
       this.#pendingCount += 1
-      this.#pumpFetchLoop()
+      this.#player.reserve(job.segmentId, orderKey, bid, this, job.text)
     }
   }
 

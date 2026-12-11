@@ -17,11 +17,10 @@ import {
 } from "./tts-speech-options"
 
 interface Props {
-  translateDisabled: boolean
   onSpeakThoughtsChange: (v: boolean) => void
 }
 
-const { translateDisabled, onSpeakThoughtsChange }: Props = $props()
+const { onSpeakThoughtsChange }: Props = $props()
 
 const settings = getSettings()
 const t = getI18n().t
@@ -105,7 +104,7 @@ $effect(() => applyTtsProviderFallback(caps, settings.ttsProvider, settings.setT
       label={t("settings.toggle.translateThoughts")}
       checked={settings.translateThoughts}
       onCheckedChange={(v) => settings.setTranslateThoughts(v)}
-      disabled={translateDisabled}
+      disabled={!settings.speakThoughts}
     />
     <SettingToggle
       label={t("settings.toggle.carMode")}

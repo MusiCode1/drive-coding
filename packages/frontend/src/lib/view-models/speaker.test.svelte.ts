@@ -93,8 +93,9 @@ function makeMockSink(): AudioSink & { prepared: Set<string> } {
   const prepared = new Set<string>()
   return {
     prepared,
-    prepareSegment: async (segmentId: string) => {
+    prepareSegment: async (segmentId, stream) => {
       prepared.add(segmentId)
+      void stream.pipeTo(new WritableStream()).catch(() => {})
     },
     play: async () => {},
     cancel: () => {},
@@ -153,7 +154,15 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorageMock.clear()
   mockIsAvailable.mockReturnValue(true)
-  mockSynthesize.mockImplementation(async () => new ReadableStream<Uint8Array>())
+  mockSynthesize.mockImplementation(
+    async () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([0, 0]))
+          controller.close()
+        },
+      }),
+  )
 })
 
 afterEach(() => {
@@ -172,6 +181,7 @@ describe("Speaker.#fetchJob — FetchOutcome (commit 0)", () => {
   })
 
   it("job.abort → abandoned → item stays reserved (not error)", async () => {
+    mockSynthesize.mockImplementation(async () => new ReadableStream<Uint8Array>())
     active = createHarness([messageBubble(LONG_TEXT)])
     const originalPrepare = active.sink.prepareSegment.bind(active.sink)
     active.sink.prepareSegment = async (segmentId, stream, ac, opts) => {
@@ -192,6 +202,38 @@ describe("Speaker.#fetchJob — FetchOutcome (commit 0)", () => {
     const item = active.playlist.items.find((it) => it.segmentId === segId)
     expect(item?.state).toBe("reserved")
     expect(item?.state).not.toBe("error")
+  })
+
+  it("plays the chosen target and continues automatically after a jump across queued segments", async () => {
+    const markers = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]
+    const text = markers.map((marker) => `${marker} ${LONG_TEXT}`).join(" ")
+    const completed = new Set<string>()
+    const blocked = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([0, 0]))
+      },
+    })
+    mockSynthesize.mockImplementationOnce(async () => blocked)
+    active = createHarness([messageBubble(text)])
+    const { playlist, sink } = active
+    const played: string[] = []
+    const play = async (id: string) => {
+      played.push(id)
+      completed.add(id)
+    }
+    sink.isComplete = (id) => completed.has(id)
+    sink.play = play
+    await vi.waitFor(() => expect(mockSynthesize).toHaveBeenCalledTimes(2))
+    expect(playlist.items).toHaveLength(6)
+    const expected = playlist.items.slice(4).map((item) => item.segmentId)
+    playlist.jumpTo(4)
+    await vi.waitFor(() => expect(played).toEqual(expected))
+    expect(mockSynthesize.mock.calls.map(([request]) => request.text.split(" ")[0])).toEqual([
+      "Alpha",
+      "Bravo",
+      "Echo",
+      "Foxtrot",
+    ])
   })
 
   it("narration null (tool) → error → skipped", async () => {

@@ -32,6 +32,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte"
 import { defineConfig } from "vitest/config"
 
 export default defineConfig({
+  define: { __FE_PLAYBACK_SEGMENTS__: false },
   plugins: [svelte({ hot: false })],
   resolve: {
     conditions: ["browser"],

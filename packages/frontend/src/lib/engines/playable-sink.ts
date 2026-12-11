@@ -92,12 +92,19 @@ export class PlayableSink implements AudioSink {
     return seg.play()
   }
 
+  stopPlayback(): void {
+    this.#current?.stop()
+    this.#current = null
+    this.#currentId = null
+    this.#output.reset()
+  }
+
   pause(): void {
     this.#output.pause()
   }
 
   resume(): void {
-    this.#output.resume()
+    if (this.#current !== null) this.#output.resume()
   }
 
   isComplete(segmentId: string): boolean {
