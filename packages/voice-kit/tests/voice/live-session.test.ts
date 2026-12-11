@@ -4,9 +4,10 @@
  * Slice: live-ears, Commit 4. DoD 13: connect rejection → error state.
  */
 
-import type { LiveProvider, LiveSession } from "@drive-coding/core/voice/live-types"
 import { describe, expect, it, vi } from "vitest"
-import { LiveSessionEngine } from "./live-session"
+import { LiveSessionEngine } from "../../src/live-session"
+import type { LiveProvider, LiveSession } from "../../src/live-types"
+import { mockVoiceLogger } from "./voice-logger-fixture"
 
 function mockFrames() {
   let frameHandler: ((f: Float32Array) => void) | null = null
@@ -43,22 +44,29 @@ describe("LiveSessionEngine", () => {
     const frames = mockFrames()
     const send = vi.fn()
     const provider = mockProvider({ send })
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
 
     await engine.open()
     expect(engine.state).toBe("open")
+    expect(provider.connect).toHaveBeenCalledWith(
+      expect.objectContaining({ connectTimeoutMs: 20_000 }),
+    )
     frames.emitFrame(new Float32Array([0.5, -0.5]))
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "audio" }))
   })
 
   it("DoD 13: connect() rejection → state error", async () => {
     const frames = mockFrames()
+    const logger = mockVoiceLogger()
     const provider: LiveProvider = {
       id: "mock",
       inputSampleRate: 16_000,
@@ -68,21 +76,29 @@ describe("LiveSessionEngine", () => {
         throw new Error("socket refused")
       }),
     }
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
       },
-      frames,
-    })
+      logger,
+    )
 
     await engine.open()
     expect(engine.state).toBe("error")
+    expect(logger.liveResetCounters).toHaveBeenCalledExactlyOnceWith()
+    expect(logger.liveSetState.mock.calls).toEqual([["connecting"], ["error"]])
+    expect(logger.liveWarn).toHaveBeenCalledExactlyOnceWith("connect-failed", {
+      err: "socket refused",
+    })
   })
 
   it("accumulates transcript chunks for same role", async () => {
     const frames = mockFrames()
-    let onEvent: ((e: import("@drive-coding/core/voice/live-types").LiveEvent) => void) | undefined
+    let onEvent: ((e: import("../../src/live-types").LiveEvent) => void) | undefined
     const provider: LiveProvider = {
       id: "mock",
       inputSampleRate: 16_000,
@@ -93,13 +109,16 @@ describe("LiveSessionEngine", () => {
         return { send: vi.fn(), close: vi.fn() }
       }),
     }
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
 
     await engine.open()
     onEvent?.({ type: "transcript", role: "user", text: "hello ", final: false })
@@ -111,7 +130,7 @@ describe("LiveSessionEngine", () => {
   it("DoD 17: audio event enqueues PCM on sink", async () => {
     const frames = mockFrames()
     const enqueue = vi.fn()
-    let onEvent: ((e: import("@drive-coding/core/voice/live-types").LiveEvent) => void) | undefined
+    let onEvent: ((e: import("../../src/live-types").LiveEvent) => void) | undefined
     const provider: LiveProvider = {
       id: "mock",
       inputSampleRate: 16_000,
@@ -122,14 +141,17 @@ describe("LiveSessionEngine", () => {
         return { send: vi.fn(), close: vi.fn() }
       }),
     }
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
+        audioSink: { enqueue, stop: vi.fn() },
       },
-      frames,
-      audioSink: { enqueue, stop: vi.fn() },
-    })
+      mockVoiceLogger(),
+    )
 
     await engine.open()
     const pcm = new Uint8Array([0, 0, 1, 0])
@@ -139,8 +161,9 @@ describe("LiveSessionEngine", () => {
 
   it("interrupted event stops sink", async () => {
     const frames = mockFrames()
+    const logger = mockVoiceLogger()
     const stop = vi.fn()
-    let onEvent: ((e: import("@drive-coding/core/voice/live-types").LiveEvent) => void) | undefined
+    let onEvent: ((e: import("../../src/live-types").LiveEvent) => void) | undefined
     const provider: LiveProvider = {
       id: "mock",
       inputSampleRate: 16_000,
@@ -151,18 +174,22 @@ describe("LiveSessionEngine", () => {
         return { send: vi.fn(), close: vi.fn() }
       }),
     }
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
+        audioSink: { enqueue: vi.fn(), stop },
       },
-      frames,
-      audioSink: { enqueue: vi.fn(), stop },
-    })
+      logger,
+    )
 
     await engine.open()
     onEvent?.({ type: "interrupted" })
     expect(stop).toHaveBeenCalled()
+    expect(logger.liveNoteInbound).toHaveBeenCalledExactlyOnceWith("interrupted")
   })
 
   it("speechFilter drops frames when ingest returns empty", async () => {
@@ -170,14 +197,17 @@ describe("LiveSessionEngine", () => {
     const send = vi.fn()
     const provider = mockProvider({ send })
     const ingest = vi.fn(() => [] as readonly Float32Array[])
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
+        speechFilter: { ingest, reset: vi.fn() },
       },
-      frames,
-      speechFilter: { ingest, reset: vi.fn() },
-    })
+      mockVoiceLogger(),
+    )
 
     await engine.open()
     frames.emitFrame(new Float32Array([0.1]))
@@ -192,14 +222,17 @@ describe("LiveSessionEngine", () => {
     const f1 = new Float32Array([0.1])
     const f2 = new Float32Array([0.2])
     const ingest = vi.fn(() => [f1, f2] as readonly Float32Array[])
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
+        speechFilter: { ingest, reset: vi.fn() },
       },
-      frames,
-      speechFilter: { ingest, reset: vi.fn() },
-    })
+      mockVoiceLogger(),
+    )
 
     await engine.open()
     frames.emitFrame(new Float32Array([0.5]))
@@ -215,14 +248,17 @@ describe("LiveSessionEngine", () => {
       .fn()
       .mockReturnValueOnce([new Float32Array([0.2])] as readonly Float32Array[])
       .mockReturnValue([] as readonly Float32Array[])
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
+        speechFilter: { ingest, reset: vi.fn() },
       },
-      frames,
-      speechFilter: { ingest, reset: vi.fn() },
-    })
+      mockVoiceLogger(),
+    )
 
     await engine.open()
     frames.emitFrame(new Float32Array([0.2]))
@@ -240,13 +276,16 @@ describe("LiveSessionEngine", () => {
     const frames = mockFrames()
     const send = vi.fn()
     const provider = mockProvider({ send })
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
 
     await engine.open()
     frames.emitFrame(new Float32Array([0.5]))
@@ -259,13 +298,16 @@ describe("LiveSessionEngine", () => {
     const frames = mockFrames()
     const send = vi.fn()
     const provider = mockProvider({ send })
-    const engine = new LiveSessionEngine({
-      connector: {
-        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
-        provider,
+    const engine = new LiveSessionEngine(
+      {
+        connector: {
+          fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+          provider,
+        },
+        frames,
       },
-      frames,
-    })
+      mockVoiceLogger(),
+    )
 
     await engine.open()
     engine.setPaused(true)

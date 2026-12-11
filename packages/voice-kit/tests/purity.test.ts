@@ -16,6 +16,7 @@ import { expect, test } from "vitest"
 const ROOT = fileURLToPath(new URL("../", import.meta.url))
 const SCANNER = "tests/purity.test.ts"
 const CACHE_KEY = "src/cache-key.ts"
+const LIVE_SESSION = "src/live-session.ts"
 const SOURCE_TEST = "src/live-agent-prompt.test.ts"
 const SOURCE_TEST_IMPORTS = new Set(["node:fs", "node:path", "node:url"])
 const MODULE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/
@@ -210,6 +211,7 @@ function checkModule(root: string, file: string, text: string, files: ReadonlySe
     if (
       !testFile &&
       !cacheKey &&
+      file !== LIVE_SESSION &&
       (ts.isAwaitExpression(node) ||
         node.kind === ts.SyntaxKind.AsyncKeyword ||
         node.kind === ts.SyntaxKind.AwaitKeyword)
@@ -227,6 +229,9 @@ function checkModule(root: string, file: string, text: string, files: ReadonlySe
 test("all voice-kit modules respect their dependency and runtime boundaries", () => {
   const { files, diagnostics } = scanModules(ROOT)
   expect(files).toContain("src/tts-queue.ts")
+  expect(files).toContain("src/bt-remote.ts")
+  expect(files).toContain("src/bt-chat-actions.ts")
+  expect(files).toContain(LIVE_SESSION)
   expect(files).toContain(SOURCE_TEST)
   expect(files).toContain("tests/voice/cache-key.test.ts")
 
@@ -302,6 +307,10 @@ test.each([
   ["platform", "crypto.getRandomValues(buf)", CACHE_KEY],
   ["platform", "const digest = crypto.subtle.digest", CACHE_KEY],
   ["platform", 'void fetch("/voice")', CACHE_KEY],
+  ["platform", 'void fetch("/voice")', LIVE_SESSION],
+  ["platform", "void window.location", LIVE_SESSION],
+  ["synchronous-core", "Promise.resolve(voice)", LIVE_SESSION],
+  ["synchronous-core", "const voice = await getVoice()", "src/bt-remote.ts"],
   ["synchronous-core", "const getVoice = async () => voice"],
   ["synchronous-core", "const voice = await getVoice()"],
   ["synchronous-core", "for await (const item of stream) consume(item)"],
@@ -335,6 +344,13 @@ test.each([
     CACHE_KEY,
     `export async function key(text: string): Promise<ArrayBuffer> {
        return await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
+     }`,
+  ],
+  [
+    LIVE_SESSION,
+    `interface LivePort { connect(): Promise<void> }
+     export async function open(port: LivePort): Promise<void> {
+       await port.connect()
      }`,
   ],
 ])("accepts allowed syntax in %s", (file, text) => {

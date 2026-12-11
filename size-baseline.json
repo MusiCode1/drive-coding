@@ -769,11 +769,11 @@
       "class": "mixed",
       "codeLines": 103
     },
-    "packages/frontend/src/lib/engines/live-session.ts": {
-      "metric": 362,
+    "packages/voice-kit/src/live-session.ts": {
+      "metric": 360,
       "impurity": 3,
       "class": "mixed",
-      "codeLines": 278
+      "codeLines": 276
     },
     "packages/frontend/src/lib/engines/live-vad.ts": {
       "metric": 175,

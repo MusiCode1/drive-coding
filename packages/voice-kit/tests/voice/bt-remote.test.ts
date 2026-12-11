@@ -10,7 +10,7 @@ import {
   HOLD_THRESHOLD_MS,
   PREHOLD_TIMEOUT_MS,
   TICK_INTERVAL_MS,
-} from "./bt-remote.js"
+} from "../../src/bt-remote.js"
 
 /** מריץ tick כל TICK_INTERVAL_MS — כמו ה-route. */
 function runTicks(engine: BtRemoteEngine, fromMs: number, toMs: number): void {

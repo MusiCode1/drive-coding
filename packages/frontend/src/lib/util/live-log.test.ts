@@ -4,7 +4,9 @@
  */
 
 import { addSink, type LogEntry } from "@drive-coding/core/log"
+import type { LiveEvent } from "@drive-coding/core/voice/live-types"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { LiveSessionEngine } from "../engines/live-session"
 import {
   frameRms,
   liveEvents,
@@ -31,6 +33,51 @@ describe("live-log", () => {
     expect(events.map((e) => e.event)).toEqual(["state", "state"])
     expect(events[1]?.detail).toContain("state=open")
     expect(info).toHaveBeenCalled()
+  })
+
+  it("shares the existing ring and snapshot with the frontend Live engine", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {})
+    let onEvent: ((event: LiveEvent) => void) | undefined
+    const engine = new LiveSessionEngine({
+      connector: {
+        fetchToken: async () => ({ token: "t", model: "m", sessionConfig: {} }),
+        provider: {
+          id: "fake",
+          inputSampleRate: 16_000,
+          outputSampleRate: 24_000,
+          supportsSilentContext: true,
+          connect: async (options) => {
+            onEvent = options.onEvent
+            return { close: () => {}, send: () => {} }
+          },
+        },
+      },
+      frames: { on: () => () => {}, stop: async () => {} },
+    })
+
+    try {
+      await engine.open()
+      onEvent?.({ type: "transcript", role: "user", text: "hello", final: true })
+
+      expect(liveEvents()).toEqual([
+        expect.objectContaining({
+          event: "state",
+          detail: expect.stringContaining("state=connecting"),
+        }),
+        expect.objectContaining({ event: "token" }),
+        expect.objectContaining({ event: "state", detail: expect.stringContaining("state=open") }),
+        expect.objectContaining({
+          event: "transcript",
+          detail: expect.stringContaining("text=hello"),
+        }),
+      ])
+      expect(liveSnapshot()).toMatchObject({
+        state: "open",
+        inbound: { transcripts: 1, lastType: "transcript" },
+      })
+    } finally {
+      engine.close()
+    }
   })
 
   it("logs speech-start immediately and coalesces later mic ticks", () => {
