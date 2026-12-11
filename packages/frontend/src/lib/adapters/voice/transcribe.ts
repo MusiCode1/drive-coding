@@ -25,6 +25,9 @@ import { saveRecording } from "./recordings"
 
 const TRANSCRIBE_TIMEOUT_MS = 30000 // הוגדל מ-15s: תמלול ארוך + thinking model
 
+// כל ניסיון חוזר עובר למודל הבא: 503 ("high demand") של Google נוטה להיות לכל מודל בנפרד.
+const TRANSCRIBE_MODELS = ["gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest"]
+
 export async function transcribe(
   blob: Blob,
   opts: {
@@ -50,12 +53,13 @@ export async function transcribe(
 
   // withRetry עוטף withTimeout: כל נסיון מקבל timeout 30s משלו.
   // signal מועבר לשתי השכבות: withRetry (לביטול בין נסיונות) + withTimeout (לביטול בתוך נסיון).
+  let attempt = 0
   const response = await withRetry(
     () =>
       withTimeout(
         (signal) =>
           googleGenAi().models.generateContent({
-            model: "gemini-flash-latest",
+            model: TRANSCRIBE_MODELS[attempt++ % TRANSCRIBE_MODELS.length] as string,
             contents: [
               {
                 role: "user",
