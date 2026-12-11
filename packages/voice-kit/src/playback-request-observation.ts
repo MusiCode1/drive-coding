@@ -1,5 +1,5 @@
-import type { TtsRequestProgress } from "@drive-coding/core/voice/tts-types"
 import type { TtsRequestQueue } from "./tts-request-queue"
+import type { TtsRequestProgress } from "./tts-types"
 
 export type PlaybackRequestProgress = TtsRequestProgress | "queued"
 

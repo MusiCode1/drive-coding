@@ -1,15 +1,18 @@
 <script lang="ts">
+import {
+  observePlaybackRequests,
+  type PlaybackRequestUpdate,
+} from "@drive-coding/voice-kit/playback-request-observation"
 import ChevronDownIcon from "@lucide/svelte/icons/chevron-down"
 import ChevronUpIcon from "@lucide/svelte/icons/chevron-up"
 import GripIcon from "@lucide/svelte/icons/grip-horizontal"
-import LocateIcon from "@lucide/svelte/icons/locate-fixed"
 import ListIcon from "@lucide/svelte/icons/list"
+import LocateIcon from "@lucide/svelte/icons/locate-fixed"
 import MoveIcon from "@lucide/svelte/icons/move"
 import Volume2Icon from "@lucide/svelte/icons/volume-2"
 import { untrack } from "svelte"
 import { SvelteMap } from "svelte/reactivity"
 import { getAudioPlaylist, getI18n } from "$lib/context"
-import { observePlaybackRequests, type PlaybackRequestUpdate } from "$lib/engines/playback-request-observation"
 import { positionStyle } from "$lib/util/pad-drag"
 import PlaybackSegmentStatus from "./PlaybackSegmentStatus.svelte"
 import { corners, PlaybackPanelPlacement } from "./playback-panel-placement.svelte"

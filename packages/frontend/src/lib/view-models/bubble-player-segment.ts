@@ -1,7 +1,7 @@
 import type { TtsProvider } from "@drive-coding/core/voice/tts-types"
+import type { TtsPlaybackCycle } from "@drive-coding/voice-kit/tts-request-queue"
 import type { AudioPlaylist } from "$lib/engines/audio-playlist.svelte"
 import { requestPlaybackAudio } from "$lib/engines/request-playback-audio"
-import type { TtsPlaybackCycle } from "$lib/engines/tts-request-queue"
 import type { Settings } from "./settings.svelte"
 
 export type BubblePlaybackDeps = {

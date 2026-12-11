@@ -1,10 +1,27 @@
-import { classifyTtsFailure, type TtsRequestFailure } from "./tts-request-failure"
+import {
+  ATTEMPT_TIMEOUT_MS,
+  eligibleRequests,
+  holdBlocks,
+  holdNeedsClock,
+  holdWakeAt,
+  MAX_ACTIVE_REQUESTS,
+  matchesHold,
+  nextRequestHold,
+  type RequestHold,
+  retryDelay,
+  wakeDelay,
+} from "./playback-request-policy"
+import type { TtsRequestFailure } from "./tts-request-failure"
 
-const MAX_ACTIVE_REQUESTS = 2
-const DEFAULT_COOLDOWN_MS = 10_000
-const ATTEMPT_TIMEOUT_MS = 60_000
-// Keep setTimeout within the platform's signed 32-bit delay.
-const MAX_TIMER_MS = 2_147_483_647
+export type SchedulePlaybackTask = (callback: () => void, delayMs: number) => () => void
+
+export type TtsRequestPorts = {
+  now(): number
+  schedule: SchedulePlaybackTask
+  createController(): AbortController
+  playbackChanged(): unknown
+  classifyFailure(error: unknown): TtsRequestFailure
+}
 
 type QueueProgress = "queued" | "rate-limited" | "quota-exhausted" | "authorization"
 
@@ -28,13 +45,7 @@ type Job = Request & {
   firstAudio: boolean
 }
 
-type Hold = {
-  error: TtsRequestFailure
-  until: number
-  probe?: Job
-  closed: boolean
-  explicitOnly: boolean
-}
+type Hold = RequestHold<Job>
 
 export type PlaybackRequestWindow = {
   current?: string
@@ -48,9 +59,12 @@ export class TtsRequestQueue {
   readonly #active = new Set<Job>()
   readonly #holds = new Map<string, Hold>()
   readonly #failedCycles = new WeakMap<TtsPlaybackCycle, Map<string, Hold>>()
-  #timer?: ReturnType<typeof setTimeout>
+  #cancelWake?: () => void
 
-  constructor(private readonly playbackWindow: () => PlaybackRequestWindow | undefined) {}
+  constructor(
+    private readonly playbackWindow: () => PlaybackRequestWindow | undefined,
+    private readonly ports: TtsRequestPorts,
+  ) {}
 
   get inFlight(): number {
     return this.#active.size
@@ -72,7 +86,12 @@ export class TtsRequestQueue {
       return Promise.reject(blocked.error)
     }
 
-    const { promise, resolve, reject } = Promise.withResolvers<void>()
+    let resolve!: () => void
+    let reject!: (error: unknown) => void
+    const promise = new Promise<void>((complete, fail) => {
+      resolve = complete
+      reject = fail
+    })
     const job: Job = {
       ...request,
       done: promise,
@@ -89,10 +108,7 @@ export class TtsRequestQueue {
     return promise
   }
 
-  cancel(
-    segmentId: string,
-    reason: unknown = new DOMException("Playback changed", "AbortError"),
-  ): void {
+  cancel(segmentId: string, reason: unknown = this.ports.playbackChanged()): void {
     const job = this.#jobs.get(segmentId)
     if (!job) return
     this.#settle(job, reason, true)
@@ -113,24 +129,28 @@ export class TtsRequestQueue {
   }
 
   cancelAll(): void {
-    clearTimeout(this.#timer)
-    this.#timer = undefined
+    this.#cancelWake?.()
+    this.#cancelWake = undefined
     for (const id of this.#jobs.keys()) this.cancel(id)
   }
 
   pump(): void {
-    clearTimeout(this.#timer)
-    this.#timer = undefined
-    const window = this.playbackWindow()
-    if (!window?.current || this.#active.size >= MAX_ACTIVE_REQUESTS) return
+    this.#cancelWake?.()
+    this.#cancelWake = undefined
+    const requestWindow = this.playbackWindow()
+    if (!requestWindow?.current || this.#active.size >= MAX_ACTIVE_REQUESTS) return
 
-    const current = this.#jobs.get(window.current)
-    const eligible =
-      window.currentReady || current?.firstAudio ? [window.current, window.next] : [window.current]
+    const current = this.#jobs.get(requestWindow.current)
+    const eligible = eligibleRequests(
+      requestWindow.current,
+      requestWindow.next,
+      requestWindow.currentReady,
+      current?.firstAudio,
+    )
     let wakeAt = Infinity
     for (const id of eligible) {
       if (!id || this.#active.size >= MAX_ACTIVE_REQUESTS) continue
-      window.admit?.(id)
+      requestWindow.admit?.(id)
       const job = this.#jobs.get(id)
       if (!job || job.attempt) continue
       const hold = this.#holds.get(job.scope)
@@ -140,8 +160,9 @@ export class TtsRequestQueue {
         this.#settle(job, blocked.error, true)
         continue
       }
-      if (hold && !hold.closed && hold.until > Date.now()) {
-        wakeAt = Math.min(wakeAt, hold.until)
+      const holdUntil = hold && !hold.closed ? holdWakeAt(hold, this.ports.now()) : undefined
+      if (holdUntil !== undefined) {
+        wakeAt = Math.min(wakeAt, holdUntil)
         continue
       }
       if (hold?.probe) continue
@@ -149,19 +170,16 @@ export class TtsRequestQueue {
       void this.#start(job)
     }
     if (Number.isFinite(wakeAt)) {
-      this.#timer = setTimeout(
-        () => this.pump(),
-        Math.min(MAX_TIMER_MS, Math.max(1, wakeAt - Date.now())),
-      )
+      this.#cancelWake = this.ports.schedule(() => this.pump(), wakeDelay(wakeAt, this.ports.now()))
     }
   }
 
   async #start(job: Job): Promise<void> {
-    const attempt = new AbortController()
+    const attempt = this.ports.createController()
     job.attempt = attempt
     job.firstAudio = false
     this.#active.add(job)
-    const timer = setTimeout(
+    const cancelTimeout = this.ports.schedule(
       () => attempt.abort(new Error("TTS response timed out")),
       ATTEMPT_TIMEOUT_MS,
     )
@@ -179,7 +197,7 @@ export class TtsRequestQueue {
     } catch (error) {
       if (this.#jobs.get(job.segmentId) === job) this.#handleFailure(job, error)
     } finally {
-      clearTimeout(timer)
+      cancelTimeout()
       this.#active.delete(job)
       job.attempt = undefined
       const hold = this.#holds.get(job.scope)
@@ -189,7 +207,7 @@ export class TtsRequestQueue {
   }
 
   #handleFailure(job: Job, error: unknown): void {
-    const failure = classifyTtsFailure(error)
+    const failure = this.ports.classifyFailure(error)
     const hold = this.#holds.get(job.scope)
     const blocked = this.#blockedHold(job, hold)
     if (blocked && hold?.probe !== job) {
@@ -203,17 +221,9 @@ export class TtsRequestQueue {
       return
     }
 
-    const rateLimit = failure.reason === "rate-limited"
-    const closed = !rateLimit || job.firstAudio || hold?.probe === job || hold?.closed === true
-    const delay = failure.retryAfterMs ?? (rateLimit ? DEFAULT_COOLDOWN_MS : undefined)
-    this.#holdScope(job, {
-      error: failure,
-      until: Math.max(delay === undefined ? 0 : Date.now() + delay, hold?.until ?? 0),
-      // A late 429 from another request must leave a recovery probe in control.
-      probe: closed ? undefined : hold?.probe,
-      closed,
-      explicitOnly: delay === undefined || (rateLimit && hold?.explicitOnly === true),
-    })
+    const delay = retryDelay(failure)
+    const retryAt = delay === undefined ? undefined : this.ports.now() + delay
+    this.#holdScope(job, nextRequestHold(failure, hold, job, job.firstAudio, retryAt))
   }
 
   #holdScope(job: Job, hold: Hold): void {
@@ -224,8 +234,7 @@ export class TtsRequestQueue {
       this.#failedCycles.set(job.cycle, scopes)
     }
     for (const pending of this.#jobs.values()) {
-      if (pending.scope !== job.scope || (pending.attempt && pending !== job)) continue
-      if (hold.closed && pending.cycle !== job.cycle) continue
+      if (!matchesHold(pending, job, hold.closed)) continue
       this.#reportHold(pending, hold)
       if (hold.closed) this.#settle(pending, hold.error, true)
     }
@@ -234,9 +243,9 @@ export class TtsRequestQueue {
   #blockedHold(request: Request, hold: Hold | undefined): Hold | undefined {
     const failed = this.#failedCycles.get(request.cycle)?.get(request.scope)
     if (failed) return failed
-    if (!hold?.closed) return undefined
-    if (hold.explicitOnly && request.cycle.kind !== "explicit") return hold
-    return hold.until > Date.now() ? hold : undefined
+    const explicit = request.cycle.kind === "explicit"
+    const now = holdNeedsClock(hold, explicit) ? this.ports.now() : undefined
+    return hold && holdBlocks(hold, explicit, now) ? hold : undefined
   }
 
   #reportHold(request: Request, hold: Hold): void {

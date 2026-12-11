@@ -16,9 +16,9 @@
 
 import { withTimeout } from "@drive-coding/core/async/with-timeout"
 import type { TtsProvider, TtsRequest } from "@drive-coding/core/voice/tts-types"
-import { classifyTtsFailure } from "$lib/engines/tts-request-failure"
 import { beUrl } from "$lib/util/be-url"
 import { ttsCacheHeaders } from "./cache-headers"
+import { classifyTtsFailure } from "./tts-request-runtime"
 import { notifyTtsProgress, observeTtsResponse } from "./tts-response-progress"
 
 const TTS_CONNECT_TIMEOUT_MS = 10000

@@ -740,10 +740,10 @@
       "codeLines": 82
     },
     "packages/frontend/src/lib/engines/audio-playlist.svelte.ts": {
-      "metric": 797,
+      "metric": 741,
       "impurity": 6,
       "class": "mixed",
-      "codeLines": 456
+      "codeLines": 436
     },
     "packages/frontend/src/lib/engines/config-change-socket.ts": {
       "metric": 76,
