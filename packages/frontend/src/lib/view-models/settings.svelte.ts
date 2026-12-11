@@ -78,6 +78,7 @@ export class Settings {
 
   // ─── session-memo ─── (slice session-memo-pad)
   showSessionMemo = $state<boolean>(DEFAULTS.showSessionMemo)
+  showPlaybackSegments = $state<boolean>(DEFAULTS.showPlaybackSegments)
 
   // ─── Enter toggle ─── (slice-enter-toggle)
   enterToSend = $state<boolean>(DEFAULTS.enterToSend)
@@ -149,6 +150,7 @@ export class Settings {
     this.showTools = loaded.showTools
     this.compactActivity = loaded.compactActivity
     this.showSessionMemo = loaded.showSessionMemo
+    this.showPlaybackSegments = loaded.showPlaybackSegments
     this.enterToSend = loaded.enterToSend
     this.autoLoadRemoteImages = loaded.autoLoadRemoteImages
     this.lastConfig = loaded.lastConfig
@@ -292,6 +294,11 @@ export class Settings {
     this.compactActivity = v
     this.#persist()
   }
+  setShowPlaybackSegments = (visible: boolean): void => {
+    this.showPlaybackSegments = visible
+    this.#persist()
+  }
+
   setShowSessionMemo = (v: boolean): void => {
     this.showSessionMemo = v
     this.#persist()
@@ -465,6 +472,7 @@ export class Settings {
       showTools: this.showTools,
       compactActivity: this.compactActivity,
       showSessionMemo: this.showSessionMemo,
+      showPlaybackSegments: this.showPlaybackSegments,
       enterToSend: this.enterToSend,
       autoLoadRemoteImages: this.autoLoadRemoteImages,
       lastConfig: this.lastConfig,

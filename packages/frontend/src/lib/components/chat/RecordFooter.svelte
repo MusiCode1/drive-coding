@@ -40,6 +40,7 @@ const uiShell = getUiShell()
   class:is-hidden={uiShell.inputMode === "hidden"}
   style={responsive.isMobile ? "background:var(--bg)" : ""}
 >
+
   <!-- כרטיס mic — .mic-card מ-app.css (שקוף במובייל דרך .mic-plain) -->
   <div class="mic-card w-full max-w-3xl min-w-0 px-4 pt-4 pb-5 flex flex-col items-center gap-3">
 

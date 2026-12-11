@@ -623,3 +623,13 @@ describe("Settings — TTS model persistence (tts-model-choice)", () => {
     expect(s2.elevenLabsModelId).toBe("eleven_v4_turbo")
   })
 })
+
+test("showPlaybackSegments defaults off and survives reopening settings", () => {
+  installLocalStorage()
+  const settings = new Settings()
+  expect(settings.showPlaybackSegments).toBe(false)
+  settings.setShowPlaybackSegments(true)
+  expect(new Settings().showPlaybackSegments).toBe(true)
+  settings.setShowPlaybackSegments(false)
+  expect(new Settings().showPlaybackSegments).toBe(false)
+})

@@ -39,6 +39,7 @@ export type PersistedSettings = {
   showTools: boolean
   compactActivity: boolean
   showSessionMemo: boolean
+  showPlaybackSegments: boolean
   enterToSend: boolean
   autoLoadRemoteImages: boolean
   lastConfig: Record<string, Record<string, string | boolean>>
@@ -78,6 +79,7 @@ export const DEFAULTS: PersistedSettings = {
   showTools: false,
   compactActivity: false,
   showSessionMemo: false,
+  showPlaybackSegments: false,
   enterToSend: true,
   autoLoadRemoteImages: false,
   lastConfig: {},

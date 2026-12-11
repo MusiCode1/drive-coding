@@ -16,10 +16,8 @@
 import { onMount } from "svelte"
 import { version } from "$app/environment"
 import { goto } from "$app/navigation"
-import { env } from "$env/dynamic/public"
-import Select, { type SelectOption } from "$lib/components/ui/Select.svelte"
 import { getI18n, getNotify, getSettings } from "$lib/context"
-import { resolveSessionTransport, type SessionTransport } from "$lib/session/session-transport"
+import PlaybackSegmentsSetting from "$lib/features/playback-segments/PlaybackSegmentsSetting.svelte"
 import { ttsStatus } from "$lib/view-models/tts-status.svelte"
 import BackendUrlSettingsCard from "./BackendUrlSettingsCard.svelte"
 import ChatDisplaySettingsCard from "./ChatDisplaySettingsCard.svelte"
@@ -27,6 +25,7 @@ import LanguageSelect from "./LanguageSelect.svelte"
 import MicDeviceSettingsCard from "./MicDeviceSettingsCard.svelte"
 import PalettePicker from "./PalettePicker.svelte"
 import ScopePolicySettingsCard from "./ScopePolicySettingsCard.svelte"
+import SessionTransportSettingsCard from "./SessionTransportSettingsCard.svelte"
 import SettingsCard from "./SettingsCard.svelte"
 import SettingToggle from "./SettingToggle.svelte"
 import TokenContextUsageCard from "./TokenContextUsageCard.svelte"
@@ -36,7 +35,6 @@ import VoiceSpeechSettingsCard from "./VoiceSpeechSettingsCard.svelte"
 const settings = getSettings()
 const notify = getNotify()
 const t = getI18n().t
-const translateDisabled = $derived(!settings.speakThoughts)
 
 onMount(() => {
   void ttsStatus.refresh()
@@ -47,20 +45,6 @@ function onSpeakThoughtsChange(v: boolean) {
   settings.setSpeakThoughts(v)
   if (!v) settings.setTranslateThoughts(false)
 }
-
-// ─── session transport ─── (slice transport-polish C4)
-// העדפה קבועה (localStorage). null = לא נבחרה → env נבחר. בחירה ידנית גוברת על env.
-// ה-Select מציג את האפקטיבי לסשן הבי (resolveSessionTransport({ stored: null, env }))
-// כשההעדפה null — לא את העקיפה (sessionStorage), שגוברת רק בטאב הזה.
-const sessionTransportOptions = $derived<SelectOption[]>([
-  { value: "ws", label: t("settings.sessionTransport.ws") },
-  { value: "http", label: t("settings.sessionTransport.http") },
-])
-
-const sessionTransportDisplay = $derived(
-  settings.sessionTransport ??
-    resolveSessionTransport({ stored: null, env: env.PUBLIC_SESSION_TRANSPORT }),
-)
 
 // ─── notifications quiet-block ─── (slice notify-quiet-prompt)
 let quietHint = $state(false)
@@ -135,10 +119,7 @@ $effect(() => {
     <PalettePicker />
   </SettingsCard>
 
-  <VoiceSpeechSettingsCard
-    {translateDisabled}
-    onSpeakThoughtsChange={onSpeakThoughtsChange}
-  />
+  <VoiceSpeechSettingsCard {onSpeakThoughtsChange} />
 
   <MicDeviceSettingsCard />
 
@@ -198,18 +179,14 @@ $effect(() => {
 
   <ScopePolicySettingsCard />
 
-  <!-- כרטיס מתקדם — טרנספורט סשן (slice transport-polish C4) -->
-  <SettingsCard title={t("settings.sessionTransport.label")}>
-    <label class="flex flex-col gap-1.5">
-      <span class="text-[13px]" style="color:var(--fg-dim)">{t("settings.sessionTransport.label")}</span>
-      <Select
-        options={sessionTransportOptions}
-        value={sessionTransportDisplay}
-        title={t("settings.sessionTransport.label")}
-        onchange={(v) => settings.setSessionTransport(v as SessionTransport)}
-      />
-    </label>
-  </SettingsCard>
+  <SessionTransportSettingsCard />
+
+  {#if __FE_PLAYBACK_SEGMENTS__}
+    <SettingsCard title={t("settings.debugging")}>
+      <PlaybackSegmentsSetting />
+    </SettingsCard>
+  {/if}
+
   <!-- גרסה — (cache-version slice) -->
   <p class="text-center text-[11px] mt-4" style="color:var(--fg-muted)" dir="ltr">
     {t("settings.version")} {version}

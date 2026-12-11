@@ -16,6 +16,7 @@
  */
 
 import type { TtsProvider, TtsRequest } from "@drive-coding/core/voice/tts-types"
+import { trackTtsRetryAfter } from "../../engines/tts-request-failure"
 import { base64ToBytes } from "./base64"
 import { buildGeminiDirecting, buildGeminiStyle } from "./gemini-directing"
 import { googleGenAi } from "./sdks"
@@ -42,34 +43,47 @@ export const geminiTts: TtsProvider = {
         ]
       : [{ parts: [{ text: buildGeminiDirecting(req) }] }]
 
-    const iter = await googleGenAi().models.generateContentStream({
-      model,
-      contents,
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName },
+    const retry = trackTtsRetryAfter(req.signal)
+    const iter = await googleGenAi()
+      .models.generateContentStream({
+        model,
+        contents,
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+          abortSignal: req.signal,
+          httpOptions: {
+            retryOptions: { attempts: 1 },
+            fetch: retry.fetch,
           },
         },
-        abortSignal: req.signal,
-      },
-    })
+      })
+      .catch(retry.fail)
 
     return new ReadableStream<Uint8Array>({
-      async start(controller) {
+      async pull(controller) {
         try {
-          for await (const chunk of iter) {
-            const b64 = chunk.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data
-            if (b64) controller.enqueue(base64ToBytes(b64))
+          for (;;) {
+            const event = await iter.next()
+            if (event.done) {
+              controller.close()
+              return
+            }
+            const audio = event.value.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data
+            if (!audio) continue
+            controller.enqueue(base64ToBytes(audio))
+            return
           }
-          controller.close()
-        } catch (e) {
-          controller.error(e)
+        } catch (error) {
+          controller.error(error)
         }
       },
       cancel() {
-        // ביטול ה-stream → SDK יסיים את ה-for-await דרך abortSignal
+        return iter.return(undefined).then(() => undefined)
       },
     })
   },
