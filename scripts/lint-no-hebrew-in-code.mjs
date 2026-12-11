@@ -12,10 +12,12 @@
  *   - packages/frontend/
  *   - packages/core/
  *   - packages/backend/
+ *   - packages/voice-kit/
  *
  * Allowlist (paths where Hebrew IS allowed in strings):
  *   - packages/core/src/i18n/catalogs/*  (source of truth)
  *   - packages/core/src/voice/*-prompt.ts  (LLM prompts)
+ *   - packages/voice-kit/src/{live-agent,live,narration,translation}-prompt.ts  (LLM prompts)
  *   - **​/*.test.ts, **​/tests/**, **​/fixtures/**  (test data)
  *
  * Exit 0 = clean. Exit 1 = violations found.
@@ -30,12 +32,13 @@ import { fileURLToPath } from "node:url"
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
-const SCAN_DIRS = ["packages/frontend", "packages/core", "packages/backend"]
+const SCAN_DIRS = ["packages/frontend", "packages/core", "packages/backend", "packages/voice-kit"]
 
 /** Paths (matched against the POSIX-style relative path) where Hebrew IS allowed. */
 const ALLOW_PATTERNS = [
   /packages\/core\/src\/i18n\/catalogs\//,
   /\/voice\/.*-prompt\.ts$/,
+  /^packages\/voice-kit\/src\/(?:live-agent|live|narration|translation)-prompt\.ts$/,
   /packages\/backend\/src\/prompts\//, // LLM system prompts (slice 14)
   /\.test(\.\w+)*\.ts$/, // *.test.ts, *.test.svelte.ts וכו'
   /\/tests\//,

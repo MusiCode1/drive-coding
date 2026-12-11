@@ -12,6 +12,7 @@ export default defineConfig({
       "packages/project-files",
       "packages/acp-wire",
       "packages/frontend",
+      "packages/voice-kit",
       "scripts",
     ],
   },

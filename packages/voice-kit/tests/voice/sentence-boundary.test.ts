@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { splitIntoSentences } from "../../src/voice/sentence-boundary"
+import { splitIntoSentences } from "../../src/sentence-boundary"
 
 describe("splitIntoSentences — core behaviour", () => {
   it("test 1: is deterministic — same input always gives same output", () => {

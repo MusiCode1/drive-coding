@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { buildTranslationPrompt } from "../../src/voice/translation-prompt"
+import { buildTranslationPrompt } from "../../src/translation-prompt"
 
 describe("buildTranslationPrompt", () => {
   it("returns Hebrew translation prompt for targetLang='he'", () => {
